@@ -128,24 +128,27 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
     float s3 = hash11(vSeed * 53.79 + 2.91);
     float s4 = hash11(vSeed * 71.13 + 5.19);
 
-    // ----- 1. Neon roof rim trims & tower crown setbacks -----
+    // ----- 1. Restrained architectural LED crown trims -----
     if (vEdge > 0.75) {
+      // Lean cooler-white/cyan/magenta architectural lighting like real Singapore CBD crowns
       vec3 neon = decodeNeonColor(s1);
-      float slowBreath = 0.90 + 0.10 * sin(uTime * (0.7 + s2 * 0.9) + vSeed * 12.0);
-      return neon * (1.05 + 0.25 * s3) * slowBreath;
+      if (s2 > 0.55) {
+        neon = mix(vec3(0.68, 0.84, 1.0) * 1.45, neon, 0.35);
+      }
+      float slowBreath = 0.92 + 0.08 * sin(uTime * (0.55 + s2 * 0.7) + vSeed * 12.0);
+      return neon * (0.85 + 0.25 * s3) * slowBreath;
     }
 
-    // Subtle dark architectural bevel parapet on unlit roofs (aEdge ~ 0.3)
+    // Wet parapet bevel catching storm skylight
     if (vEdge > 0.15 && vEdge <= 0.75) {
-      float fres = pow(max(0.0, 1.0 - clamp(dot(viewDir, n), 0.0, 1.0)), 3.0);
-      vec3 rimCol = mix(vec3(0.025, 0.06, 0.14), vec3(0.08, 0.025, 0.13), s2);
-      return vec3(0.012, 0.015, 0.032) + rimCol * fres * 0.9;
+      float fres = pow(max(0.0, 1.0 - clamp(dot(viewDir, n), 0.0, 1.0)), 3.2);
+      vec3 rimCol = mix(vec3(0.032, 0.052, 0.095), vec3(0.068, 0.036, 0.105), s2);
+      return vec3(0.010, 0.012, 0.022) + rimCol * fres * 1.15;
     }
 
-    // ----- 2. Roof interiors -----
+    // ----- 2. Wet rooftop concrete, HVAC & red aviation warning beacons -----
     float isRoof = smoothstep(0.55, 0.85, n.y);
     if (isRoof > 0.5) {
-      // Dark obsidian concrete with faint rooftop mechanical grid sheen
       vec2 rUv = vFacadeUv * 0.09;
       vec2 rFw = fwidth(rUv);
       float grid = max(
@@ -153,54 +156,57 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
         1.0 - smoothstep(0.04, 0.04 + rFw.y, abs(fract(rUv.y) - 0.5))
       );
       float hvac = step(0.84, hash21(floor(rUv * 0.5) + vSeed * 11.0));
-      vec3 roofBase = vec3(0.008, 0.010, 0.022);
-      roofBase += vec3(0.006, 0.010, 0.024) * grid * smoothstep(900.0, 200.0, dist);
-      roofBase += vec3(0.010, 0.012, 0.028) * hvac;
+      vec3 roofBase = vec3(0.008, 0.010, 0.019);
+      roofBase += vec3(0.008, 0.012, 0.022) * grid * smoothstep(900.0, 180.0, dist);
+      roofBase += vec3(0.013, 0.016, 0.028) * hvac;
 
-      // Grazing violet moonlight sky tint
-      float skyBounce = pow(max(0.0, 1.0 - clamp(dot(viewDir, n), 0.0, 1.0)), 3.0);
-      roofBase += vec3(0.025, 0.018, 0.075) * skyBounce * 0.7;
+      // Wet rain-slick sky reflection across roof slab
+      float skyBounce = pow(max(0.0, 1.0 - clamp(dot(viewDir, n), 0.0, 1.0)), 2.8);
+      roofBase += vec3(0.030, 0.038, 0.072) * skyBounce * 0.95;
+
+      // Pulsing red aviation warning beacons on tall towers (vHeight > 105 m)
+      if (vHeight > 105.0) {
+        vec2 bc = fract(vFacadeUv * 0.06);
+        float bd = length(bc - 0.5);
+        float isBeaconCorner = step(0.92, hash21(floor(vFacadeUv * 0.06) + vSeed * 7.0));
+        float pulse = smoothstep(0.25, 0.95, 0.5 + 0.5 * sin(uTime * 2.2 + vSeed * 18.0));
+        float dotGlow = smoothstep(0.14, 0.02, bd) * isBeaconCorner * pulse;
+        roofBase += vec3(2.4, 0.14, 0.08) * dotGlow;
+      }
       return roofBase;
     }
 
-    // ----- 3. Wall facade with anti-aliased architectural windows -----
+    // ----- 3. Photoreal curtain-wall glazing & interior office parallax -----
     float isTower = step(vKind, 0.5);
     float isCommercial = step(0.5, vKind) * step(vKind, 1.5);
     float isCivic = step(1.5, vKind) * step(vKind, 2.5);
     float isRes = step(2.5, vKind) * step(vKind, 3.5);
     float isHeritage = step(3.5, vKind) * step(vKind, 4.5);
 
-    // Smoked glass / dark architectural concrete base (keeps ~85% of frame moody dark #05060d!)
+    // Smoked architectural glass / dark stone base
     vec3 wallTint = mix(
-      vec3(0.003, 0.004, 0.011),
-      vec3(0.006, 0.007, 0.016),
+      vec3(0.005, 0.007, 0.014),
+      vec3(0.010, 0.012, 0.022),
       s2
     );
     if (isHeritage > 0.5) {
-      wallTint = vec3(0.012, 0.010, 0.014); // warm charcoal-sandstone feel
+      wallTint = vec3(0.022, 0.018, 0.016); // wet granite/sandstone (Fullerton Hotel feel)
     } else if (isCivic > 0.5) {
-      wallTint = vec3(0.006, 0.008, 0.018);
+      wallTint = vec3(0.010, 0.012, 0.020);
     }
 
-    // Subtle directional moonlight + Fresnel sky glass reflection
-    float fres = pow(max(0.0, 1.0 - clamp(dot(viewDir, n), 0.0, 1.0)), 3.8);
-    vec3 glassRim = mix(vec3(0.008, 0.038, 0.082), vec3(0.045, 0.011, 0.082), 0.5 + 0.5 * n.x);
-    float moon = max(dot(n, normalize(vec3(0.5, 0.35, 0.78))), 0.0);
-    vec3 facade = wallTint + glassRim * fres * (0.40 + 0.55 * isTower) + vec3(0.003, 0.005, 0.012) * moon;
-
-    // Facade UV in real-world metres: x = horizontal arc along edge, y = world height
-    // Tightened podium/facade bay rhythm so close-up buildings look architectural, never chunky
-    float bayW = mix(2.3, 3.3, s1);
-    float floorH = mix(3.05, 3.75, s2);
+    // Facade UV in real-world metres
+    float bayW = mix(2.2, 3.2, s1);
+    float floorH = mix(3.1, 3.8, s2);
     if (isTower > 0.5) {
-      bayW = mix(2.4, 3.4, s1);
-      floorH = mix(3.35, 4.05, s2);
+      bayW = mix(2.2, 3.1, s1);
+      floorH = mix(3.4, 4.1, s2);
     } else if (isRes > 0.5) {
       bayW = mix(2.6, 3.6, s1);
       floorH = mix(2.9, 3.35, s2);
     } else if (isHeritage > 0.5) {
       bayW = mix(2.8, 3.8, s1);
-      floorH = mix(3.6, 4.4, s2);
+      floorH = mix(3.7, 4.4, s2);
     }
 
     vec2 cellCoord = vec2(vFacadeUv.x / bayW, vFacadeUv.y / floorH);
@@ -208,110 +214,131 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
     vec2 localUv = fract(cellCoord);
     vec2 fw = fwidth(cellCoord);
 
-    // Crisp recessed window apertures (tighter so nearby podiums stay sleek & dark!)
-    float winHalfW = mix(0.20, 0.31, s3);
-    float winHalfH = mix(0.18, 0.27, s4);
-    if (isTower > 0.5 && s3 > 0.35) {
-      winHalfW = 0.34; // slender curtain wall panes
-      winHalfH = 0.27;
-    } else if (isCommercial > 0.5 && s4 > 0.45) {
-      winHalfW = 0.38; // slim horizontal ribbon glazing
-      winHalfH = 0.20;
+    // Subtle per-pane glass tilt perturbation so reflections break naturally pane-by-pane
+    float paneJitter = hash21(cellId + vSeed * 13.7) - 0.5;
+    vec3 paneN = normalize(n + vec3(paneJitter * 0.045, (hash21(cellId * 1.9 + vSeed) - 0.5) * 0.032, paneJitter * 0.045));
+    float fres = pow(max(0.0, 1.0 - clamp(dot(viewDir, paneN), 0.0, 1.0)), 3.2);
+    vec3 reflDir = reflect(-viewDir, paneN);
+    float skyH = clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0);
+    // Procedural storm-sky & glowing skyline reflection on wet tower glass
+    vec3 envSky = mix(
+      mix(vec3(0.075, 0.032, 0.095), vec3(0.015, 0.068, 0.125), smoothstep(-0.6, 0.6, reflDir.x)),
+      vec3(0.008, 0.016, 0.038),
+      smoothstep(0.45, 0.92, skyH)
+    );
+    float cbdBand = abs(reflDir.y - 0.06) * 7.5;
+    float cityGlowBand = exp(-(cbdBand * cbdBand));
+    envSky += vec3(0.09, 0.065, 0.12) * cityGlowBand * (0.5 + 0.5 * sin(reflDir.x * 11.0 + vSeed * 6.0));
+    float moon = max(dot(paneN, normalize(vec3(0.45, 0.42, 0.78))), 0.0);
+    vec3 facade = wallTint + envSky * fres * (0.38 + 0.72 * isTower) + vec3(0.006, 0.009, 0.018) * moon;
+
+    // Crisp recessed window apertures + dark brushed aluminum spandrels & mullions
+    float winHalfW = mix(0.24, 0.34, s3);
+    float winHalfH = mix(0.20, 0.29, s4);
+    if (isTower > 0.5) {
+      winHalfW = mix(0.36, 0.42, s3);
+      winHalfH = mix(0.28, 0.34, s4);
+    } else if (isCommercial > 0.5 && s4 > 0.42) {
+      winHalfW = 0.42;
+      winHalfH = 0.22;
     } else if (isHeritage > 0.5) {
-      winHalfW = 0.20;
-      winHalfH = 0.26;
+      winHalfW = 0.22;
+      winHalfH = 0.28;
     }
 
     float maskX = aaBox(localUv.x, 0.5, winHalfW, fw.x);
-    float maskY = aaBox(localUv.y, 0.52, winHalfH, fw.y);
+    float maskY = aaBox(localUv.y, 0.53, winHalfH, fw.y);
     float winMask = maskX * maskY;
+    float shimmerFade = smoothstep(0.68, 0.14, max(fw.x, fw.y));
 
-    // Distance anti-shimmer fade: gracefully transition micro-windows into sleek soft ribbons
-    float shimmerFade = smoothstep(0.65, 0.16, max(fw.x, fw.y));
+    // Metallic spandrel edge gleam separating floors on glass skyscrapers
+    float spandrel = aaBox(localUv.y, 0.08, 0.04, fw.y) * shimmerFade * (isTower + isCommercial * 0.5);
+    facade += vec3(0.025, 0.036, 0.056) * spandrel * (0.4 + 0.8 * fres);
 
     // Dark mechanical/refuge floors every 12..19 storeys on tall towers
     float mechStep = 12.0 + floor(s4 * 8.0);
     float isMechFloor = step(0.5, isTower) * step(vHeight, 500.0) * step(mod(cellId.y + floor(s1 * 7.0), mechStep), 0.5) * step(4.0, cellId.y);
 
-    // Ground arcade / podium base logic
-    float aboveLobby = smoothstep(3.6, 5.8, vFacadeUv.y);
+    float aboveLobby = smoothstep(3.8, 5.8, vFacadeUv.y);
     float belowRoof = smoothstep(vHeight + 0.1, vHeight - 1.8, vFacadeUv.y);
 
-    // Per-window & per-floor occupancy hash
     float floorRand = hash21(vec2(cellId.y, vSeed * 43.7));
     float winRand = hash21(cellId + vec2(vSeed * 91.3, vSeed * 17.9));
-    float clusterRand = hash21(vec2(floor(cellId.x * 0.28), cellId.y + vSeed * 19.0));
+    float clusterRand = hash21(vec2(floor(cellId.x * 0.22), cellId.y + vSeed * 19.0));
 
-    float occRate = 0.16 + 0.10 * s2;
-    if (isRes > 0.5) occRate = 0.11 + 0.08 * s1;
-    if (isHeritage > 0.5) occRate = 0.20;
-    if (isCivic > 0.5) occRate = 0.12;
+    float occRate = 0.18 + 0.12 * s2;
+    if (isRes > 0.5) occRate = 0.12 + 0.08 * s1;
+    if (isHeritage > 0.5) occRate = 0.28;
+    if (isCivic > 0.5) occRate = 0.15;
 
-    // Executive lit office bands on towers
-    float execBand = step(0.89, floorRand) * (isTower + isCommercial * 0.65);
-    float litProb = clamp(occRate + clusterRand * 0.16 + execBand * 0.36, 0.0, 0.85);
+    // Realistic corporate open-plan lit floor bands
+    float execBand = step(0.86, floorRand) * (isTower + isCommercial * 0.65);
+    float litProb = clamp(occRate + clusterRand * 0.20 + execBand * 0.42, 0.0, 0.88);
     float isLit = step(1.0 - litProb, winRand) * (1.0 - isMechFloor) * aboveLobby * belowRoof;
 
-    // Window palette: predominantly cool ice/cyan & warm amber executive offices, sparse magenta accent
-    vec3 coolOffice = vec3(0.42, 0.76, 1.0);
-    vec3 cyanOffice = vec3(0.06, 0.82, 1.0);
-    vec3 warmOffice = vec3(1.0, 0.66, 0.28);
-    vec3 magentaAccent = vec3(1.0, 0.16, 0.72);
-    vec3 violetOffice = vec3(0.45, 0.26, 1.0);
+    // Realistic Singapore night office Kelvin balance (warm tungsten, neutral office, cool LED, rare neon accent!)
+    vec3 warm2700 = vec3(1.0, 0.68, 0.34);
+    vec3 neut4000 = vec3(0.95, 0.89, 0.78);
+    vec3 cool5600 = vec3(0.62, 0.81, 0.98);
+    vec3 accentCyan = vec3(0.14, 0.82, 1.0);
+    vec3 accentMag = vec3(0.95, 0.24, 0.72);
 
     float colorPick = hash21(cellId * 1.7 + vec2(vSeed * 37.0, 3.1));
-    vec3 winCol = mix(coolOffice, warmOffice, step(0.42 + s1 * 0.24, colorPick));
-    winCol = mix(winCol, cyanOffice, step(0.84, colorPick) * (isTower + isCommercial));
-    winCol = mix(winCol, magentaAccent, step(0.96, colorPick) * step(vKind, 1.5));
-    winCol = mix(winCol, violetOffice, step(0.92, colorPick) * isCivic);
+    vec3 winCol = mix(cool5600, neut4000, step(0.35, colorPick));
+    winCol = mix(winCol, warm2700, step(0.62, colorPick));
+    // Sparse tasteful architectural signage/feature offices
+    winCol = mix(winCol, accentCyan, step(0.93, colorPick) * (isTower + isCommercial));
+    winCol = mix(winCol, accentMag, step(0.985, colorPick) * step(vKind, 1.5));
     if (isHeritage > 0.5) {
-      winCol = mix(warmOffice * 1.05, vec3(1.0, 0.82, 0.52), winRand);
+      winCol = mix(vec3(1.0, 0.70, 0.36), vec3(1.0, 0.84, 0.54), winRand);
     }
 
-    // Subtle interior depth gradient (brighter desk horizon, darker ceiling soffit & subtle blinds)
-    float interiorDepth = smoothstep(0.05, 0.45, localUv.y) * mix(1.0, 0.44, smoothstep(0.60, 0.98, localUv.y));
-    float blindLine = 0.86 + 0.14 * sin((localUv.y + winRand) * 18.0);
-    float winIntensity = mix(0.20, 1.02, pow(winRand, 1.35)) * interiorDepth * blindLine;
-    // Let only a tiny fraction of crisp bright windows cross bloom threshold subtly
-    if (winRand > 0.955 && (isTower > 0.5 || isCommercial > 0.5)) {
-      winIntensity *= 1.32;
+    // Parallax interior office depth: bright ceiling wash, softer floor, subtle desk/blind silhouette!
+    float ceilingLight = smoothstep(0.42, 0.92, localUv.y);
+    float deskBand = 1.0 - smoothstep(0.18, 0.36, localUv.y) * 0.45 * step(0.4, winRand);
+    float blinds = 0.88 + 0.12 * sin((localUv.y + winRand) * 26.0);
+    float interiorDepth = mix(0.46, 1.12, ceilingLight) * deskBand * blinds;
+    float pillarSilhouette = 1.0 - 0.38 * smoothstep(0.06, 0.0, abs(localUv.x - (0.35 + winRand * 0.3))) * step(0.58, winRand);
+    float winIntensity = mix(0.24, 1.05, pow(winRand, 1.25)) * interiorDepth * pillarSilhouette;
+    if (winRand > 0.96 && (isTower > 0.5 || isCommercial > 0.5)) {
+      winIntensity *= 1.38;
     }
 
     vec3 litWindowCol = winCol * winIntensity;
 
-    // Distant smooth glass reflection ribbon fallback when fwidth exceeds window frequency
+    // Distant smooth glass reflection ribbon fallback
     float distantFloorBand = 0.5 + 0.5 * sin(vFacadeUv.y * (6.28318 / floorH) * 0.5);
-    float distantLit = step(0.79, floorRand) * (0.35 + 0.65 * distantFloorBand) * aboveLobby * belowRoof * (1.0 - isMechFloor);
-    vec3 distantColor = mix(coolOffice, warmOffice, s3) * distantLit * 0.18;
+    float distantLit = step(0.76, floorRand) * (0.35 + 0.65 * distantFloorBand) * aboveLobby * belowRoof * (1.0 - isMechFloor);
+    vec3 distantColor = mix(cool5600, warm2700, s3) * distantLit * 0.22;
 
     facade += mix(distantColor, litWindowCol * winMask * isLit, shimmerFade);
 
-    // Subtle architectural mullion sheen on unlit dark glazing
-    float darkGlassSheen = winMask * (1.0 - isLit) * shimmerFade * (0.010 + 0.024 * fres);
-    facade += vec3(0.05, 0.09, 0.18) * darkGlassSheen;
+    // Unlit glass reflects noticeably brighter than solid mullions/concrete
+    float darkGlassSheen = winMask * (1.0 - isLit) * shimmerFade * (0.015 + 0.042 * fres);
+    facade += envSky * darkGlassSheen * 1.4;
 
-    // Ground-floor restrained warm/cyan arcade lobby glow (y = 0.2 .. 4.3 m)
-    float lobbyMask = (1.0 - smoothstep(3.2, 4.6, vFacadeUv.y)) * smoothstep(0.08, 0.65, vFacadeUv.y);
-    float lobbyBay = aaBox(fract(vFacadeUv.x / 4.4), 0.5, 0.28, fwidth(vFacadeUv.x / 4.4));
-    float lobbyLit = step(0.45, hash21(vec2(floor(vFacadeUv.x / 4.4), vSeed * 15.1)));
-    vec3 lobbyCol = mix(vec3(0.06, 0.58, 0.85), vec3(0.95, 0.52, 0.20), step(0.45, s1));
+    // Warm architectural arcade lobby colonnade glow at street level (y = 0.2..4.4 m)
+    float lobbyMask = (1.0 - smoothstep(3.4, 4.6, vFacadeUv.y)) * smoothstep(0.08, 0.55, vFacadeUv.y);
+    float lobbyBay = aaBox(fract(vFacadeUv.x / 4.2), 0.5, 0.30, fwidth(vFacadeUv.x / 4.2));
+    float lobbyLit = step(0.40, hash21(vec2(floor(vFacadeUv.x / 4.2), vSeed * 15.1)));
+    vec3 lobbyCol = mix(vec3(0.95, 0.66, 0.30), vec3(0.24, 0.72, 0.95), step(0.66, s1));
     if (isRes > 0.5) lobbyCol *= 0.28;
-    facade += lobbyCol * lobbyMask * lobbyBay * lobbyLit * (0.18 + 0.12 * isCommercial);
+    facade += lobbyCol * lobbyMask * lobbyBay * lobbyLit * (0.22 + 0.14 * isCommercial);
 
-    // Subtle vertical crown accent strip on select tall towers (top 8..16%)
-    if (isTower > 0.5 && vHeight > 85.0 && s3 > 0.62) {
-      float topBand = smoothstep(vHeight - 10.0, vHeight - 1.5, vFacadeUv.y) * smoothstep(vHeight + 0.2, vHeight - 1.2, vFacadeUv.y);
-      facade += decodeNeonColor(s1) * topBand * 0.20;
+    // Restrained corporate crown glow band on tall towers
+    if (isTower > 0.5 && vHeight > 95.0 && s3 > 0.58) {
+      float topBand = smoothstep(vHeight - 8.5, vHeight - 1.2, vFacadeUv.y) * smoothstep(vHeight + 0.2, vHeight - 1.0, vFacadeUv.y);
+      facade += mix(vec3(0.55, 0.78, 1.0), decodeNeonColor(s1), 0.45) * topBand * 0.20;
     }
 
-    // Restrained upward street-neon bounce near street level (y = 0 .. 18 m)
-    float bounceFalloff = exp(-vWorldPos.y * 0.105);
+    // Subtle upward streetlamp/neon wet bounce near street level (y = 0 .. 18 m)
+    float bounceFalloff = exp(-vWorldPos.y * 0.11);
     float sideMix = smoothstep(-0.7, 0.7, sin(vWorldPos.x * 0.018 + vWorldPos.z * 0.014));
-    vec3 bounceCol = mix(vec3(0.018, 0.12, 0.22), vec3(0.15, 0.02, 0.20), sideMix);
+    vec3 bounceCol = mix(vec3(0.04, 0.10, 0.16), vec3(0.11, 0.04, 0.14), sideMix);
     if (isHeritage > 0.5) {
-      bounceCol = mix(bounceCol, vec3(0.18, 0.10, 0.03), 0.6);
+      bounceCol = vec3(0.22, 0.14, 0.05);
     }
-    facade += bounceCol * bounceFalloff * 0.36;
+    facade += bounceCol * bounceFalloff * 0.38;
 
     return facade;
   }

@@ -32,9 +32,9 @@ An arcade street-racing game set in a neon, rain-soaked Marina Bay built from re
 
 ## Measured Performance & Bundle
 
-- **First load (production build)**: 1.58 MB raw / 468.0 KB gzipped total across all assets (including `public/city.json` at 638.9 KB raw / 137.9 KB gzipped, `three`, `postprocessing`, and self-hosted `Oxanium` fonts).
+- **First load (production build)**: 1.67 MB raw / 525.7 KB gzipped total across all assets (including `public/city.json` at 638.9 KB raw / 137.9 KB gzipped, `three`, `postprocessing` with `SMAAEffect`, and self-hosted `Oxanium` fonts).
 - **Render budget**:
-  - Phase 4 High (with half-res planar reflection pass): **60 fps**, **179 draw calls**, ~275k triangles.
+  - Phase 4 High (with half-res planar reflection pass + SMAA): **60 fps**, **181–182 draw calls**, ~275k triangles.
   - Low quality fallback (no planar reflections, DPR 1.0, reduced rain): **60 fps**, **104 draw calls**, ~163k triangles.
 - **Automatic fallback**: Drops from High to Low automatically if sustained frame rate dips below 28 fps after warm-up.
 - **Route & lap**: 3,740 m anticlockwise circuit, 16 m+ road width, 0 building overlaps, 0 barrier intersections; optimal autopilot lap completes in **~71.3 s** at 230 km/h top speed (typical clean human laps land around **80–95 s**).

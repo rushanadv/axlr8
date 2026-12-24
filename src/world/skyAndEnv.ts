@@ -58,55 +58,60 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float elev = clamp(dir.y, -0.2, 1.0);
     float h = max(elev, 0.0);
 
-    // ----- Neon Singapore tropical storm night -----
-    vec3 zenith = vec3(0.004, 0.006, 0.018);          // deep #03040a
-    vec3 upperSky = vec3(0.010, 0.012, 0.036);        // night indigo
-    vec3 horizonViolet = vec3(0.075, 0.020, 0.165);   // #1b0b38 haze
-    vec3 horizonCyan = vec3(0.015, 0.055, 0.135);     // #0c1a38 bay side
-    vec3 horizonMagenta = vec3(0.115, 0.014, 0.125);  // CBD bounce (-X)
+    // ----- Photoreal stormy Singapore night sky -----
+    vec3 zenith = vec3(0.003, 0.005, 0.015);
+    vec3 upperSky = vec3(0.008, 0.014, 0.032);
+    vec3 horizonViolet = vec3(0.058, 0.024, 0.115);   // restrained humid haze
+    vec3 horizonCyan = vec3(0.018, 0.058, 0.120);     // Marina Bay glow
+    vec3 horizonWarm = vec3(0.115, 0.058, 0.042);     // sodium port / CBD city-dome haze
 
-    // Azimuthal city light pollution: CBD west (-X), bay/east (+X)
-    float westBias = smoothstep(-0.2, -0.95, dir.x);
+    float westBias = smoothstep(-0.1, -0.92, dir.x);
     float eastBias = smoothstep(-0.1, 0.9, dir.x);
-    vec3 horizonCol = mix(horizonViolet, horizonCyan, eastBias * 0.55);
-    horizonCol = mix(horizonCol, horizonMagenta, westBias * 0.45);
+    vec3 horizonCol = mix(horizonViolet, horizonCyan, eastBias * 0.58);
+    horizonCol = mix(horizonCol, horizonWarm, westBias * 0.42);
 
-    float hazeBand = pow(1.0 - h, 4.2);
-    vec3 neonSky = mix(zenith, upperSky, smoothstep(0.9, 0.12, h));
+    float hazeBand = pow(max(0.0, 1.0 - h), 4.0);
+    vec3 neonSky = mix(zenith, upperSky, smoothstep(0.92, 0.10, h));
     neonSky = mix(neonSky, horizonCol, hazeBand);
 
-    // Subtle below-horizon falloff matching deep violet fog (#0b061d linear)
     if (elev < 0.0) {
       neonSky = mix(horizonCol, vec3(0.0033, 0.0018, 0.012), smoothstep(0.0, -0.22, elev));
     }
 
-    // Drifting low tropical rain clouds (projected onto overhead dome plane)
+    // Billowing multi-octave tropical cumulonimbus rain clouds with city light pollution underlighting
     if (elev > -0.02) {
-      vec2 cloudUv = dir.xz / (h + 0.19);
-      float drift = uTime * 0.014;
-      float c1 = fbm(cloudUv * 0.65 + vec2(drift, drift * 0.35));
-      float c2 = fbm(cloudUv * 1.45 - vec2(drift * 0.7, -drift * 0.5) + c1 * 0.55);
-      float clouds = smoothstep(0.30, 0.78, c1 * 0.62 + c2 * 0.48);
-      float cloudFade = smoothstep(-0.02, 0.16, elev) * smoothstep(0.98, 0.38, h);
+      vec2 cloudUv = dir.xz / (h + 0.16);
+      float drift = uTime * 0.012;
+      float c1 = fbm(cloudUv * 0.58 + vec2(drift, drift * 0.30));
+      float c2 = fbm(cloudUv * 1.65 - vec2(drift * 0.6, -drift * 0.45) + c1 * 0.65);
+      float c3 = fbm(cloudUv * 3.4 + vec2(-drift * 0.35, drift * 0.5) + c2 * 0.35);
+      float clouds = smoothstep(0.28, 0.80, c1 * 0.52 + c2 * 0.34 + c3 * 0.14);
+      float cloudFade = smoothstep(-0.02, 0.14, elev) * smoothstep(0.99, 0.30, h);
 
-      // Dark storm belly + subtle city underglow along horizon edge
-      vec3 cloudDark = vec3(0.006, 0.006, 0.018);
+      vec3 cloudDark = vec3(0.004, 0.005, 0.014);
       vec3 underglow = mix(
-        vec3(0.11, 0.022, 0.18),
-        vec3(0.02, 0.09, 0.17),
-        smoothstep(-0.6, 0.6, dir.x + dir.z * 0.25)
+        vec3(0.115, 0.048, 0.125),
+        vec3(0.032, 0.088, 0.145),
+        smoothstep(-0.55, 0.55, dir.x + dir.z * 0.25)
       );
-      float glowMask = pow(1.0 - h, 2.4) * smoothstep(0.35, 0.85, c2);
-      // Occasional distant gentle neon city shimmer band in cloud bottoms
-      float pulse = 0.88 + 0.12 * sin(uTime * 0.23 + dir.x * 2.5);
-      vec3 cloudColor = mix(cloudDark, underglow * pulse, glowMask * 0.9);
-      neonSky = mix(neonSky, cloudColor, clouds * cloudFade * 0.88);
+      underglow = mix(underglow, vec3(0.135, 0.075, 0.040), westBias * 0.35 * c3);
+      float glowMask = pow(max(0.0, 1.0 - h), 2.1) * smoothstep(0.32, 0.86, c2);
+
+      // Subtle distant tropical sheet lightning illuminating cloud pockets periodically
+      float lPhase = fract(uTime * 0.09);
+      float lBurst = smoothstep(0.92, 0.945, lPhase) * (1.0 - smoothstep(0.945, 0.985, lPhase));
+      float lPocket = smoothstep(0.58, 0.92, c1) * smoothstep(0.55, 0.85, sin(dir.x * 2.2 - 0.8));
+      vec3 lightning = vec3(0.32, 0.46, 0.82) * lBurst * lPocket * 0.55;
+
+      vec3 cloudColor = mix(cloudDark, underglow + lightning, glowMask * 0.95);
+      neonSky = mix(neonSky, cloudColor, clouds * cloudFade * 0.90);
     }
 
-    // Razor-soft distant horizon bloom ribbon right at city skyline base
-    float horizonRibbon = exp(-pow(abs(elev - 0.012) * 18.0, 2.0));
-    vec3 ribbonTint = mix(vec3(0.12, 0.025, 0.19), vec3(0.025, 0.11, 0.20), eastBias * 0.6);
-    neonSky += ribbonTint * horizonRibbon * 0.38;
+    // Soft atmospheric horizon light dome hugging skyline silhouettes
+    float hd = abs(elev - 0.014) * 16.0;
+    float horizonRibbon = exp(-(hd * hd));
+    vec3 ribbonTint = mix(vec3(0.105, 0.052, 0.125), vec3(0.032, 0.095, 0.165), eastBias * 0.55);
+    neonSky += ribbonTint * horizonRibbon * 0.42;
 
     // Subtle filmic grain to prevent dark gradient banding
     float grain = (hash21(gl_FragCoord.xy + fract(uTime) * 17.0) - 0.5) * 0.004;
@@ -171,11 +176,11 @@ function createNeonEnvMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarge
   // Subtle indigo floor bounce so metal undersides aren't clipped to dead black
   addPanel(20, 20, [0, -6.5, 0], [0, 0, 0], 0x0b1024, 0.55);
 
-  // Overhead sweeping cyan and magenta studio light tubes for glossy black car clearcoat
-  addPanel(16, 1.3, [-4.5, 6.4, 0], [0, 0, 0], 0x19e3ff, 3.4);
-  addPanel(16, 1.3, [4.5, 6.4, 0], [0, 0, 0], 0xff2bd6, 3.8);
-  addPanel(12, 2.2, [0, 6.6, -5.5], [0, 0, 0], 0x5c34d6, 2.0);
-  addPanel(10, 0.9, [0, 6.3, 6.0], [0, 0, 0], 0x9cecff, 2.2);
+  // Overhead sweeping wet-night studio light tubes for glossy obsidian car clearcoat
+  addPanel(16, 1.1, [-4.2, 6.4, 0], [0, 0, 0], 0xdff4ff, 4.2);
+  addPanel(16, 1.1, [4.2, 6.4, 0], [0, 0, 0], 0x9fe4ff, 3.6);
+  addPanel(14, 1.8, [0, 6.6, -5.5], [0, 0, 0], 0xff5fd8, 2.6);
+  addPanel(12, 0.85, [0, 6.3, 6.0], [0, 0, 0], 0x19e3ff, 3.0);
 
   // Lateral skyline reflection bands (amber highlights pop cleanly off curved fenders)
   addPanel(18, 1.0, [-10.5, 1.8, 0], [0, 1.5, 0], 0xffb020, 2.1);

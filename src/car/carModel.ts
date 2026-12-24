@@ -371,45 +371,46 @@ export function createCarModel(): CarModelHandle {
   // --- Shared PBR / Emissive Materials ---
   const paintBlack = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x090a10,
-      metalness: 0.65,
-      roughness: 0.22,
+      color: 0x111624,
+      metalness: 0.88,
+      roughness: 0.14,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.55,
+      clearcoatRoughness: 0.035,
+      envMapIntensity: 2.35,
     })
   );
 
   const matteCarbon = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x101218,
-      metalness: 0.35,
-      roughness: 0.62,
+      color: 0x14171f,
+      metalness: 0.42,
+      roughness: 0.52,
+      envMapIntensity: 1.1,
     })
   );
 
   const roofAmber = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xffb020,
-      metalness: 0.22,
-      roughness: 0.18,
+      metalness: 0.28,
+      roughness: 0.14,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
+      clearcoatRoughness: 0.04,
       emissive: 0xff9d00,
-      emissiveIntensity: 0.20,
-      envMapIntensity: 1.35,
+      emissiveIntensity: 0.16,
+      envMapIntensity: 1.85,
     })
   );
 
   const darkGlass = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x050811,
-      metalness: 0.4,
-      roughness: 0.05,
+      color: 0x050914,
+      metalness: 0.55,
+      roughness: 0.03,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: 0.025,
       reflectivity: 1.0,
-      envMapIntensity: 1.9,
+      envMapIntensity: 2.55,
     })
   );
 

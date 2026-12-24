@@ -189,49 +189,51 @@ function buildMBS(
         float dist = length(cameraPosition - vWorldPos);
         float fres = pow(max(0.0, 1.0 - clamp(dot(v, n), 0.0, 1.0)), 3.0);
 
-        // Sleek dark obsidian-blue curtain wall glass
-        vec3 base = vec3(0.010, 0.014, 0.032);
-        base += vec3(0.025, 0.12, 0.22) * fres;
+        // Photoreal dark marine curtain-wall glass reflecting stormy sky
+        vec3 base = vec3(0.012, 0.016, 0.028);
+        vec3 reflDir = reflect(-v, n);
+        vec3 skyRefl = mix(vec3(0.06, 0.045, 0.11), vec3(0.014, 0.032, 0.072), clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0));
+        base += skyRefl * (0.28 + fres * 1.15);
 
-        // Horizontal hotel suite balcony bands + subtle warm/cyan glowing suites
+        // Warm 3000K hotel suite interiors behind glass balcony rails
         float floorH = 3.55;
         float floorIdx = floor(vLocalPos.y / floorH);
         float fy = fract(vLocalPos.y / floorH);
-        float bx = fract((vLocalPos.x + vLocalPos.z) / 3.6);
-        vec2 fw = fwidth(vec2((vLocalPos.x + vLocalPos.z) / 3.6, vLocalPos.y / floorH));
+        float bayCoord = (vLocalPos.x + vLocalPos.z) / 3.9;
+        float bx = fract(bayCoord);
+        vec2 fw = fwidth(vec2(bayCoord, vLocalPos.y / floorH));
         float antiShimmer = smoothstep(0.7, 0.15, max(fw.x, fw.y));
 
-        float suiteLit = step(0.58, hash21(vec2(floor((vLocalPos.x + vLocalPos.z) / 3.6), floorIdx)));
-        float winMask = smoothstep(0.14, 0.28, fy) * (1.0 - smoothstep(0.70, 0.84, fy))
-                      * smoothstep(0.08, 0.18, bx) * (1.0 - smoothstep(0.82, 0.92, bx));
+        float suiteRand = hash21(vec2(floor(bayCoord), floorIdx));
+        float suiteLit = step(0.56, suiteRand);
+        float winMask = smoothstep(0.16, 0.30, fy) * (1.0 - smoothstep(0.72, 0.86, fy))
+                      * smoothstep(0.10, 0.22, bx) * (1.0 - smoothstep(0.78, 0.90, bx));
 
-        vec3 warmSuite = vec3(1.0, 0.72, 0.34) * 1.15;
-        vec3 coolSuite = vec3(0.12, 0.78, 1.0) * 1.05;
-        vec3 suiteCol = mix(warmSuite, coolSuite, step(0.68, hash21(vec2(floorIdx, floor((vLocalPos.x + vLocalPos.z) / 3.6) + 7.0))));
+        vec3 warmGold = vec3(1.0, 0.72, 0.34) * mix(0.75, 1.32, suiteRand);
+        vec3 coolTV = vec3(0.55, 0.80, 1.0) * 0.85;
+        vec3 suiteCol = mix(warmGold, coolTV, step(0.84, hash21(vec2(floorIdx, floor(bayCoord) + 7.0))));
         float aboveBase = smoothstep(6.0, 12.0, vLocalPos.y);
         float belowDeck = smoothstep(195.0, 186.0, vLocalPos.y);
 
-        // Glowing crisp horizontal slab fins every floor
-        float slabLine = smoothstep(0.08, 0.01, abs(fy - 0.05));
-        base += vec3(0.025, 0.09, 0.18) * slabLine * antiShimmer * 0.6;
+        // Subtle glass balcony balustrade glint (no loud wireframe!)
+        float slabLine = smoothstep(0.06, 0.008, abs(fy - 0.12));
+        base += vec3(0.035, 0.055, 0.095) * slabLine * antiShimmer * (0.35 + fres * 0.8);
 
-        // Vertical architectural edge glow fins
-        float vFin = smoothstep(0.06, 0.01, abs(bx - 0.02));
-        base += vec3(0.04, 0.16, 0.28) * vFin * antiShimmer * 0.35;
+        // Soft warm hotel room interiors with curtain/ceiling depth
+        float depth = mix(0.45, 1.05, smoothstep(0.25, 0.75, fy));
+        base += suiteCol * depth * winMask * suiteLit * aboveBase * belowDeck * mix(0.32, 1.0, antiShimmer);
 
-        // Illuminated hotel suites
-        base += suiteCol * winMask * suiteLit * aboveBase * belowDeck * mix(0.32, 1.0, antiShimmer);
+        // Warm golden architectural wash right beneath cantilevered Skypark belly
+        float crownGlow = smoothstep(152.0, 195.0, vLocalPos.y);
+        base += vec3(0.28, 0.16, 0.07) * crownGlow * 0.75;
 
-        // Warm upward architectural soffit wash right under the Skypark belly
-        float crownGlow = smoothstep(155.0, 194.0, vLocalPos.y);
-        base += mix(vec3(0.06, 0.14, 0.28), vec3(0.28, 0.12, 0.06), 0.45) * crownGlow * 0.65;
+        // Soft waterfront atrium bounce
+        float lowGlow = exp(-vLocalPos.y * 0.055);
+        base += vec3(0.08, 0.14, 0.22) * lowGlow * 0.55;
 
-        // Subtle cyan/magenta reflection bounce on the lower bay lobby facade
-        float lowGlow = exp(-vLocalPos.y * 0.06);
-        base += vec3(0.03, 0.22, 0.32) * lowGlow * 0.55;
-
-        float fogA = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
-        base = mix(base, uFogColor, clamp(fogA, 0.0, 1.0));
+        float fogD = uFogDensity * dist;
+        float fogA = 1.0 - exp(-(fogD * fogD));
+        base = clamp(mix(base, uFogColor, clamp(fogA, 0.0, 1.0)), vec3(0.0), vec3(6.0));
         gl_FragColor = vec4(base, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

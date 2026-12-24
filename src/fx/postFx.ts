@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import {
+  BlendFunction,
   BloomEffect,
   BrightnessContrastEffect,
   ChromaticAberrationEffect,
   EffectComposer,
   EffectPass,
   HueSaturationEffect,
+  NoiseEffect,
   RenderPass,
+  SMAAEffect,
+  SMAAPreset,
   ToneMappingEffect,
   ToneMappingMode,
   VignetteEffect,
@@ -49,15 +53,22 @@ export function createPostFx(
 
   const renderPass = new RenderPass(scene, camera);
 
-  // Tight selective bloom strictly on emissive neon above threshold (keeps ~85% of frame dark).
+  // Tight selective anamorphic-feel bloom strictly on bright lights, windows & taillights.
   const bloom = new BloomEffect({
     mipmapBlur: true,
-    luminanceThreshold: 1.08,
-    luminanceSmoothing: 0.22,
-    intensity: quality === 'high' ? 0.65 : 0.48,
-    radius: 0.72,
+    luminanceThreshold: 1.15,
+    luminanceSmoothing: 0.24,
+    intensity: quality === 'high' ? 0.54 : 0.42,
+    radius: 0.68,
     levels: quality === 'high' ? 7 : 5,
   });
+
+  // Post-process SMAA gives crisp edges on buildings, Flyer spokes & road lines with zero MSAA NaN risk.
+  const smaa = new SMAAEffect({ preset: SMAAPreset.HIGH });
+
+  // Subtle high-ISO cinema grain keeps dark gradients rich & photographic.
+  const grain = new NoiseEffect({ blendFunction: BlendFunction.SOFT_LIGHT });
+  grain.blendMode.opacity.value = 0.065;
 
   // Chromatic aberration is a CONVOLUTION effect in postprocessing, so it lives in its own EffectPass
   // and is disabled completely whenever offset is (0, 0) for zero GPU cost.
@@ -87,6 +98,8 @@ export function createPostFx(
   });
 
   const bloomPass = new EffectPass(camera, bloom);
+  const smaaPass = new EffectPass(camera, smaa);
+  smaaPass.enabled = quality === 'high';
   const chromaticPass = new EffectPass(camera, chromaticAberration);
   chromaticPass.enabled = false;
   const gradePass = new EffectPass(
@@ -94,6 +107,7 @@ export function createPostFx(
     toneMapping,
     brightnessContrast,
     hueSaturation,
+    grain,
     vignette,
   );
 
@@ -101,13 +115,15 @@ export function createPostFx(
   composer.addPass(bloomPass);
   composer.addPass(chromaticPass);
   composer.addPass(gradePass);
+  composer.addPass(smaaPass);
 
   let currentOffsetX = 0;
 
   const setQuality = (tier: QualityTier) => {
     currentQuality = tier;
-    bloom.intensity = tier === 'high' ? 0.65 : 0.48;
+    bloom.intensity = tier === 'high' ? 0.54 : 0.42;
     bloom.mipmapBlurPass.levels = tier === 'high' ? 7 : 5;
+    smaaPass.enabled = tier === 'high';
     composer.multisampling = 0;
     if (tier === 'low') {
       currentOffsetX = 0;

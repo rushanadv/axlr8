@@ -336,24 +336,24 @@ async function boot(): Promise<void> {
   const skyEnv = buildSkyAndEnv(scene, renderer);
   skyEnv.setMode(useNeon ? 'neon' : 'grey');
 
-  // Balanced lighting for PBR materials (car clearcoat, Esplanade spikes, ArtScience petals, curbs)
+  // Balanced lighting for wet-night PBR materials (car obsidian clearcoat, Esplanade spikes, ArtScience petals, curbs)
   const hemi = new THREE.HemisphereLight(
-    useNeon ? 0x4560aa : 0xdbe6f7,
-    useNeon ? 0x1a0836 : 0x3b414c,
-    useNeon ? 0.65 : 1.0,
+    useNeon ? 0x5c7ec8 : 0xdbe6f7,
+    useNeon ? 0x20103a : 0x3b414c,
+    useNeon ? 0.78 : 1.0,
   );
   scene.add(hemi);
 
   const keyLight = new THREE.DirectionalLight(
-    useNeon ? 0x7ac7ff : 0xfff5e4,
-    useNeon ? 1.1 : 1.6,
+    useNeon ? 0x9ecaff : 0xfff5e4,
+    useNeon ? 1.45 : 1.6,
   );
   keyLight.position.set(280, 480, -320);
   scene.add(keyLight);
 
   const rimLight = new THREE.DirectionalLight(
-    useNeon ? 0xff49cc : 0x89a0bf,
-    useNeon ? 0.55 : 0.45,
+    useNeon ? 0xff70d8 : 0x89a0bf,
+    useNeon ? 0.75 : 0.45,
   );
   rimLight.position.set(-420, 180, 340);
   scene.add(rimLight);

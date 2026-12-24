@@ -169,30 +169,32 @@ const WET_ROAD_FRAG = /* glsl */ `
                   + isRoute * smoothstep(0.18, 0.03, abs(uAbs - 0.64)) * 0.45;
     asphaltBase *= (1.0 - 0.28 * max(tireWear, tireRut));
 
-    // Organic rain puddle mask: ~45% mirror-smooth puddles, slightly pooled in ruts/shoulders.
-    float puddleNoise = fbm2(vWorldPos.xz * 0.042 + vec2(3.1, -7.4));
-    float puddleBias = tireRut * 0.16 + smoothstep(0.65, 0.94, uAbs) * 0.12;
-    float puddle = smoothstep(0.46, 0.64, puddleNoise + puddleBias);
-    float roughness = mix(0.35, 0.025, puddle);
+    // Realistic rain-soaked tarmac: matte coarse aggregate vs mirror puddles with dark wet meniscus rim.
+    float puddleNoise = fbm2(vWorldPos.xz * 0.046 + vec2(3.1, -7.4));
+    float puddleBias = tireRut * 0.18 + smoothstep(0.65, 0.94, uAbs) * 0.14;
+    float pRaw = puddleNoise + puddleBias;
+    float puddle = smoothstep(0.50, 0.65, pRaw);
+    float meniscus = smoothstep(0.42, 0.50, pRaw) * (1.0 - puddle);
+    float roughness = mix(0.42, 0.02, puddle);
+    asphaltBase *= 1.0 - meniscus * 0.42; // dark wet rim wrapping each puddle
 
     // Soft organic rain ripples inside puddles (faded smoothly with distance).
-    float rippleFade = (1.0 - smoothstep(18.0, 95.0, distToCam)) * mix(0.08, 0.85, puddle);
+    float rippleFade = (1.0 - smoothstep(18.0, 95.0, distToCam)) * mix(0.06, 0.82, puddle);
     vec2 ripGrad = vec2(0.0);
     if (rippleFade > 0.02) {
       ripGrad += rippleLayer(vWorldPos.xz, 1.35, 0.82, 0.0);
       if (uHighQuality > 0.5) {
-        ripGrad += rippleLayer(vWorldPos.xz + vec2(0.57, 0.71), 1.92, 0.68, 2.13) * 0.65;
+        ripGrad += rippleLayer(vWorldPos.xz + vec2(0.57, 0.71), 1.92, 0.68, 2.13) * 0.62;
       }
-      // Modulate organically by puddle noise so rings never read like stamped targets.
-      ripGrad *= 0.45 + 0.55 * valueNoise(vWorldPos.xz * 0.65 + uTime * 0.08);
+      ripGrad *= 0.42 + 0.58 * valueNoise(vWorldPos.xz * 0.65 + uTime * 0.08);
     }
 
-    // Subtle micro-asphalt tilt on damp surfaces for sparkling anisotropic specular.
-    vec2 microSlope = (vec2(fineGrain - 0.5, microGrain - 0.5)) * (1.0 - puddle) * 0.065 * grainFade;
+    // Micro asphalt sparkle & directional reflection blur.
+    vec2 microSlope = vec2(fineGrain - 0.5, microGrain - 0.5) * (1.0 - puddle) * 0.088 * grainFade;
     vec3 N = normalize(vec3(
-      ripGrad.x * 0.075 * rippleFade + microSlope.x,
+      ripGrad.x * 0.068 * rippleFade + microSlope.x,
       1.0,
-      ripGrad.y * 0.075 * rippleFade + microSlope.y
+      ripGrad.y * 0.068 * rippleFade + microSlope.y
     ));
 
     // Road markings drawn analytically in shader for zero extra draw calls & crisp AA.
@@ -270,32 +272,32 @@ const WET_ROAD_FRAG = /* glsl */ `
     // Subtle ambient + cool-violet sky bounce so damp road reads dark rather than pure zero black.
     vec3 color = albedo * (0.48 + 0.18 * (1.0 - puddle)) + markingColor * markingEmissive * 0.55;
 
-    // Planar reflection sampling with ripple distortion & vertical anisotropic damp streak.
+    // Planar reflection sampling with 5-tap vertical anisotropic smear on damp gravel tarmac.
     vec3 reflDir = reflect(-viewDir, N);
     float ndotv = clamp(dot(N, viewDir), 0.0, 1.0);
-    float fresnel = mix(0.10, 0.92, pow(max(1.0 - ndotv, 0.0), 3.4));
-    float reflStrength = fresnel * mix(0.46, 1.0, puddle);
+    float fresnel = mix(0.08, 0.94, pow(max(1.0 - ndotv, 0.0), 3.2));
+    float reflStrength = fresnel * mix(0.38, 1.0, puddle);
 
     vec3 reflColor;
     if (uUsePlanar > 0.5 && vReflCoord.w > 0.05) {
       vec2 baseUv = vReflCoord.xy / vReflCoord.w;
-      vec2 distOffset = N.xz * mix(0.022, 0.0085, puddle);
+      vec2 distOffset = N.xz * mix(0.026, 0.007, puddle);
       vec2 uv0 = clamp(baseUv + distOffset, vec2(0.002), vec2(0.998));
 
       if (uHighQuality > 0.5) {
-        // Vertical anisotropic streak smear on damp asphalt (tighter inside smooth mirror puddles).
-        float streakY = mix(0.022, 0.0022, puddle);
-        float streakX = mix(0.0035, 0.0008, puddle);
+        float streakY = mix(0.032, 0.0018, puddle);
+        float streakX = mix(0.0042, 0.0006, puddle);
         vec3 s0 = texture(uReflMap, uv0).rgb;
-        vec3 s1 = texture(uReflMap, clamp(uv0 + vec2(streakX, streakY), vec2(0.002), vec2(0.998))).rgb;
-        vec3 s2 = texture(uReflMap, clamp(uv0 + vec2(-streakX, -streakY * 0.85), vec2(0.002), vec2(0.998))).rgb;
-        reflColor = s0 * 0.50 + (s1 + s2) * 0.25;
+        vec3 s1 = texture(uReflMap, clamp(uv0 + vec2(streakX, streakY * 0.6), vec2(0.002), vec2(0.998))).rgb;
+        vec3 s2 = texture(uReflMap, clamp(uv0 + vec2(-streakX, -streakY * 0.5), vec2(0.002), vec2(0.998))).rgb;
+        vec3 s3 = texture(uReflMap, clamp(uv0 + vec2(0.0, streakY * 1.45), vec2(0.002), vec2(0.998))).rgb;
+        vec3 s4 = texture(uReflMap, clamp(uv0 + vec2(0.0, -streakY * 1.15), vec2(0.002), vec2(0.998))).rgb;
+        reflColor = s0 * 0.36 + (s1 + s2) * 0.20 + (s3 + s4) * 0.12;
       } else {
         reflColor = texture(uReflMap, uv0).rgb;
       }
 
-      // Soften reflection brightness slightly inside non-puddle damp tarmac and darken albedo underneath.
-      reflColor *= mix(0.76, 1.02, puddle);
+      reflColor *= mix(0.68, 1.05, puddle);
     } else {
       reflColor = fakeSkylineReflection(reflDir, vWorldPos.xz) * mix(0.75, 1.15, puddle);
     }
@@ -314,10 +316,16 @@ const WET_ROAD_FRAG = /* glsl */ `
       float localF = dot(toFrag, fwd);
       float localR = dot(toFrag, right);
 
-      // Cyan underglow ellipse directly around chassis.
-      float under = exp(-(localF * localF * 0.19 + localR * localR * 0.52));
+      // Grounded dark contact AO shadow directly under the chassis & tyres
+      float aoF = localF / 2.45;
+      float aoR = localR / 1.24;
+      float shadowMask = exp(-(aoF * aoF * 1.45 + aoR * aoR * 1.95));
+      color *= 1.0 - shadowMask * 0.82;
+
+      // Cyan underglow ellipse leaking softly outside chassis perimeter.
+      float under = exp(-(localF * localF * 0.16 + localR * localR * 0.44)) * (1.0 - shadowMask * 0.55);
       vec3 underCol = mix(vec3(0.04, 0.72, 1.0), vec3(0.32, 0.96, 1.0), uBoost * 0.6);
-      color += underCol * under * (0.16 + 0.20 * puddle + 0.14 * uBoost);
+      color += underCol * under * (0.14 + 0.18 * puddle + 0.14 * uBoost);
 
       // Twin headlight cone sheen stretching forward ahead of nose (-Z local).
       if (localF > 1.2 && localF < 38.0) {
