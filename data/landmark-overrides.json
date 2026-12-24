@@ -1,0 +1,143 @@
+{
+  "description": "Height overrides, exact OSM IDs, and hero landmark suppression rules for Singapore Marina Bay.",
+  "skyscrapers": [
+    {
+      "key": "Marina Bay Sands",
+      "height": 200,
+      "osmWayIds": [116801004, 172307472, 172307471],
+      "matchNames": ["Marina Bay Sands Tower 1", "Marina Bay Sands Tower 2", "Marina Bay Sands Tower 3"],
+      "approxLatLon": [1.2836, 103.8607],
+      "radiusM": 170
+    },
+    {
+      "key": "UOB Plaza One",
+      "height": 280,
+      "osmWayIds": [335167827],
+      "matchNames": ["UOB Plaza One", "UOB Plaza Tower 1"],
+      "excludeNames": ["Tower 2", "Plaza Two"],
+      "approxLatLon": [1.2855, 103.8502],
+      "radiusM": 90
+    },
+    {
+      "key": "One Raffles Place",
+      "height": 280,
+      "osmWayIds": [325793773],
+      "matchNames": [],
+      "excludeNames": ["Tower 2"],
+      "approxLatLon": [1.2847, 103.8511],
+      "radiusM": 90
+    },
+    {
+      "key": "Republic Plaza",
+      "height": 280,
+      "osmWayIds": [407705571],
+      "matchNames": ["Republic Plaza"],
+      "excludeNames": ["Republic Plaza II", "Republic Plaza 2"],
+      "approxLatLon": [1.2830, 103.8509],
+      "radiusM": 90
+    },
+    {
+      "key": "OCBC Centre",
+      "height": 198,
+      "osmWayIds": [460431821, 460431822],
+      "matchNames": ["OCBC Centre (Upper Block)"],
+      "excludeNames": ["Lower", "Middle", "South", "East", "North"],
+      "approxLatLon": [1.2852, 103.8493],
+      "radiusM": 90
+    },
+    {
+      "key": "Suntec City Towers",
+      "height": 181,
+      "osmWayIds": [46595145, 46595146, 46595147, 46595148, 102938119],
+      "matchNames": ["Suntec Tower 1", "Suntec Tower 2", "Suntec Tower 3", "Suntec Tower 4", "Suntec Tower 5"],
+      "approxLatLon": [1.2950, 103.8590],
+      "radiusM": 260
+    },
+    {
+      "key": "Swissotel The Stamford",
+      "height": 226,
+      "osmWayIds": [172364975],
+      "matchNames": ["Swissôtel The Stamford", "Swissotel The Stamford"],
+      "approxLatLon": [1.2933, 103.8534],
+      "radiusM": 100
+    }
+  ],
+  "heroLandmarks": {
+    "mbs": {
+      "fallbackLatLon": [1.28359, 103.86069],
+      "towerWayIds": [116801004, 172307472, 172307471],
+      "suppressWayIds": [116800998, 116801004, 172307471, 172307472],
+      "suppressRelIds": [],
+      "matchNames": ["SkyPark", "Marina Bay Sands Tower 1", "Marina Bay Sands Tower 2", "Marina Bay Sands Tower 3"]
+    },
+    "artscience": {
+      "fallbackLatLon": [1.28611, 103.85923],
+      "anchorRelId": 14314416,
+      "suppressWayIds": [],
+      "suppressRelIds": [14314416],
+      "matchNames": ["ArtScience Museum"],
+      "suppressRadiusM": 48
+    },
+    "flyer": {
+      "fallbackLatLon": [1.28941, 103.86312],
+      "anchorNodeId": 13725008268,
+      "wheelWayId": 230082125,
+      "suppressWayIds": [51761904, 230082125],
+      "suppressRelIds": [7227092, 7227093, 7227094],
+      "matchNames": ["Singapore Flyer"],
+      "excludeNames": ["Car Park"],
+      "suppressRadiusM": 95
+    },
+    "esplanade": {
+      "fallbackLatLon": [1.28976, 103.85534],
+      "domeWayIds": [256163011, 256163012],
+      "suppressWayIds": [97582570, 256163011, 256163012],
+      "suppressRelIds": [],
+      "matchNames": ["Esplanade Theatres on the Bay", "Esplanade Concert Hall", "Esplanade Theatre"],
+      "suppressRadiusM": 0
+    },
+    "merlion": {
+      "fallbackLatLon": [1.28678, 103.85450],
+      "anchorWayId": 182819157,
+      "suppressWayIds": [182819157],
+      "suppressRelIds": [],
+      "matchNames": ["Merlion Fountain", "The Merlion"],
+      "suppressRadiusM": 16
+    },
+    "supertrees": {
+      "fallbackLatLon": [1.28200, 103.86400],
+      "groveWayId": 171979084,
+      "suppressZone": { "lat": 1.28198, "lon": 103.86398, "radiusM": 95, "grassOnlyOrTower": true },
+      "suppressWayIds": [
+        172288947, 172288948, 172288950, 172288952, 172288953, 172288955,
+        172288956, 172288958, 172288959, 172288975,
+        572839866, 572839867, 572839868, 572839869, 572839870,
+        572839871, 572839872, 572839873, 572839874, 572839875,
+        572839876, 572839877, 572839878, 572839879, 572839880, 572839881,
+        681693634, 681693635, 681693636, 681693637,
+        681695775, 681695776, 681695777, 681695778,
+        681695779, 681695780, 681695781, 681695782,
+        681695783, 681695784, 681695785, 681695786,
+        681695787, 681695788, 681695789, 681695790,
+        681695791, 681695792, 681695793, 681695794,
+        681695795, 681695796, 681695797, 681695798,
+        681695799, 681695800, 681695801, 681695802,
+        681695804, 681695806, 681695808, 681695810
+      ],
+      "treePositions": [
+        { "lat": 1.28158, "lon": 103.86373, "height": 40 },
+        { "lat": 1.28233, "lon": 103.86416, "height": 45 },
+        { "lat": 1.28194, "lon": 103.86393, "height": 50 },
+        { "lat": 1.28166, "lon": 103.86413, "height": 41 },
+        { "lat": 1.28130, "lon": 103.86366, "height": 36 },
+        { "lat": 1.28249, "lon": 103.86440, "height": 41 },
+        { "lat": 1.28175, "lon": 103.86441, "height": 41 },
+        { "lat": 1.28219, "lon": 103.86448, "height": 41 },
+        { "lat": 1.28200, "lon": 103.86432, "height": 41 },
+        { "lat": 1.28243, "lon": 103.86384, "height": 41 },
+        { "lat": 1.28230, "lon": 103.86359, "height": 41 },
+        { "lat": 1.28200, "lon": 103.86347, "height": 41 }
+      ]
+    }
+  }
+}

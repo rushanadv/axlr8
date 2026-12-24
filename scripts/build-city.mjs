@@ -1,0 +1,1920 @@
+#!/usr/bin/env node
+/**
+ * Converts .cache/osm-raw.json + data/landmark-overrides.json into compact
+ * public/city.json matching CityData in src/types.ts.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import earcut from 'earcut';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const RAW_FILE = path.join(ROOT, '.cache', 'osm-raw.json');
+const OVERRIDES_FILE = path.join(ROOT, 'data', 'landmark-overrides.json');
+const OUT_DIR = path.join(ROOT, 'public');
+const OUT_FILE = path.join(OUT_DIR, 'city.json');
+
+// Exact requested bounds (south, west, north, east)
+const BOUNDS_GEO = {
+  south: 1.2775,
+  west: 103.8475,
+  north: 1.2965,
+  east: 103.8665,
+  centerLat: 1.2870,
+  centerLon: 103.8570,
+};
+
+const WATER_Y = -2.2;
+const ROUTE_MIN_HALF_WIDTH = 8.0;
+const ROUTE_BUILDING_CLEARANCE = 9.0; // >= 8.5 m guarantee after rounding
+const ELEVATED_HEIGHT = 14.0;
+const CHECKPOINT_COUNT = 11;
+
+const EARTH_RADIUS = 6378137;
+const DEG2RAD = Math.PI / 180;
+const COS_CENTER_LAT = Math.cos(BOUNDS_GEO.centerLat * DEG2RAD);
+
+function project(lat, lon) {
+  const x = (lon - BOUNDS_GEO.centerLon) * DEG2RAD * COS_CENTER_LAT * EARTH_RADIUS;
+  const z = -(lat - BOUNDS_GEO.centerLat) * DEG2RAD * EARTH_RADIUS; // +Z south, -Z north
+  return [x, z];
+}
+
+function round1(v) {
+  const r = Math.round(v * 10) / 10;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function round3(v) {
+  const r = Math.round(v * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function round4(v) {
+  const r = Math.round(v * 10000) / 10000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function hashSeed(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return round4((h >>> 0) / 4294967296);
+}
+
+// Compute projected bounds
+const [minXRaw, maxZRaw] = project(BOUNDS_GEO.south, BOUNDS_GEO.west);
+const [maxXRaw, minZRaw] = project(BOUNDS_GEO.north, BOUNDS_GEO.east);
+const BOUNDS = {
+  ...BOUNDS_GEO,
+  minX: round1(minXRaw),
+  maxX: round1(maxXRaw),
+  minZ: round1(minZRaw),
+  maxZ: round1(maxZRaw),
+  width: round1(maxXRaw - minXRaw),
+  depth: round1(maxZRaw - minZRaw),
+};
+
+// ---------------- Geometry helpers ----------------
+
+function signedArea(ring) {
+  let sum = 0;
+  const n = ring.length;
+  for (let i = 0; i < n; i += 2) {
+    const j = (i + 2) % n;
+    sum += ring[i] * ring[j + 1] - ring[j] * ring[i + 1];
+  }
+  return sum * 0.5;
+}
+
+function reverseRing(ring) {
+  const out = new Array(ring.length);
+  for (let i = 0, j = ring.length - 2; i < ring.length; i += 2, j -= 2) {
+    out[i] = ring[j];
+    out[i + 1] = ring[j + 1];
+  }
+  return out;
+}
+
+function ringBBox(ring) {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) {
+    const x = ring[i], z = ring[i + 1];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return [minX, minZ, maxX, maxZ];
+}
+
+function ringCentroid(ring) {
+  const n = ring.length / 2;
+  if (n === 0) return [0, 0];
+  let cx = 0, cz = 0;
+  let a = 0;
+  for (let i = 0; i < n; i++) {
+    const x0 = ring[i * 2], z0 = ring[i * 2 + 1];
+    const j = (i + 1) % n;
+    const x1 = ring[j * 2], z1 = ring[j * 2 + 1];
+    const f = x0 * z1 - x1 * z0;
+    a += f;
+    cx += (x0 + x1) * f;
+    cz += (z0 + z1) * f;
+  }
+  if (Math.abs(a) < 1e-4) {
+    let sx = 0, sz = 0;
+    for (let i = 0; i < n; i++) {
+      sx += ring[i * 2];
+      sz += ring[i * 2 + 1];
+    }
+    return [sx / n, sz / n];
+  }
+  return [cx / (3 * a), cz / (3 * a)];
+}
+
+function pointInRing(x, z, ring) {
+  let inside = false;
+  const n = ring.length;
+  for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
+    const xi = ring[i], zi = ring[i + 1];
+    const xj = ring[j], zj = ring[j + 1];
+    const intersect = (zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-18) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInPolygon(x, z, outer, holes) {
+  if (!pointInRing(x, z, outer)) return false;
+  if (holes) {
+    for (const h of holes) {
+      if (pointInRing(x, z, h)) return false;
+    }
+  }
+  return true;
+}
+
+function distSqToSegment(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-9) return (px - ax) ** 2 + (pz - az) ** 2;
+  let t = ((px - ax) * dx + (pz - az) * dz) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = ax + dx * t, cz = az + dz * t;
+  return (px - cx) ** 2 + (pz - cz) ** 2;
+}
+
+function minDistToPolyline(px, pz, pts, closed = false) {
+  let best = Infinity;
+  const n = pts.length / 2;
+  const count = closed ? n : n - 1;
+  for (let i = 0; i < count; i++) {
+    const j = (i + 1) % n;
+    const d2 = distSqToSegment(px, pz, pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1]);
+    if (d2 < best) best = d2;
+  }
+  return Math.sqrt(best);
+}
+
+function orient2d(ax, az, bx, bz, cx, cz) {
+  return (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+}
+
+function segmentsIntersect(ax, az, bx, bz, cx, cz, dx, dz) {
+  const o1 = orient2d(ax, az, bx, bz, cx, cz);
+  const o2 = orient2d(ax, az, bx, bz, dx, dz);
+  const o3 = orient2d(cx, cz, dx, dz, ax, az);
+  const o4 = orient2d(cx, cz, dx, dz, bx, bz);
+  return (o1 > 0) !== (o2 > 0) && (o3 > 0) !== (o4 > 0);
+}
+
+function ringSelfIntersects(ring) {
+  const n = ring.length / 2;
+  if (n < 4) return false;
+  for (let i = 0; i < n; i++) {
+    const i2 = (i + 1) % n;
+    const ax = ring[i * 2], az = ring[i * 2 + 1];
+    const bx = ring[i2 * 2], bz = ring[i2 * 2 + 1];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const j2 = (j + 1) % n;
+      const cx = ring[j * 2], cz = ring[j * 2 + 1];
+      const dx = ring[j2 * 2], dz = ring[j2 * 2 + 1];
+      if (segmentsIntersect(ax, az, bx, bz, cx, cz, dx, dz)) return true;
+    }
+  }
+  return false;
+}
+
+function bboxOverlap(a, b, pad = 0) {
+  return !(a[2] + pad < b[0] || a[0] - pad > b[2] || a[3] + pad < b[1] || a[1] - pad > b[3]);
+}
+
+function cleanFlatRing(rawPts, minDist = 0.25, simplifyCollinear = 0.15) {
+  // rawPts: array of [x, z]
+  if (!rawPts || rawPts.length < 3) return null;
+  let pts = rawPts.slice();
+  // Drop closing duplicate
+  while (pts.length > 2) {
+    const a = pts[0], b = pts[pts.length - 1];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05) pts.pop();
+    else break;
+  }
+  // Remove tiny edges
+  const dedup = [];
+  for (const p of pts) {
+    if (dedup.length === 0) {
+      dedup.push(p);
+    } else {
+      const prev = dedup[dedup.length - 1];
+      if (Math.hypot(p[0] - prev[0], p[1] - prev[1]) >= minDist) dedup.push(p);
+    }
+  }
+  if (dedup.length >= 2) {
+    const first = dedup[0], last = dedup[dedup.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < minDist) dedup.pop();
+  }
+  if (dedup.length < 3) return null;
+
+  // Remove nearly-collinear vertices
+  if (simplifyCollinear > 0 && dedup.length > 4) {
+    const simp = [];
+    const n = dedup.length;
+    for (let i = 0; i < n; i++) {
+      const prev = dedup[(i - 1 + n) % n];
+      const curr = dedup[i];
+      const next = dedup[(i + 1) % n];
+      const d = Math.sqrt(distSqToSegment(curr[0], curr[1], prev[0], prev[1], next[0], next[1]));
+      if (d >= simplifyCollinear) simp.push(curr);
+    }
+    if (simp.length >= 3) pts = simp;
+    else pts = dedup;
+  } else {
+    pts = dedup;
+  }
+
+  const flat = [];
+  for (const [x, z] of pts) flat.push(round1(x), round1(z));
+  return flat.length >= 6 ? flat : null;
+}
+
+function cleanPolyline(rawPts, minDist = 0.5, simplifyEps = 0.25) {
+  if (!rawPts || rawPts.length < 2) return null;
+  const dedup = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    const p = rawPts[i], prev = dedup[dedup.length - 1];
+    if (Math.hypot(p[0] - prev[0], p[1] - prev[1]) >= minDist || i === rawPts.length - 1) {
+      dedup.push(p);
+    }
+  }
+  if (dedup.length < 2) return null;
+  const out = simplifyEps > 0 ? rdp(dedup, simplifyEps) : dedup;
+  const flat = [];
+  for (const [x, z] of out) flat.push(round1(x), round1(z));
+  return flat.length >= 4 ? flat : null;
+}
+
+function rdp(pts, eps) {
+  if (pts.length <= 2) return pts;
+  const eps2 = eps * eps;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = 1;
+  keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length > 0) {
+    const [lo, hi] = stack.pop();
+    let bestD2 = -1, bestI = -1;
+    const ax = pts[lo][0], az = pts[lo][1];
+    const bx = pts[hi][0], bz = pts[hi][1];
+    for (let i = lo + 1; i < hi; i++) {
+      const d2 = distSqToSegment(pts[i][0], pts[i][1], ax, az, bx, bz);
+      if (d2 > bestD2) {
+        bestD2 = d2;
+        bestI = i;
+      }
+    }
+    if (bestD2 > eps2 && bestI !== -1) {
+      keep[bestI] = 1;
+      stack.push([lo, bestI], [bestI, hi]);
+    }
+  }
+  const res = [];
+  for (let i = 0; i < pts.length; i++) if (keep[i]) res.push(pts[i]);
+  return res;
+}
+
+// Sutherland-Hodgman clip against axis-aligned rectangle [minX, minZ, maxX, maxZ]
+function clipRingToRect(flatRing, minX, minZ, maxX, maxZ) {
+  let pts = [];
+  for (let i = 0; i < flatRing.length; i += 2) pts.push([flatRing[i], flatRing[i + 1]]);
+  const clipEdge = (input, insideFn, intersectFn) => {
+    if (input.length === 0) return [];
+    const output = [];
+    let s = input[input.length - 1];
+    let sIn = insideFn(s);
+    for (const e of input) {
+      const eIn = insideFn(e);
+      if (eIn) {
+        if (!sIn) output.push(intersectFn(s, e));
+        output.push(e);
+      } else if (sIn) {
+        output.push(intersectFn(s, e));
+      }
+      s = e;
+      sIn = eIn;
+    }
+    return output;
+  };
+  const ix = (a, b, x) => {
+    const t = (x - a[0]) / (b[0] - a[0] || 1e-12);
+    return [x, a[1] + t * (b[1] - a[1])];
+  };
+  const iz = (a, b, z) => {
+    const t = (z - a[1]) / (b[1] - a[1] || 1e-12);
+    return [a[0] + t * (b[0] - a[0]), z];
+  };
+  pts = clipEdge(pts, (p) => p[0] >= minX, (a, b) => ix(a, b, minX));
+  pts = clipEdge(pts, (p) => p[0] <= maxX, (a, b) => ix(a, b, maxX));
+  pts = clipEdge(pts, (p) => p[1] >= minZ, (a, b) => iz(a, b, minZ));
+  pts = clipEdge(pts, (p) => p[1] <= maxZ, (a, b) => iz(a, b, maxZ));
+  return cleanFlatRing(pts, 0.25, 0.1);
+}
+
+// Clip polyline to axis-aligned rectangle (returns array of clipped segments)
+function clipPolylineToRect(pts, minX, minZ, maxX, maxZ) {
+  function clipSeg(ax, az, bx, bz) {
+    let t0 = 0, t1 = 1;
+    const dx = bx - ax, dz = bz - az;
+    const checks = [
+      [-dx, ax - minX],
+      [dx, maxX - ax],
+      [-dz, az - minZ],
+      [dz, maxZ - az],
+    ];
+    for (const [p, q] of checks) {
+      if (Math.abs(p) < 1e-12) {
+        if (q < 0) return null;
+      } else {
+        const r = q / p;
+        if (p < 0) {
+          if (r > t1) return null;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return null;
+          if (r < t1) t1 = r;
+        }
+      }
+    }
+    return [ax + t0 * dx, az + t0 * dz, ax + t1 * dx, az + t1 * dz];
+  }
+  const chains = [];
+  let cur = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const seg = clipSeg(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (!seg) {
+      if (cur.length >= 2) chains.push(cur);
+      cur = [];
+      continue;
+    }
+    const [x0, z0, x1, z1] = seg;
+    if (cur.length === 0) {
+      cur.push([x0, z0], [x1, z1]);
+    } else {
+      const last = cur[cur.length - 1];
+      if (Math.hypot(last[0] - x0, last[1] - z0) < 0.2) {
+        cur.push([x1, z1]);
+      } else {
+        if (cur.length >= 2) chains.push(cur);
+        cur = [[x0, z0], [x1, z1]];
+      }
+    }
+  }
+  if (cur.length >= 2) chains.push(cur);
+  return chains;
+}
+
+function stitchWayIds(wayIds, waysMap) {
+  const segs = [];
+  for (const wid of wayIds) {
+    const w = waysMap.get(wid);
+    if (!w || !w.nodes || w.nodes.length < 2) continue;
+    segs.push(w.nodes.slice());
+  }
+  const closedRings = [];
+  const used = new Uint8Array(segs.length);
+
+  // Pull already-closed ways first
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (s.length >= 4 && s[0] === s[s.length - 1]) {
+      used[i] = 1;
+      closedRings.push(s);
+    }
+  }
+
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    let chain = segs[i].slice();
+    let changed = true;
+    while (changed && chain[0] !== chain[chain.length - 1]) {
+      changed = false;
+      const head = chain[0];
+      const tail = chain[chain.length - 1];
+      for (let j = 0; j < segs.length; j++) {
+        if (used[j]) continue;
+        const s = segs[j];
+        const sHead = s[0], sTail = s[s.length - 1];
+        if (tail === sHead) {
+          chain.push(...s.slice(1));
+          used[j] = 1;
+          changed = true;
+          break;
+        } else if (tail === sTail) {
+          chain.push(...s.slice(0, -1).reverse());
+          used[j] = 1;
+          changed = true;
+          break;
+        } else if (head === sTail) {
+          chain = [...s.slice(0, -1), ...chain];
+          used[j] = 1;
+          changed = true;
+          break;
+        } else if (head === sHead) {
+          chain = [...s.slice(1).reverse(), ...chain];
+          used[j] = 1;
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (chain.length >= 4 && chain[0] === chain[chain.length - 1]) {
+      closedRings.push(chain);
+    }
+  }
+  return closedRings;
+}
+
+function validateEarcut(outer, holes = []) {
+  const flat = outer.slice();
+  const holeIndices = [];
+  for (const h of holes) {
+    holeIndices.push(flat.length / 2);
+    for (let i = 0; i < h.length; i++) flat.push(h[i]);
+  }
+  const tris = earcut(flat, holeIndices.length > 0 ? holeIndices : undefined, 2);
+  return tris.length >= 3;
+}
+
+function parseLengthMeters(val) {
+  if (val === undefined || val === null) return null;
+  const s = String(val).trim().toLowerCase();
+  if (!s) return null;
+  const m = s.match(/^([0-9]+(?:\.[0-9]+)?)\s*(m|meter|meters|metre|metres|ft|feet|')?$/);
+  if (!m) return null;
+  let num = parseFloat(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  if (m[2] === 'ft' || m[2] === 'feet' || m[2] === "'") num *= 0.3048;
+  if (num > 350) return null;
+  return num;
+}
+
+function classifyBuildingKind(tags, height) {
+  const b = (tags.building || '').toLowerCase();
+  const am = (tags.amenity || '').toLowerCase();
+  const tour = (tags.tourism || '').toLowerCase();
+  const hist = tags.historic || '';
+  if (hist || b === 'cathedral' || b === 'church' || b === 'temple' || b === 'mosque' || b === 'heritage') return 'heritage';
+  if (b === 'civic' || b === 'public' || b === 'government' || b === 'museum' || b === 'theatre' || b === 'library' || b === 'school' || b === 'university' || am === 'theatre' || tour === 'museum') return 'civic';
+  if (b === 'residential' || b === 'apartments' || b === 'condominium' || b === 'house') return 'residential';
+  if (height >= 65 && (b === 'office' || b === 'commercial' || b === 'hotel' || b === 'skyscraper' || b === 'yes' || !b)) return 'tower';
+  if (b === 'commercial' || b === 'office' || b === 'retail' || b === 'hotel' || b === 'parking' || b === 'mall') return 'commercial';
+  if (height >= 90) return 'tower';
+  return 'other';
+}
+
+function estimateHeight(tags, area) {
+  const b = (tags.building || '').toLowerCase();
+  const bp = (tags['building:part'] || '').toLowerCase();
+  if (b === 'roof' || bp === 'roof' || b === 'canopy' || b === 'shed' || b === 'kiosk' || tags.amenity === 'toilets') {
+    return 5.0;
+  }
+  if (b === 'parking') return 15.0;
+  if (b === 'retail' || b === 'mall' || b === 'civic' || b === 'public' || b === 'museum' || b === 'theatre' || b === 'school') {
+    return area > 2000 ? 22 : 15;
+  }
+  if (b === 'residential' || b === 'apartments') {
+    return area > 1500 ? 64 : 42;
+  }
+  if (b === 'hotel') return area > 1000 ? 78 : 54;
+  if (b === 'office' || b === 'commercial') {
+    if (area < 300) return 32;
+    if (area < 900) return 68;
+    if (area < 2200) return 48;
+    return 30;
+  }
+  if (area < 100) return 9;
+  if (area < 350) return 18;
+  if (area < 1000) return 26;
+  return 22;
+}
+
+// Hand-traced fallback Marina Bay + Singapore River + Marina Channel (only merged if OSM misses checks)
+function fallbackMarinaBayPoly() {
+  const geo = [
+    [1.2896, 103.8543], [1.2886, 103.8546], [1.2877, 103.8545], [1.2869, 103.8545],
+    [1.2860, 103.8542], [1.2848, 103.8539], [1.2836, 103.8538], [1.2823, 103.8542],
+    [1.2814, 103.8551], [1.2815, 103.8563], [1.2824, 103.8573], [1.2837, 103.8579],
+    [1.2847, 103.8582], [1.2856, 103.8585], [1.2864, 103.8588], [1.2870, 103.8598],
+    [1.2866, 103.8612], [1.2861, 103.8628], [1.2867, 103.8665], [1.2905, 103.8665],
+    [1.2902, 103.8625], [1.2890, 103.8606], [1.2883, 103.8592], [1.2888, 103.8576],
+    [1.2890, 103.8557], [1.2896, 103.8543],
+  ];
+  return cleanFlatRing(geo.map(([la, lo]) => project(la, lo)), 0.5, 0.2);
+}
+
+// ---------------- Min-heap for Dijkstra ----------------
+
+class MinHeap {
+  constructor() {
+    this.items = [];
+  }
+  get size() {
+    return this.items.length;
+  }
+  push(item) {
+    this.items.push(item);
+    let i = this.items.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.items[p].f <= this.items[i].f) break;
+      [this.items[p], this.items[i]] = [this.items[i], this.items[p]];
+      i = p;
+    }
+  }
+  pop() {
+    const top = this.items[0];
+    const last = this.items.pop();
+    if (this.items.length > 0) {
+      this.items[0] = last;
+      let i = 0;
+      const n = this.items.length;
+      while (true) {
+        let l = i * 2 + 1, r = l + 1, smallest = i;
+        if (l < n && this.items[l].f < this.items[smallest].f) smallest = l;
+        if (r < n && this.items[r].f < this.items[smallest].f) smallest = r;
+        if (smallest === i) break;
+        [this.items[i], this.items[smallest]] = [this.items[smallest], this.items[i]];
+        i = smallest;
+      }
+    }
+    return top;
+  }
+}
+
+// ---------------- Main Build ----------------
+
+function main() {
+  if (!fs.existsSync(RAW_FILE)) {
+    console.error(`[build-city] Missing ${RAW_FILE}. Run scripts/fetch-city.mjs first.`);
+    process.exit(1);
+  }
+  const raw = JSON.parse(fs.readFileSync(RAW_FILE, 'utf8'));
+  const overrides = JSON.parse(fs.readFileSync(OVERRIDES_FILE, 'utf8'));
+
+  const nodes = new Map();
+  const ways = new Map();
+  const rels = [];
+  for (const el of raw.elements) {
+    if (el.type === 'node') nodes.set(el.id, el);
+    else if (el.type === 'way') ways.set(el.id, el);
+    else if (el.type === 'relation') rels.push(el);
+  }
+
+  const nodePos = (nid) => {
+    const n = nodes.get(nid);
+    if (!n) return null;
+    return project(n.lat, n.lon);
+  };
+
+  const wayRing = (wid) => {
+    const w = ways.get(wid);
+    if (!w) return null;
+    const pts = [];
+    for (const nid of w.nodes) {
+      const p = nodePos(nid);
+      if (p) pts.push(p);
+    }
+    return cleanFlatRing(pts, 0.2, 0.12);
+  };
+
+  const wayCentroid = (wid) => {
+    const r = wayRing(wid);
+    if (!r) return null;
+    return ringCentroid(r);
+  };
+
+  // ---------- 1. Water Polygons ----------
+  const WATER_CLIP_PAD = 180;
+  const wMinX = BOUNDS.minX - WATER_CLIP_PAD;
+  const wMaxX = BOUNDS.maxX + WATER_CLIP_PAD;
+  const wMinZ = BOUNDS.minZ - WATER_CLIP_PAD;
+  const wMaxZ = BOUNDS.maxZ + WATER_CLIP_PAD;
+  const waterBBox = [wMinX, wMinZ, wMaxX, wMaxZ];
+
+  const water = [];
+  const usedWaterWayIds = new Set();
+
+  function pushWaterPoly(id, outerFlat, holesFlat, kind, name) {
+    if (!outerFlat || outerFlat.length < 6) return;
+    const clippedOuter = clipRingToRect(outerFlat, wMinX, wMinZ, wMaxX, wMaxZ);
+    if (!clippedOuter) return;
+    const area = Math.abs(signedArea(clippedOuter));
+    if (area < 90) return; // skip tiny fountains/puddles
+    const out = signedArea(clippedOuter) > 0 ? reverseRing(clippedOuter) : clippedOuter;
+    const holes = [];
+    for (const h of holesFlat || []) {
+      const ch = clipRingToRect(h, wMinX, wMinZ, wMaxX, wMaxZ);
+      if (!ch || Math.abs(signedArea(ch)) < 40) continue;
+      const holeC = ringCentroid(ch);
+      if (!pointInRing(holeC[0], holeC[1], out)) continue;
+      holes.push(signedArea(ch) < 0 ? reverseRing(ch) : ch);
+    }
+    if (!validateEarcut(out, holes)) return;
+    const poly = { id, outer: out };
+    if (holes.length > 0) poly.holes = holes;
+    if (kind) poly.kind = kind;
+    if (name) poly.name = name;
+    water.push(poly);
+  }
+
+  for (const r of rels) {
+    const t = r.tags || {};
+    if (t.natural !== 'water' && !t.water && t.waterway !== 'riverbank') continue;
+    const outerIds = [];
+    const innerIds = [];
+    for (const m of r.members || []) {
+      if (m.type !== 'way' || !ways.has(m.ref)) continue;
+      usedWaterWayIds.add(m.ref);
+      if (m.role === 'inner') innerIds.push(m.ref);
+      else outerIds.push(m.ref);
+    }
+    const outerChains = stitchWayIds(outerIds, ways);
+    const innerChains = stitchWayIds(innerIds, ways);
+    const innerRings = innerChains
+      .map((ids) => cleanFlatRing(ids.map(nodePos).filter(Boolean), 0.3, 0.15))
+      .filter(Boolean);
+    const kind = t.water || t.waterway || 'water';
+    for (let i = 0; i < outerChains.length; i++) {
+      const pts = outerChains[i].map(nodePos).filter(Boolean);
+      const outer = cleanFlatRing(pts, 0.3, 0.15);
+      if (!outer) continue;
+      const myHoles = innerRings.filter((hr) => {
+        const c = ringCentroid(hr);
+        return pointInRing(c[0], c[1], outer);
+      });
+      pushWaterPoly(`w_r${r.id}_${i}`, outer, myHoles, kind, t.name);
+    }
+  }
+
+  for (const [wid, w] of ways.entries()) {
+    if (usedWaterWayIds.has(wid)) continue;
+    const t = w.tags || {};
+    if (t.natural !== 'water' && t.waterway !== 'riverbank') continue;
+    if (/fountain of wealth/i.test(t.name || '')) continue;
+    if (w.nodes[0] !== w.nodes[w.nodes.length - 1]) continue;
+    const pts = w.nodes.map(nodePos).filter(Boolean);
+    const outer = cleanFlatRing(pts, 0.3, 0.15);
+    if (!outer || !bboxOverlap(ringBBox(outer), waterBBox)) continue;
+    pushWaterPoly(`w_w${wid}`, outer, [], t.water || t.waterway || 'water', t.name);
+  }
+
+  // Verify Marina Bay, Singapore River, and Marina Channel are covered by water!
+  const waterCheckPts = [
+    { name: 'Marina Bay center', ll: [1.2850, 103.8568] },
+    { name: 'Singapore River (Esplanade Bridge)', ll: [1.2875, 103.8538] },
+    { name: 'Marina Channel (Bayfront Bridge)', ll: [1.2865, 103.8606] },
+  ];
+  const isOverWater = (x, z) => water.some((p) => pointInPolygon(x, z, p.outer, p.holes));
+  let missingBayWater = false;
+  for (const chk of waterCheckPts) {
+    const [cx, cz] = project(chk.ll[0], chk.ll[1]);
+    if (!isOverWater(cx, cz)) {
+      console.warn(`[build-city] Water check MISSED ${chk.name}; adding Marina Bay fallback polygon.`);
+      missingBayWater = true;
+    }
+  }
+  if (missingBayWater) {
+    const fb = fallbackMarinaBayPoly();
+    if (fb) pushWaterPoly('w_fallback_bay', fb, [], 'reservoir', 'Marina Bay');
+  }
+
+  // ---------- 2. Parks & Gardens ----------
+  const parks = [];
+  const usedParkWayIds = new Set();
+
+  function pushParkPoly(id, outerFlat, holesFlat, kind, name) {
+    if (!outerFlat || outerFlat.length < 6) return;
+    const clippedOuter = clipRingToRect(outerFlat, BOUNDS.minX, BOUNDS.minZ, BOUNDS.maxX, BOUNDS.maxZ);
+    if (!clippedOuter) return;
+    if (Math.abs(signedArea(clippedOuter)) < 180) return;
+    const out = signedArea(clippedOuter) > 0 ? reverseRing(clippedOuter) : clippedOuter;
+    const holes = [];
+    for (const h of holesFlat || []) {
+      const ch = clipRingToRect(h, BOUNDS.minX, BOUNDS.minZ, BOUNDS.maxX, BOUNDS.maxZ);
+      if (!ch || Math.abs(signedArea(ch)) < 80) continue;
+      const hc = ringCentroid(ch);
+      if (!pointInRing(hc[0], hc[1], out)) continue;
+      holes.push(signedArea(ch) < 0 ? reverseRing(ch) : ch);
+    }
+    if (!validateEarcut(out, holes)) return;
+    const poly = { id, outer: out };
+    if (holes.length > 0) poly.holes = holes;
+    if (kind) poly.kind = kind;
+    if (name) poly.name = name;
+    parks.push(poly);
+  }
+
+  for (const r of rels) {
+    const t = r.tags || {};
+    const isPark = /^(park|garden)$/.test(t.leisure || '') || /^(grass|forest|park)$/.test(t.landuse || '');
+    if (!isPark) continue;
+    const outerIds = [], innerIds = [];
+    for (const m of r.members || []) {
+      if (m.type !== 'way' || !ways.has(m.ref)) continue;
+      usedParkWayIds.add(m.ref);
+      if (m.role === 'inner') innerIds.push(m.ref);
+      else outerIds.push(m.ref);
+    }
+    const outerChains = stitchWayIds(outerIds, ways);
+    const innerRings = stitchWayIds(innerIds, ways)
+      .map((ids) => cleanFlatRing(ids.map(nodePos).filter(Boolean), 0.4, 0.2))
+      .filter(Boolean);
+    for (let i = 0; i < outerChains.length; i++) {
+      const outer = cleanFlatRing(outerChains[i].map(nodePos).filter(Boolean), 0.4, 0.2);
+      if (!outer) continue;
+      const myHoles = innerRings.filter((hr) => pointInRing(...ringCentroid(hr), outer));
+      pushParkPoly(`p_r${r.id}_${i}`, outer, myHoles, t.leisure || t.landuse, t.name);
+    }
+  }
+
+  for (const [wid, w] of ways.entries()) {
+    if (usedParkWayIds.has(wid)) continue;
+    const t = w.tags || {};
+    const isPark = /^(park|garden)$/.test(t.leisure || '') || /^(grass|forest|park)$/.test(t.landuse || '');
+    if (!isPark) continue;
+    if (w.nodes[0] !== w.nodes[w.nodes.length - 1]) continue;
+    const outer = cleanFlatRing(w.nodes.map(nodePos).filter(Boolean), 0.4, 0.2);
+    if (!outer) continue;
+    pushParkPoly(`p_w${wid}`, outer, [], t.leisure || t.landuse, t.name);
+  }
+
+  // ---------- 3. Hero Landmark Anchors ----------
+  const hero = overrides.heroLandmarks;
+  const landmarks = [];
+
+  // MBS: 3 real towers + SkyPark axis yaw
+  const mbsTowerPts = [];
+  for (const tid of hero.mbs.towerWayIds) {
+    const r = wayRing(tid);
+    if (!r) continue;
+    const [cx, cz] = ringCentroid(r);
+    // Longest edge orientation
+    let bestLen = 0, bestDx = 0, bestDz = 0;
+    const n = r.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const dx = r[j * 2] - r[i * 2], dz = r[j * 2 + 1] - r[i * 2 + 1];
+      const len = Math.hypot(dx, dz);
+      if (len > bestLen) { bestLen = len; bestDx = dx; bestDz = dz; }
+    }
+    const tYaw = Math.atan2(-bestDx, -bestDz);
+    mbsTowerPts.push({ x: round1(cx), z: round1(cz), height: 200, yaw: round3(tYaw) });
+  }
+  const mbsCenter = mbsTowerPts[1] || {
+    x: round1(project(...hero.mbs.fallbackLatLon)[0]),
+    z: round1(project(...hero.mbs.fallbackLatLon)[1]),
+  };
+  let mbsYaw = 0;
+  if (mbsTowerPts.length >= 3) {
+    const dx = mbsTowerPts[2].x - mbsTowerPts[0].x;
+    const dz = mbsTowerPts[2].z - mbsTowerPts[0].z;
+    mbsYaw = Math.atan2(-dx, -dz); // points from Tower 1 (S) toward Tower 3 (NNE)
+  }
+  landmarks.push({
+    key: 'mbs',
+    x: round1(mbsCenter.x),
+    z: round1(mbsCenter.z),
+    yaw: round3(mbsYaw),
+    points: mbsTowerPts,
+  });
+
+  // ArtScience Museum
+  let artPos = project(...hero.artscience.fallbackLatLon);
+  const artRel = rels.find((r) => r.id === hero.artscience.anchorRelId);
+  if (artRel) {
+    let sx = 0, sz = 0, cnt = 0;
+    for (const m of artRel.members || []) {
+      if (m.type === 'way' && ways.has(m.ref)) {
+        for (const nid of ways.get(m.ref).nodes) {
+          const p = nodePos(nid);
+          if (p) { sx += p[0]; sz += p[1]; cnt++; }
+        }
+      }
+    }
+    if (cnt > 0) artPos = [sx / cnt, sz / cnt];
+  }
+  landmarks.push({ key: 'artscience', x: round1(artPos[0]), z: round1(artPos[1]), yaw: 0 });
+
+  // Singapore Flyer (yaw aligned to real OSM wheel long axis)
+  const flyerNode = nodes.get(hero.flyer.anchorNodeId);
+  const flyerPos = flyerNode ? project(flyerNode.lat, flyerNode.lon) : project(...hero.flyer.fallbackLatLon);
+  let flyerYaw = -0.904;
+  if (hero.flyer.wheelWayId) {
+    const fw = wayRing(hero.flyer.wheelWayId);
+    if (fw) {
+      let bestLen = 0, bdx = 0, bdz = 0;
+      const n = fw.length / 2;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        const dx = fw[j * 2] - fw[i * 2], dz = fw[j * 2 + 1] - fw[i * 2 + 1];
+        const l = Math.hypot(dx, dz);
+        if (l > bestLen) { bestLen = l; bdx = dx; bdz = dz; }
+      }
+      if (bestLen > 10) flyerYaw = Math.atan2(-bdx, -bdz);
+    }
+  }
+  landmarks.push({ key: 'flyer', x: round1(flyerPos[0]), z: round1(flyerPos[1]), yaw: round3(flyerYaw) });
+
+  // Esplanade twin domes
+  const domePts = [];
+  for (const wid of hero.esplanade.domeWayIds) {
+    const c = wayCentroid(wid);
+    if (c) domePts.push({ x: round1(c[0]), z: round1(c[1]), height: 35 });
+  }
+  const espPos = domePts.length === 2
+    ? [(domePts[0].x + domePts[1].x) * 0.5, (domePts[0].z + domePts[1].z) * 0.5]
+    : project(...hero.esplanade.fallbackLatLon);
+  landmarks.push({
+    key: 'esplanade',
+    x: round1(espPos[0]),
+    z: round1(espPos[1]),
+    yaw: round3(Math.PI * 0.85), // facing SE toward Marina Bay
+    points: domePts,
+  });
+
+  // Merlion (faces East across Marina Bay toward MBS -> yaw = -PI/2)
+  const merlionPos = wayCentroid(hero.merlion.anchorWayId) || project(...hero.merlion.fallbackLatLon);
+  landmarks.push({ key: 'merlion', x: round1(merlionPos[0]), z: round1(merlionPos[1]), yaw: round3(-Math.PI / 2) });
+
+  // Supertree Grove (all 12 real OSM supertree positions)
+  const stPts = hero.supertrees.treePositions.map((tp) => {
+    const [x, z] = project(tp.lat, tp.lon);
+    return { x: round1(x), z: round1(z), height: tp.height };
+  });
+  const stCenter = [
+    stPts.reduce((s, p) => s + p.x, 0) / stPts.length,
+    stPts.reduce((s, p) => s + p.z, 0) / stPts.length,
+  ];
+  landmarks.push({
+    key: 'supertrees',
+    x: round1(stCenter[0]),
+    z: round1(stCenter[1]),
+    yaw: 0,
+    points: stPts,
+  });
+
+  // ---------- 4. Roads & Route Graph ----------
+  const DRIVABLE_HW = new Set([
+    'motorway', 'motorway_link', 'trunk', 'trunk_link',
+    'primary', 'primary_link', 'secondary', 'secondary_link',
+    'tertiary', 'tertiary_link', 'unclassified', 'residential', 'service',
+  ]);
+  const ROUTE_ALLOWED_HW = new Set([
+    'trunk', 'trunk_link', 'primary', 'primary_link',
+    'secondary', 'secondary_link', 'tertiary', 'tertiary_link',
+  ]);
+  const TARGET_STREETS = new Set([
+    'Esplanade Drive', 'Fullerton Road', 'Collyer Quay',
+    'Marina Boulevard', 'Bayfront Avenue', 'Raffles Avenue',
+  ]);
+
+  function estimateRoadWidth(tags) {
+    const hw = tags.highway || '';
+    const lanes = parseInt(tags.lanes, 10);
+    if (Number.isFinite(lanes) && lanes >= 1 && lanes <= 8) {
+      return Math.max(6, Math.min(24, lanes * 3.5));
+    }
+    if (hw === 'motorway') return 18;
+    if (hw === 'trunk') return 16;
+    if (hw === 'primary') return 14;
+    if (hw === 'secondary') return 12;
+    if (hw === 'tertiary') return 9;
+    if (hw.endsWith('_link')) return 8;
+    if (hw === 'service') return 5.5;
+    return 7.5;
+  }
+
+  function isElevatedViaduct(tags) {
+    const name = tags.name || '';
+    const bname = tags['bridge:name'] || '';
+    if (/East Coast Parkway|Benjamin Sheares/i.test(name) || /Benjamin Sheares/i.test(bname)) {
+      return true;
+    }
+    const layer = parseInt(tags.layer || '0', 10);
+    if ((tags.highway === 'motorway' || tags.highway === 'motorway_link') && (tags.bridge === 'yes' || layer >= 1)) {
+      return true;
+    }
+    return false;
+  }
+
+  const ROAD_PAD = 110;
+  const rMinX = BOUNDS.minX - ROAD_PAD, rMaxX = BOUNDS.maxX + ROAD_PAD;
+  const rMinZ = BOUNDS.minZ - ROAD_PAD, rMaxZ = BOUNDS.maxZ + ROAD_PAD;
+
+  // Build directed graph for main route BEFORE clipping road coordinates
+  const graphAdj = new Map(); // nid -> Array<{ to, cost, dist, wayId, street, hw, bridge, width, coords }>
+  function addEdge(from, to, edge) {
+    if (!graphAdj.has(from)) graphAdj.set(from, []);
+    graphAdj.get(from).push({ to, ...edge });
+  }
+
+  const roadWayMeta = [];
+  for (const [wid, w] of ways.entries()) {
+    const t = w.tags || {};
+    const hw = t.highway;
+    if (!hw || !DRIVABLE_HW.has(hw)) continue;
+    // Skip underground/tunnels and private parking aisles
+    const layer = parseInt(t.layer || '0', 10);
+    if (t.tunnel === 'yes' || t.covered === 'yes' && layer < 0 || layer < 0) continue;
+    if (hw === 'service' && (/^(parking_aisle|driveway)$/.test(t.service || '') || t.access === 'private')) continue;
+    if (hw === 'service' && !t.name) continue; // keep output compact and graph clean
+
+    const elevated = isElevatedViaduct(t);
+    const bridge = t.bridge === 'yes' || Boolean(t.bridge && t.bridge !== 'no') || elevated;
+    const width = estimateRoadWidth(t);
+    const onewayRaw = String(t.oneway || '').toLowerCase();
+    const oneway =
+      onewayRaw === 'yes' || onewayRaw === '1' || onewayRaw === 'true' || hw === 'motorway'
+        ? 1
+        : onewayRaw === '-1' || onewayRaw === 'reverse'
+          ? -1
+          : 0;
+    const pts = w.nodes.map(nodePos).filter(Boolean);
+    if (pts.length < 2) continue;
+
+    roadWayMeta.push({ wid, tags: t, hw, elevated, bridge, width, oneway, pts });
+
+    // Add to routing graph if surface drivable & route-allowed
+    if (!elevated && ROUTE_ALLOWED_HW.has(hw)) {
+      const name = t.name || '';
+      const isTarget = TARGET_STREETS.has(name);
+      const isLink = hw.endsWith('_link');
+      const weightMul = isTarget ? 0.65 : isLink ? 0.95 : 2.1;
+      for (let i = 0; i < w.nodes.length - 1; i++) {
+        const u = w.nodes[i], v = w.nodes[i + 1];
+        const pu = nodePos(u), pv = nodePos(v);
+        if (!pu || !pv) continue;
+        const dist = Math.hypot(pv[0] - pu[0], pv[1] - pu[1]);
+        if (dist < 0.05) continue;
+        const edgeBase = { dist, cost: dist * weightMul, wayId: wid, street: name, hw, bridge, width };
+        if (oneway >= 0) addEdge(u, v, edgeBase);
+        if (oneway <= 0) addEdge(v, u, edgeBase);
+      }
+    }
+  }
+
+  // Helper: find nearest graph node to a lat/lon (preferring edges of given street name)
+  function findNearestGraphNode(lat, lon, preferStreet) {
+    const [tx, tz] = project(lat, lon);
+    let bestId = null, bestScore = Infinity;
+    for (const [nid, edges] of graphAdj.entries()) {
+      if (edges.length === 0) continue;
+      const p = nodePos(nid);
+      if (!p) continue;
+      const d = Math.hypot(p[0] - tx, p[1] - tz);
+      if (d > 140) continue;
+      const hasPref = preferStreet && edges.some((e) => e.street === preferStreet);
+      const score = hasPref ? d * 0.4 : d;
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = nid;
+      }
+    }
+    return bestId;
+  }
+
+  function dijkstraPath(startId, goalId) {
+    if (!startId || !goalId) return null;
+    const dist = new Map([[startId, 0]]);
+    const prev = new Map();
+    const heap = new MinHeap();
+    const goalPos = nodePos(goalId);
+    heap.push({ id: startId, g: 0, f: 0 });
+    while (heap.size > 0) {
+      const cur = heap.pop();
+      if (cur.g > (dist.get(cur.id) ?? Infinity)) continue;
+      if (cur.id === goalId) {
+        const edges = [];
+        let x = goalId;
+        while (x !== startId) {
+          const rec = prev.get(x);
+          edges.push(rec.edge);
+          x = rec.from;
+        }
+        edges.reverse();
+        return edges;
+      }
+      const adj = graphAdj.get(cur.id);
+      if (!adj) continue;
+      for (const e of adj) {
+        const ng = cur.g + e.cost;
+        if (ng < (dist.get(e.to) ?? Infinity)) {
+          dist.set(e.to, ng);
+          prev.set(e.to, { from: cur.id, edge: e });
+          const p = nodePos(e.to);
+          const h = goalPos && p ? Math.hypot(goalPos[0] - p[0], goalPos[1] - p[1]) * 0.5 : 0;
+          heap.push({ id: e.to, g: ng, f: ng + h });
+        }
+      }
+    }
+    return null;
+  }
+
+  // Reference waypoints around Marina Bay anticlockwise:
+  // Esplanade Dr -> Fullerton Rd -> Collyer Quay -> Marina Blvd -> Bayfront Ave -> Raffles Ave -> Esplanade Dr
+  const routeRefs = [
+    { name: 'Esplanade Drive', lat: 1.28893, lon: 103.85437 },
+    { name: 'Fullerton Road',  lat: 1.28388, lon: 103.85293 },
+    { name: 'Collyer Quay',    lat: 1.28078, lon: 103.85417 },
+    { name: 'Marina Boulevard',lat: 1.28256, lon: 103.85942 },
+    { name: 'Bayfront Avenue', lat: 1.28586, lon: 103.86090 },
+    { name: 'Raffles Avenue',  lat: 1.28971, lon: 103.85808 },
+  ];
+
+  // Try matching exact carriageway nodes cleanly so the whole loop connects one-way!
+  function findCandidateNodes(ref, maxDist = 75) {
+    const [tx, tz] = project(ref.lat, ref.lon);
+    const out = [];
+    for (const [nid, edges] of graphAdj.entries()) {
+      const p = nodePos(nid);
+      if (!p) continue;
+      const d = Math.hypot(p[0] - tx, p[1] - tz);
+      if (d > maxDist) continue;
+      const matchesTarget = edges.some((e) => e.street === ref.name || TARGET_STREETS.has(e.street));
+      if (!matchesTarget && d > 35) continue;
+      out.push({ nid, d, matchesTarget });
+    }
+    out.sort((a, b) => (a.matchesTarget === b.matchesTarget ? a.d - b.d : a.matchesTarget ? -1 : 1));
+    return out.slice(0, 8).map((c) => c.nid);
+  }
+
+  const startCandidates = findCandidateNodes(routeRefs[0], 60);
+  const fullLoopLegs = [...routeRefs];
+  let bestLoop = null;
+  let bestLoopLen = Infinity;
+
+  // Pick waypoints starting from each candidate of Esplanade Drive (southbound)
+  for (const sNode of startCandidates) {
+    const legs = [];
+    let cur = sNode;
+    let ok = true;
+    // Check heading of outgoing edge from sNode (must point roughly SOUTH, dz > 0)
+    const outEdges = graphAdj.get(sNode) || [];
+    const goesSouth = outEdges.some((e) => {
+      const p0 = nodePos(sNode), p1 = nodePos(e.to);
+      return p0 && p1 && p1[1] - p0[1] > 0.5 && /Esplanade/i.test(e.street);
+    });
+    if (!goesSouth) continue;
+
+    for (let i = 1; i <= fullLoopLegs.length; i++) {
+      const targetRef = fullLoopLegs[i % fullLoopLegs.length];
+      const goalCandidates = i === fullLoopLegs.length ? [sNode] : findCandidateNodes(targetRef, 80);
+      let segBest = null;
+      let segCost = Infinity;
+      let segGoal = null;
+      for (const g of goalCandidates) {
+        const pathEdges = dijkstraPath(cur, g);
+        if (!pathEdges) continue;
+        const c = pathEdges.reduce((s, e) => s + e.cost, 0);
+        if (c < segCost) {
+          segCost = c;
+          segBest = pathEdges;
+          segGoal = g;
+        }
+      }
+      if (!segBest) { ok = false; break; }
+      legs.push(...segBest);
+      cur = segGoal;
+    }
+    if (ok) {
+      const totalM = legs.reduce((s, e) => s + e.dist, 0);
+      if (totalM > 2800 && totalM < 5000 && totalM < bestLoopLen) {
+        bestLoopLen = totalM;
+        bestLoop = { startNode: sNode, edges: legs };
+      }
+    }
+  }
+
+  if (!bestLoop) {
+    console.warn('[build-city] Strict southbound search failed; trying relaxed loop search.');
+    const anchors = routeRefs.map((r) => findNearestGraphNode(r.lat, r.lon, r.name));
+    const legs = [];
+    for (let i = 0; i < anchors.length; i++) {
+      const seg = dijkstraPath(anchors[i], anchors[(i + 1) % anchors.length]);
+      if (!seg) {
+        throw new Error(`Failed to route leg ${routeRefs[i].name} -> ${routeRefs[(i + 1) % anchors.length].name}`);
+      }
+      legs.push(...seg);
+    }
+    bestLoop = { startNode: anchors[0], edges: legs };
+  }
+
+  const routeWayIds = new Set(bestLoop.edges.map((e) => e.wayId));
+
+  // Raw node sequence along loop (carrying street name, bridge, width per edge)
+  const rawRouteSegs = bestLoop.edges.map((e) => {
+    const p1 = nodePos(e.to);
+    return { x: p1[0], z: p1[1], street: e.street, bridge: e.bridge, width: e.width };
+  });
+  const sPos = nodePos(bestLoop.startNode);
+  const rawPts = [{ x: sPos[0], z: sPos[1], street: rawRouteSegs[0].street, bridge: rawRouteSegs[0].bridge, width: rawRouteSegs[0].width }, ...rawRouteSegs];
+  // Remove closing duplicate
+  rawPts.pop();
+
+  // Fill blank street names from previous non-blank segment
+  let lastStreet = rawPts.find((p) => p.street)?.street || 'Esplanade Drive';
+  for (const p of rawPts) {
+    if (p.street) lastStreet = p.street;
+    else p.street = lastStreet;
+  }
+
+  // Ensure anticlockwise winding in (x, z): negative signed area = CCW from above!
+  const rawFlat = [];
+  for (const p of rawPts) rawFlat.push(p.x, p.z);
+  if (signedArea(rawFlat) > 0) {
+    rawPts.reverse();
+  }
+
+  // Helper to attach nearest metadata from rawPts after smoothing
+  function nearestRawMeta(x, z) {
+    let bestD2 = Infinity, bestIdx = 0;
+    const n = rawPts.length;
+    for (let i = 0; i < n; i++) {
+      const a = rawPts[i], b = rawPts[(i + 1) % n];
+      const d2 = distSqToSegment(x, z, a.x, a.z, b.x, b.z);
+      if (d2 < bestD2) { bestD2 = d2; bestIdx = i; }
+    }
+    return rawPts[(bestIdx + 1) % n];
+  }
+
+  // Chaikin closed-loop smoothing (2 iterations for silky corners without shrinking curves)
+  function chaikinClosed(pts, iters) {
+    let cur = pts.map((p) => [p.x, p.z]);
+    for (let it = 0; it < iters; it++) {
+      const next = [];
+      const n = cur.length;
+      for (let i = 0; i < n; i++) {
+        const a = cur[i], b = cur[(i + 1) % n];
+        next.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+        next.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+      }
+      cur = next;
+    }
+    return cur;
+  }
+
+  // Pre-subdivide long straight segments before Chaikin so straight runs don't drift toward intersections
+  const subdivided = [];
+  for (let i = 0; i < rawPts.length; i++) {
+    const a = rawPts[i], b = rawPts[(i + 1) % rawPts.length];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(1, Math.round(len / 14));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      subdivided.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+    }
+  }
+  const smoothed = chaikinClosed(subdivided, 2);
+
+  // Measure perimeter & resample uniformly every ~8 m
+  const cumLen = [0];
+  for (let i = 0; i < smoothed.length; i++) {
+    const a = smoothed[i], b = smoothed[(i + 1) % smoothed.length];
+    cumLen.push(cumLen[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const totalSmoothed = cumLen[cumLen.length - 1];
+  const sampleCount = Math.round(totalSmoothed / 8.0);
+  const stepLen = totalSmoothed / sampleCount;
+
+  const resampled = [];
+  let segIdx = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const targetS = i * stepLen;
+    while (segIdx < smoothed.length - 1 && cumLen[segIdx + 1] < targetS) segIdx++;
+    const s0 = cumLen[segIdx], s1 = cumLen[segIdx + 1];
+    const t = s1 > s0 ? (targetS - s0) / (s1 - s0) : 0;
+    const a = smoothed[segIdx], b = smoothed[(segIdx + 1) % smoothed.length];
+    resampled.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+
+  // Rotate resampled loop so index 0 sits right on Esplanade Drive facing south near 1.28893, 103.85437
+  const [startTargetX, startTargetZ] = project(routeRefs[0].lat, routeRefs[0].lon);
+  let startIdx = 0, bestStartD = Infinity;
+  for (let i = 0; i < resampled.length; i++) {
+    const [rx, rz] = resampled[i];
+    const next = resampled[(i + 1) % resampled.length];
+    const dz = next[1] - rz;
+    if (dz <= 0.1) continue; // must be heading south (+Z)
+    const d = Math.hypot(rx - startTargetX, rz - startTargetZ);
+    if (d < bestStartD) { bestStartD = d; startIdx = i; }
+  }
+  const ordered = [...resampled.slice(startIdx), ...resampled.slice(0, startIdx)];
+
+  // Build final RoutePoint[]
+  const route = [];
+  let cumS = 0;
+  for (let i = 0; i < ordered.length; i++) {
+    const p = ordered[i];
+    const prev = ordered[(i - 1 + ordered.length) % ordered.length];
+    const next = ordered[(i + 1) % ordered.length];
+    if (i > 0) cumS += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+    const tdx = next[0] - prev[0], tdz = next[1] - prev[1];
+    const tLen = Math.hypot(tdx, tdz) || 1;
+    const tx = tdx / tLen, tz = tdz / tLen;
+    const meta = nearestRawMeta(p[0], p[1]);
+    const bridge = Boolean(meta.bridge) || isOverWater(p[0], p[1]);
+    const halfWidth = round1(Math.max(ROUTE_MIN_HALF_WIDTH, Math.min(11.0, (meta.width || 16) * 0.5)));
+    route.push({
+      x: round1(p[0]),
+      z: round1(p[1]),
+      s: round1(cumS),
+      tx: round4(tx),
+      tz: round4(tz),
+      halfWidth,
+      curvature: 0,
+      street: meta.street || 'Marina Bay',
+      bridge,
+    });
+  }
+  const closeDist = Math.hypot(
+    route[0].x - route[route.length - 1].x,
+    route[0].z - route[route.length - 1].z
+  );
+  const routeLength = round1(cumS + closeDist);
+
+  // Compute signed curvature (rad/m), lightly smoothed
+  const rawCurv = new Array(route.length).fill(0);
+  for (let i = 0; i < route.length; i++) {
+    const prev = route[(i - 1 + route.length) % route.length];
+    const next = route[(i + 1) % route.length];
+    const cross = prev.tx * next.tz - prev.tz * next.tx;
+    const dot = Math.max(-1, Math.min(1, prev.tx * next.tx + prev.tz * next.tz));
+    const angle = Math.atan2(cross, dot);
+    rawCurv[i] = angle / (2 * stepLen);
+  }
+  for (let i = 0; i < route.length; i++) {
+    let sum = 0;
+    for (let k = -2; k <= 2; k++) {
+      sum += rawCurv[(i + k + route.length) % route.length];
+    }
+    route[i].curvature = round4(sum / 5);
+  }
+
+  // Final CityRoad[] emission (clipped cleanly)
+  const roads = [];
+  for (const m of roadWayMeta) {
+    const chains = clipPolylineToRect(m.pts, rMinX, rMinZ, rMaxX, rMaxZ);
+    for (let i = 0; i < chains.length; i++) {
+      const flat = cleanPolyline(chains[i], 0.8, 0.35);
+      if (!flat) continue;
+      const isRoute = routeWayIds.has(m.wid);
+      const rObj = {
+        id: `rd_${m.wid}${chains.length > 1 ? `_${i}` : ''}`,
+        highway: m.hw,
+        points: flat,
+        width: round1(isRoute ? Math.max(16.0, m.width) : m.width),
+        drivable: !m.elevated,
+      };
+      if (m.tags.name) rObj.name = m.tags.name;
+      if (m.bridge) rObj.bridge = true;
+      if (m.elevated) {
+        rObj.elevated = true;
+        rObj.elevation = ELEVATED_HEIGHT;
+      }
+      if (isRoute) rObj.isRoute = true;
+      if (m.oneway !== 0) rObj.oneway = m.oneway;
+      roads.push(rObj);
+    }
+  }
+
+  // ---------- 5. Buildings & building:part ----------
+  const skyOverrides = overrides.skyscrapers;
+  const landmarkHeights = {};
+
+  // Build suppression sets from heroLandmarks
+  const suppressWayIds = new Set();
+  const suppressRelIds = new Set();
+  for (const h of Object.values(hero)) {
+    for (const id of h.suppressWayIds || []) suppressWayIds.add(id);
+    for (const id of h.suppressRelIds || []) suppressRelIds.add(id);
+  }
+  const stZone = hero.supertrees.suppressZone;
+  const [stZoneX, stZoneZ] = project(stZone.lat, stZone.lon);
+  const artSuppressR = hero.artscience.suppressRadiusM || 48;
+  const artCenter = landmarks.find((l) => l.key === 'artscience');
+  const flyerSuppressR = hero.flyer.suppressRadiusM || 65;
+  const flyerCenter = landmarks.find((l) => l.key === 'flyer');
+  const merlionSuppressR = hero.merlion.suppressRadiusM || 16;
+  const merlionCenter = landmarks.find((l) => l.key === 'merlion');
+
+  // Map explicit skyscraper override OSM IDs -> target height
+  const skyByWayId = new Map();
+  for (const s of skyOverrides) {
+    for (const wid of s.osmWayIds || []) skyByWayId.set(wid, s);
+  }
+
+  // Collect relation outline/part roles first
+  const relOutlineWayIds = new Set();
+  const rawBuildings = [];
+  const usedBuildingWayIds = new Set();
+
+  function addRawCandidate({ id, osmId, isRel, isPart, tags, outer, holes }) {
+    if (!outer || outer.length < 6) return;
+    const bbox = ringBBox(outer);
+    const boundsBBox = [BOUNDS.minX, BOUNDS.minZ, BOUNDS.maxX, BOUNDS.maxZ];
+    if (!bboxOverlap(bbox, boundsBBox, 20)) return;
+    const area = Math.abs(signedArea(outer));
+    if (area < 8) return;
+    const out = signedArea(outer) > 0 ? reverseRing(outer) : outer;
+    const normHoles = (holes || [])
+      .filter((h) => Math.abs(signedArea(h)) >= 6)
+      .map((h) => (signedArea(h) < 0 ? reverseRing(h) : h));
+    if (!validateEarcut(out, normHoles)) return;
+
+    rawBuildings.push({
+      id,
+      osmId,
+      isRel,
+      isPart,
+      tags: tags || {},
+      outer: out,
+      holes: normHoles,
+      area,
+      bbox,
+      centroid: ringCentroid(out),
+    });
+  }
+
+  // Process building/building:part relations
+  for (const r of rels) {
+    const t = r.tags || {};
+    const isBuilding = Boolean(t.building);
+    const isPart = Boolean(t['building:part']);
+    if (!isBuilding && !isPart) continue;
+    if (suppressRelIds.has(r.id)) continue;
+
+    if (t.type === 'building') {
+      // Collect relation parts & track outline IDs to suppress duplicates
+      const hasParts = (r.members || []).some((m) => m.role === 'part');
+      for (const m of r.members || []) {
+        if (m.type === 'way' && m.role === 'outline' && hasParts) {
+          relOutlineWayIds.add(m.ref);
+        }
+      }
+      if (hasParts) continue; // child parts will be emitted via ways/rels!
+    }
+
+    const outerIds = [], innerIds = [];
+    for (const m of r.members || []) {
+      if (m.type !== 'way' || !ways.has(m.ref)) continue;
+      if (m.role === 'inner') innerIds.push(m.ref);
+      else if (m.role === 'outer' || m.role === '' || m.role === 'outline') {
+        outerIds.push(m.ref);
+        if (t.type === 'multipolygon' || m.role === 'outer') usedBuildingWayIds.add(m.ref);
+      }
+    }
+    const outerChains = stitchWayIds(outerIds, ways);
+    const innerRings = stitchWayIds(innerIds, ways)
+      .map((ids) => cleanFlatRing(ids.map(nodePos).filter(Boolean), 0.25, 0.12))
+      .filter(Boolean);
+    for (let i = 0; i < outerChains.length; i++) {
+      const outer = cleanFlatRing(outerChains[i].map(nodePos).filter(Boolean), 0.25, 0.12);
+      if (!outer) continue;
+      const myHoles = innerRings.filter((hr) => pointInRing(...ringCentroid(hr), outer));
+      addRawCandidate({
+        id: `b_r${r.id}_${i}`,
+        osmId: r.id,
+        isRel: true,
+        isPart: isPart && !isBuilding,
+        tags: t,
+        outer,
+        holes: myHoles,
+      });
+    }
+  }
+
+  // Process building/building:part ways
+  for (const [wid, w] of ways.entries()) {
+    const t = w.tags || {};
+    const hasB = Boolean(t.building);
+    const hasBP = Boolean(t['building:part']);
+    if (!hasB && !hasBP) continue;
+    if (usedBuildingWayIds.has(wid)) continue;
+    if (w.nodes[0] !== w.nodes[w.nodes.length - 1]) continue;
+    if (relOutlineWayIds.has(wid)) continue;
+    const outer = cleanFlatRing(w.nodes.map(nodePos).filter(Boolean), 0.2, 0.12);
+    if (!outer) continue;
+    addRawCandidate({
+      id: `b_${wid}`,
+      osmId: wid,
+      isRel: false,
+      isPart: hasBP,
+      tags: t,
+      outer,
+      holes: [],
+    });
+  }
+
+  // Separate parts & parents; resolve heights
+  let suppressedBuildings = 0;
+  let partCount = 0;
+
+  function isHeroSuppressed(cand) {
+    if (cand.isRel && suppressRelIds.has(cand.osmId)) return true;
+    if (!cand.isRel && suppressWayIds.has(cand.osmId)) return true;
+
+    const name = cand.tags.name || '';
+    const [cx, cz] = cand.centroid;
+
+    // Supertree Grove grass boxes/towers
+    if (Math.hypot(cx - stZoneX, cz - stZoneZ) < stZone.radiusM) {
+      if (cand.tags['building:material'] === 'grass' || cand.tags.man_made === 'tower') {
+        return true;
+      }
+    }
+    // ArtScience Museum (suppress building & nested lotus shelter inside radius)
+    if (artCenter && Math.hypot(cx - artCenter.x, cz - artCenter.z) < artSuppressR) {
+      return true;
+    }
+    // Singapore Flyer (suppress wheel slice parts & terminal inside radius, keep Car Park)
+    if (flyerCenter && Math.hypot(cx - flyerCenter.x, cz - flyerCenter.z) < flyerSuppressR && !/Car Park/i.test(name)) {
+      return true;
+    }
+    // Merlion
+    if (merlionCenter && Math.hypot(cx - merlionCenter.x, cz - merlionCenter.z) < merlionSuppressR) {
+      return true;
+    }
+    // MBS towers & SkyPark
+    if (/^(Marina Bay Sands Tower|SkyPark)/i.test(name)) return true;
+    return false;
+  }
+
+  function resolveHeights(cand) {
+    const t = cand.tags;
+    let override = null;
+    if (!cand.isRel && skyByWayId.has(cand.osmId)) {
+      override = skyByWayId.get(cand.osmId);
+    } else if (t.name) {
+      for (const s of skyOverrides) {
+        if (s.excludeNames && s.excludeNames.some((ex) => t.name.includes(ex))) continue;
+        if (s.matchNames.some((mn) => t.name === mn || t.name.includes(mn))) {
+          const [ax, az] = project(s.approxLatLon[0], s.approxLatLon[1]);
+          if (Math.hypot(cand.centroid[0] - ax, cand.centroid[1] - az) <= s.radiusM) {
+            override = s;
+            break;
+          }
+        }
+      }
+    }
+
+    const rawMinH = parseLengthMeters(t.min_height);
+    const minLevel = parseFloat(t['building:min_level'] || t.min_level || '');
+    let minHeight = rawMinH !== null ? rawMinH : Number.isFinite(minLevel) && minLevel > 0 ? minLevel * 3.5 : 0;
+
+    let height = parseLengthMeters(t.height) ?? parseLengthMeters(t['building:height']);
+    if (override) {
+      // Only override if this isn't a low podium unless it matches by explicit OSM ID
+      if (!cand.isRel && skyByWayId.has(cand.osmId)) {
+        height = override.height;
+        landmarkHeights[override.key] = Math.max(landmarkHeights[override.key] || 0, override.height);
+      } else if (cand.isPart || (height === null || height > 60)) {
+        height = override.height;
+        landmarkHeights[override.key] = Math.max(landmarkHeights[override.key] || 0, override.height);
+      }
+    }
+    if (height === null) {
+      const levels = parseFloat(t['building:levels'] || '');
+      if (Number.isFinite(levels) && levels > 0 && levels <= 100) {
+        height = levels * 3.5;
+      }
+    }
+    if (height === null) {
+      height = estimateHeight(t, cand.area);
+    }
+
+    // Sanitize inverted OSM min_height >= height (like Republic Plaza 282..280 or Supertree 36..13!)
+    if (minHeight >= height) {
+      if (rawMinH !== null && parseLengthMeters(t.height) !== null) {
+        return null; // degenerate inverted OSM sliver
+      }
+      minHeight = 0;
+    }
+    if (height - minHeight < 1.2) return null;
+    height = Math.min(320, Math.max(2.0, height));
+    minHeight = Math.max(0, minHeight);
+    return { minHeight: round1(minHeight), height: round1(height) };
+  }
+
+  // Track MBS override height explicitly since its 3 towers are suppressed from buildings[]
+  landmarkHeights['Marina Bay Sands'] = 200;
+
+  // Pre-filter hero-suppressed and compute valid heights
+  const liveCandidates = [];
+  for (const cand of rawBuildings) {
+    if (isHeroSuppressed(cand)) {
+      suppressedBuildings++;
+      continue;
+    }
+    const h = resolveHeights(cand);
+    if (!h) {
+      suppressedBuildings++;
+      continue;
+    }
+    cand.minHeight = h.minHeight;
+    cand.height = h.height;
+    liveCandidates.push(cand);
+  }
+
+  // Suppress parent `building` outlines wherever `building:part` covers them
+  const parts = liveCandidates.filter((c) => c.isPart);
+  const parents = liveCandidates.filter((c) => !c.isPart);
+
+  const keptCandidates = [];
+  for (const p of parents) {
+    let partAreaInside = 0;
+    let partCountInside = 0;
+    let maxPartH = 0;
+    for (const bp of parts) {
+      if (!bboxOverlap(p.bbox, bp.bbox)) continue;
+      if (!pointInPolygon(bp.centroid[0], bp.centroid[1], p.outer, p.holes)) continue;
+      partCountInside++;
+      if (bp.minHeight < 6) partAreaInside += bp.area;
+      if (bp.height > maxPartH) maxPartH = bp.height;
+    }
+    // Suppress parent when parts cover >= 50% of base OR a taller tower/structure completely replaces it
+    if (partCountInside > 0 && (partAreaInside >= p.area * 0.5 || (p.height <= 45 && maxPartH > p.height + 20 && partAreaInside >= p.area * 0.25))) {
+      suppressedBuildings++;
+      continue;
+    }
+    keptCandidates.push(p);
+  }
+  for (const bp of parts) {
+    keptCandidates.push(bp);
+    partCount++;
+  }
+
+  // Trim / push back / drop any building overlapping the route (>= 8.5 m clearance guarantee!)
+  // Build fast route lookup grid or simple bucketed segment list
+  const ROUTE_CELL = 40;
+  const routeGrid = new Map();
+  for (let i = 0; i < route.length; i++) {
+    const a = route[i], b = route[(i + 1) % route.length];
+    const minCx = Math.floor((Math.min(a.x, b.x) - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
+    const maxCx = Math.floor((Math.max(a.x, b.x) + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
+    const minCz = Math.floor((Math.min(a.z, b.z) - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
+    const maxCz = Math.floor((Math.max(a.z, b.z) + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const key = `${cx},${cz}`;
+        if (!routeGrid.has(key)) routeGrid.set(key, []);
+        routeGrid.get(key).push(i);
+      }
+    }
+  }
+
+  function nearestRoutePoint(px, pz) {
+    const cx = Math.floor(px / ROUTE_CELL);
+    const cz = Math.floor(pz / ROUTE_CELL);
+    const seen = new Set();
+    let bestD2 = Infinity, bestX = px, bestZ = pz, bestSeg = -1;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const list = routeGrid.get(`${cx + dx},${cz + dz}`);
+        if (!list) continue;
+        for (const i of list) {
+          if (seen.has(i)) continue;
+          seen.add(i);
+          const a = route[i], b = route[(i + 1) % route.length];
+          const sdx = b.x - a.x, sdz = b.z - a.z;
+          const len2 = sdx * sdx + sdz * sdz || 1;
+          const t = Math.max(0, Math.min(1, ((px - a.x) * sdx + (pz - a.z) * sdz) / len2));
+          const qx = a.x + sdx * t, qz = a.z + sdz * t;
+          const d2 = (px - qx) ** 2 + (pz - qz) ** 2;
+          if (d2 < bestD2) {
+            bestD2 = d2; bestX = qx; bestZ = qz; bestSeg = i;
+          }
+        }
+      }
+    }
+    return { dist: Math.sqrt(bestD2), qx: bestX, qz: bestZ, seg: bestSeg };
+  }
+
+  function buildingMinDistToRoute(ring) {
+    let minD = Infinity;
+    const bb = ringBBox(ring);
+    const minCx = Math.floor((bb[0] - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
+    const maxCx = Math.floor((bb[2] + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
+    const minCz = Math.floor((bb[1] - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
+    const maxCz = Math.floor((bb[3] + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
+    const segs = new Set();
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const list = routeGrid.get(`${cx},${cz}`);
+        if (list) for (const idx of list) segs.add(idx);
+      }
+    }
+    if (segs.size === 0) return Infinity;
+    for (const idx of segs) {
+      const a = route[idx], b = route[(idx + 1) % route.length];
+      if (pointInRing(a.x, a.z, ring)) return 0;
+      // Check vertex -> ring and ring edge -> segment
+      const dA = minDistToPolyline(a.x, a.z, ring, true);
+      if (dA < minD) minD = dA;
+      const n = ring.length / 2;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        const ax = ring[i * 2], az = ring[i * 2 + 1];
+        const bx = ring[j * 2], bz = ring[j * 2 + 1];
+        if (segmentsIntersect(ax, az, bx, bz, a.x, a.z, b.x, b.z)) return 0;
+        const dV = Math.sqrt(distSqToSegment(ax, az, a.x, a.z, b.x, b.z));
+        if (dV < minD) minD = dV;
+      }
+    }
+    return minD;
+  }
+
+  let trimmedBuildings = 0;
+  const buildings = [];
+
+  for (const c of keptCandidates) {
+    let outer = c.outer;
+    let holes = c.holes;
+    const d0 = buildingMinDistToRoute(outer);
+
+    if (d0 < ROUTE_BUILDING_CLEARANCE) {
+      trimmedBuildings++;
+      // If it's a low overhang / skybridge / directly straddling the route, push back or exclude
+      const pushed = outer.slice();
+      let feasible = true;
+      for (let i = 0; i < pushed.length; i += 2) {
+        const px = pushed[i], pz = pushed[i + 1];
+        const nr = nearestRoutePoint(px, pz);
+        if (nr.dist < ROUTE_BUILDING_CLEARANCE + 0.3) {
+          let nx = px - nr.qx, nz = pz - nr.qz;
+          const nLen = Math.hypot(nx, nz);
+          if (nLen < 0.01) {
+            feasible = false;
+            break;
+          }
+          // Make sure vertex stays on the SAME side as building centroid
+          const [cx, cz] = c.centroid;
+          const cnr = nearestRoutePoint(cx, cz);
+          const sideDot = (cx - cnr.qx) * nx + (cz - cnr.qz) * nz;
+          if (sideDot < 0) {
+            feasible = false;
+            break;
+          }
+          const target = ROUTE_BUILDING_CLEARANCE + 0.6;
+          pushed[i] = round1(nr.qx + (nx / nLen) * target);
+          pushed[i + 1] = round1(nr.qz + (nz / nLen) * target);
+        }
+      }
+      if (
+        feasible &&
+        !ringSelfIntersects(pushed) &&
+        Math.abs(signedArea(pushed)) >= Math.max(25, c.area * 0.3) &&
+        buildingMinDistToRoute(pushed) >= 8.6 &&
+        validateEarcut(pushed, [])
+      ) {
+        outer = signedArea(pushed) > 0 ? reverseRing(pushed) : pushed;
+        holes = []; // drop holes if pushed back to avoid hole leaking outside
+      } else {
+        continue; // safely exclude building violating route clearance
+      }
+    }
+
+    const bb = ringBBox(outer);
+    const kind = classifyBuildingKind(c.tags, c.height);
+    const areaFinal = Math.abs(signedArea(outer));
+    const bObj = {
+      id: c.id,
+      outer,
+      minHeight: c.minHeight,
+      height: c.height,
+      kind,
+      seed: hashSeed(c.id),
+      bbox: [round1(bb[0]), round1(bb[1]), round1(bb[2]), round1(bb[3])],
+      collidable: c.minHeight < 3.5 && c.height >= 2.5 && areaFinal >= 15,
+    };
+    if (holes && holes.length > 0) bObj.holes = holes;
+    if (c.tags.name) bObj.name = c.tags.name;
+    buildings.push(bObj);
+  }
+
+  // ---------- 6. Checkpoints (11) ----------
+  const checkpoints = [];
+  for (let i = 0; i < CHECKPOINT_COUNT; i++) {
+    const targetS = (i * routeLength) / CHECKPOINT_COUNT;
+    let rp = route[0];
+    let bestDiff = Infinity;
+    for (const p of route) {
+      const diff = Math.abs(p.s - targetS);
+      if (diff < bestDiff) { bestDiff = diff; rp = p; }
+    }
+    const yaw = Math.atan2(-rp.tx, -rp.tz); // Three.js: forward = (-sin(yaw), 0, -cos(yaw))
+    checkpoints.push({
+      index: i,
+      x: rp.x,
+      z: rp.z,
+      tx: rp.tx,
+      tz: rp.tz,
+      yaw: round4(yaw),
+      halfWidth: rp.halfWidth,
+      s: rp.s,
+      street: rp.street,
+      isFinish: i === 0,
+    });
+  }
+
+  // ---------- 7. Barriers ----------
+  const barriers = [];
+
+  // 7a. Outer bbox safety edge barrier (inset 18 m)
+  const inset = 18;
+  barriers.push({
+    kind: 'edge',
+    closed: true,
+    points: [
+      round1(BOUNDS.minX + inset), round1(BOUNDS.minZ + inset),
+      round1(BOUNDS.maxX - inset), round1(BOUNDS.minZ + inset),
+      round1(BOUNDS.maxX - inset), round1(BOUNDS.maxZ - inset),
+      round1(BOUNDS.minX + inset), round1(BOUNDS.maxZ - inset),
+    ],
+  });
+
+  // 7b. Bridge barriers on main route bridge spans (both sides)
+  let bStart = -1;
+  for (let i = 0; i <= route.length; i++) {
+    const isB = i < route.length && route[i].bridge;
+    if (isB && bStart === -1) bStart = i;
+    if (!isB && bStart !== -1) {
+      if (i - bStart >= 2) {
+        const leftPts = [], rightPts = [];
+        for (let k = bStart; k < i; k++) {
+          const p = route[k];
+          // right = (-tz, tx) in (x,z)?? Check src/types.ts:
+          // forward = (-sin(yaw), -cos(yaw)) = (tx, tz)
+          // right   = ( cos(yaw), -sin(yaw)) = (-tz, tx)
+          const rx = -p.tz, rz = p.tx;
+          const off = p.halfWidth + 0.6;
+          leftPts.push(round1(p.x - rx * off), round1(p.z - rz * off));
+          rightPts.push(round1(p.x + rx * off), round1(p.z + rz * off));
+        }
+        barriers.push({ kind: 'bridge', points: leftPts });
+        barriers.push({ kind: 'bridge', points: rightPts });
+      }
+      bStart = -1;
+    }
+  }
+
+  // 7c. Waterfront barriers along main water shoreline where NOT near route/bridge
+  const bridgeRoadPolys = roads.filter((r) => r.bridge && !r.elevated);
+  function nearBridgeOrRoute(px, pz) {
+    if (nearestRoutePoint(px, pz).dist < 13.5) return true;
+    for (const br of bridgeRoadPolys) {
+      if (minDistToPolyline(px, pz, br.points, false) < br.width * 0.6 + 3) return true;
+    }
+    return false;
+  }
+
+  for (const w of water) {
+    if (Math.abs(signedArea(w.outer)) < 100000) continue; // main Marina Bay + Singapore River only (skip inland park ponds)
+    const n = w.outer.length / 2;
+    let cur = [];
+    const flush = () => {
+      if (cur.length >= 3) {
+        const flat = cleanPolyline(cur, 2.0, 0.8);
+        if (flat && flat.length >= 6) barriers.push({ kind: 'waterfront', points: flat });
+      }
+      cur = [];
+    };
+    for (let i = 0; i < n; i++) {
+      const x = w.outer[i * 2], z = w.outer[i * 2 + 1];
+      const onClip =
+        x <= wMinX + 2 || x >= wMaxX - 2 || z <= wMinZ + 2 || z >= wMaxZ - 2 ||
+        x <= BOUNDS.minX + 12 || x >= BOUNDS.maxX - 12 || z <= BOUNDS.minZ + 12 || z >= BOUNDS.maxZ - 12;
+      if (onClip || nearBridgeOrRoute(x, z)) {
+        flush();
+        continue;
+      }
+      if (cur.length > 0) {
+        const prev = cur[cur.length - 1];
+        if (Math.hypot(x - prev[0], z - prev[1]) > 140) {
+          flush();
+        }
+      }
+      cur.push([x, z]);
+    }
+    flush();
+  }
+
+  // ---------- 8. Street Labels ----------
+  const streetGroups = new Map();
+  for (const r of roads) {
+    if (!r.name || r.elevated) continue;
+    if (!TARGET_STREETS.has(r.name) && !['primary', 'trunk'].includes(r.highway)) continue;
+    if (!streetGroups.has(r.name)) streetGroups.set(r.name, []);
+    streetGroups.get(r.name).push({ name: r.name, points: r.points, width: r.width });
+  }
+  const streets = [];
+  for (const [name, list] of streetGroups.entries()) {
+    // Emit the longest segment (plus any long distinct segment) for crisp non-cluttered labels
+    list.sort((a, b) => b.points.length - a.points.length);
+    for (const seg of list.slice(0, TARGET_STREETS.has(name) ? 3 : 1)) {
+      let len = 0;
+      for (let i = 0; i < seg.points.length - 2; i += 2) {
+        len += Math.hypot(seg.points[i + 2] - seg.points[i], seg.points[i + 3] - seg.points[i + 1]);
+      }
+      if (len >= 90) streets.push(seg);
+    }
+  }
+
+  // Measure true max height near each named skyscraper inside emitted city.buildings (MBS stays 200m hero)
+  for (const s of skyOverrides) {
+    if (s.key === 'Marina Bay Sands') {
+      landmarkHeights[s.key] = 200;
+      continue;
+    }
+    if (landmarkHeights[s.key]) continue; // already verified by exact OSM way ID / name override
+    const [ax, az] = project(s.approxLatLon[0], s.approxLatLon[1]);
+    let maxH = 0;
+    for (const b of buildings) {
+      const cx = (b.bbox[0] + b.bbox[2]) * 0.5;
+      const cz = (b.bbox[1] + b.bbox[3]) * 0.5;
+      if (Math.hypot(cx - ax, cz - az) <= s.radiusM && b.height > maxH) {
+        maxH = b.height;
+      }
+    }
+    landmarkHeights[s.key] = round1(maxH);
+  }
+
+  // ---------- 9. Assemble CityData ----------
+  const minRouteWidthM = round1(Math.min(...route.map((p) => p.halfWidth * 2)));
+  const city = {
+    version: 1,
+    bounds: BOUNDS,
+    waterY: WATER_Y,
+    routeLength,
+    buildings,
+    roads,
+    water,
+    parks,
+    route,
+    checkpoints,
+    landmarks,
+    barriers,
+    streets,
+    stats: {
+      buildingCount: buildings.length,
+      partCount,
+      trimmedBuildings,
+      suppressedBuildings,
+      roadCount: roads.length,
+      waterCount: water.length,
+      parkCount: parks.length,
+      routeLengthM: routeLength,
+      minRouteWidthM,
+      checkpointCount: checkpoints.length,
+      landmarkHeights,
+    },
+  };
+
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const json = JSON.stringify(city);
+  fs.writeFileSync(OUT_FILE, json);
+  const gz = zlib.gzipSync(json, { level: 9 });
+  console.log(`[build-city] Wrote ${OUT_FILE}`);
+  console.log(
+    `[build-city] Size: ${(json.length / 1024).toFixed(1)} KB raw | ${(gz.length / 1024).toFixed(1)} KB gzip`
+  );
+  console.log('[build-city] Stats:', JSON.stringify(city.stats, null, 2));
+}
+
+main();

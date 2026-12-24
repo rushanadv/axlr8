@@ -1,0 +1,176 @@
+#!/usr/bin/env node
+/**
+ * Fetches Singapore Marina Bay OSM data from Overpass API once and caches it
+ * at .cache/osm-raw.json. Skips download if cache already exists unless --force.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const CACHE_DIR = path.join(ROOT, '.cache');
+const OUT_FILE = path.join(CACHE_DIR, 'osm-raw.json');
+
+// Requested city bounds: south, west, north, east
+// Fetch with slight padding so ways/relations crossing the edge keep full geometry.
+const FETCH_BBOX = {
+  south: 1.2760,
+  west: 103.8460,
+  north: 1.2980,
+  east: 103.8685,
+};
+
+const ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
+
+const USER_AGENT = 'axlr8-city-builder/1.0';
+const FORCE = process.argv.includes('--force');
+
+function buildQuery(b) {
+  const bbox = `${b.south},${b.west},${b.north},${b.east}`;
+  return `
+[out:json][timeout:60][bbox:${bbox}];
+(
+  way["building"];
+  relation["building"];
+  way["building:part"];
+  relation["building:part"];
+  way["highway"];
+  way["natural"="water"];
+  relation["natural"="water"];
+  way["natural"="coastline"];
+  way["waterway"~"river|canal|riverbank"];
+  relation["waterway"~"river|canal|riverbank"];
+  way["leisure"~"park|garden"];
+  relation["leisure"~"park|garden"];
+  way["landuse"~"grass|forest|park"];
+  relation["landuse"~"grass|forest|park"];
+  node["man_made"="tower"];
+  way["man_made"="tower"];
+  node["tourism"~"attraction|artwork|viewpoint"];
+  way["tourism"~"attraction|artwork|theme_park"];
+  relation["tourism"~"attraction|artwork"];
+  node["attraction"];
+  way["attraction"];
+  way["bridge"];
+);
+out body;
+>;
+out skel qt;
+`.trim();
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchFromEndpoint(endpoint, query, attemptTimeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
+  try {
+    const body = new URLSearchParams({ data: query }).toString();
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'User-Agent': USER_AGENT,
+        'Accept': 'application/json',
+      },
+      body,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      const snippet = text.replace(/\s+/g, ' ').slice(0, 180);
+      const err = new Error(`HTTP ${res.status} ${res.statusText}: ${snippet}`);
+      err.status = res.status;
+      throw err;
+    }
+    const text = await res.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error(`Invalid JSON response (${text.slice(0, 120).replace(/\s+/g, ' ')})`);
+    }
+    if (!Array.isArray(json.elements) || json.elements.length < 100) {
+      throw new Error(`Unexpectedly small elements array (${json.elements?.length ?? 0})`);
+    }
+    if (json.remark && /timeout|out of memory|error/i.test(json.remark)) {
+      throw new Error(`Overpass remark error: ${json.remark}`);
+    }
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function main() {
+  if (!FORCE && fs.existsSync(OUT_FILE)) {
+    const stat = fs.statSync(OUT_FILE);
+    if (stat.size > 10000) {
+      try {
+        const existing = JSON.parse(fs.readFileSync(OUT_FILE, 'utf8'));
+        if (Array.isArray(existing.elements) && existing.elements.length > 100) {
+          console.log(
+            `[fetch-city] Cache exists (${(stat.size / 1024 / 1024).toFixed(2)} MB, ${existing.elements.length} elements). Skipping download (pass --force to refresh).`
+          );
+          return;
+        }
+      } catch {
+        console.warn('[fetch-city] Existing cache unreadable; re-downloading.');
+      }
+    }
+  }
+
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  const query = buildQuery(FETCH_BBOX);
+
+  let lastErr = null;
+  const maxRounds = 3;
+
+  for (let round = 0; round < maxRounds; round++) {
+    for (let i = 0; i < ENDPOINTS.length; i++) {
+      const endpoint = ENDPOINTS[i];
+      const timeoutMs = 65000 + round * 15000;
+      console.log(`[fetch-city] Round ${round + 1}/${maxRounds} -> ${endpoint}`);
+      try {
+        const started = Date.now();
+        const data = await fetchFromEndpoint(endpoint, query, timeoutMs);
+        const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+        const payload = {
+          ...data,
+          _axlr8_meta: {
+            fetchedAt: new Date().toISOString(),
+            endpoint,
+            bbox: FETCH_BBOX,
+          },
+        };
+        const tmpFile = `${OUT_FILE}.tmp`;
+        fs.writeFileSync(tmpFile, JSON.stringify(payload));
+        fs.renameSync(tmpFile, OUT_FILE);
+        const sizeMb = (fs.statSync(OUT_FILE).size / 1024 / 1024).toFixed(2);
+        console.log(
+          `[fetch-city] Saved ${OUT_FILE} (${sizeMb} MB, ${data.elements.length} elements) in ${elapsed}s`
+        );
+        return;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[fetch-city] Failed ${endpoint}: ${err.message}`);
+        const baseDelay = err.status === 429 ? 4000 : 1500;
+        const waitMs = Math.min(18000, baseDelay * Math.pow(2, round)) + Math.floor(Math.random() * 600);
+        await sleep(waitMs);
+      }
+    }
+  }
+
+  console.error(`[fetch-city] All Overpass endpoints failed. Last error: ${lastErr?.message}`);
+  process.exit(1);
+}
+
+main();
