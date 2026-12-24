@@ -1,0 +1,7 @@
+node_modules
+dist
+.cache
+shots
+.taste-skill
+*.log
+.DS_Store

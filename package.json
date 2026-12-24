@@ -1,0 +1,25 @@
+{
+  "name": "axlr8",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "fetch-city": "node scripts/fetch-city.mjs",
+    "build-city": "node scripts/build-city.mjs"
+  },
+  "dependencies": {
+    "@fontsource/oxanium": "^5.3.1",
+    "postprocessing": "6.39.6",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/earcut": "^3.0.0",
+    "@types/three": "0.187.0",
+    "earcut": "^3.0.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

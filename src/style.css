@@ -1,0 +1,82 @@
+@import "@fontsource/oxanium/400.css";
+@import "@fontsource/oxanium/600.css";
+@import "@fontsource/oxanium/700.css";
+
+:root {
+  --bg: #05060d;
+  --cyan: #19e3ff;
+  --magenta: #ff2bd6;
+  --violet: #3a1178;
+  --amber: #ffb020;
+  --ink: #eef4ff;
+  --ink-dim: rgba(238, 244, 255, 0.62);
+  --plate: rgba(5, 6, 13, 0.72);
+  --hairline: rgba(25, 227, 255, 0.28);
+  --font-display: "Oxanium", ui-sans-serif, system-ui, sans-serif;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-display);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+#osm-credit {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  z-index: 30;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: rgba(238, 244, 255, 0.58);
+  background: rgba(5, 6, 13, 0.64);
+  padding: 3px 8px;
+  border-radius: 3px;
+  text-decoration: none;
+  pointer-events: auto;
+  transition: color 160ms ease, background 160ms ease;
+}
+
+#osm-credit:hover,
+#osm-credit:focus-visible {
+  color: var(--cyan);
+  background: rgba(5, 6, 13, 0.88);
+  outline: 1px solid var(--cyan);
+}

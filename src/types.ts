@@ -1,0 +1,221 @@
+/**
+ * Shared contracts for axlr8 (Singapore Night Circuit).
+ *
+ * Coordinate system (right-handed, metres around bbox centre 1.2870 N, 103.8570 E):
+ *   +X = East, -X = West
+ *   +Z = South, -Z = North
+ *   +Y = Up (drivable road plane is y = 0; bay water is y = -2.2)
+ *
+ * Yaw / heading convention (matches Three.js Object3D.rotation.y):
+ *   yaw = 0 faces -Z (North).
+ *   +yaw rotates CCW from above (left, toward -X West).
+ *   forward = (-sin(yaw), 0, -cos(yaw))
+ *   right   = ( cos(yaw), 0, -sin(yaw))
+ *   Car model MUST be authored with its nose toward -Z and tail-light bar toward +Z.
+ */
+
+export interface CityBounds {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+  centerLat: number;
+  centerLon: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  width: number;
+  depth: number;
+}
+
+/** Flat interleaved [x0, z0, x1, z1, ...] polygon ring (metres). */
+export type FlatRing = number[];
+
+export interface CityBuilding {
+  id: string;
+  /** Outer footprint ring, flat [x0, z0, ...] (CCW or CW, handled by earcut). */
+  outer: FlatRing;
+  /** Optional hole rings inside outer footprint. */
+  holes?: FlatRing[];
+  /** Base elevation in metres (0 for ground buildings, >0 for elevated building:part). */
+  minHeight: number;
+  /** Top elevation in metres (must be > minHeight). */
+  height: number;
+  /** Building classification for subtle shader/material variation. */
+  kind: 'tower' | 'commercial' | 'civic' | 'residential' | 'heritage' | 'other';
+  /** Optional name from OSM (never used to draw real brand logos). */
+  name?: string;
+  /** Deterministic seed derived from id for procedural windows/roof neon. */
+  seed: number;
+  /** Axis-aligned bounding box [minX, minZ, maxX, maxZ]. */
+  bbox: [number, number, number, number];
+  /** Whether this footprint participates in 2D vehicle collision (false for floating parts / tiny canopies). */
+  collidable: boolean;
+}
+
+export interface CityRoad {
+  id: string;
+  name?: string;
+  highway: string;
+  /** Flat interleaved [x0, z0, x1, z1, ...] polyline. */
+  points: FlatRing;
+  /** Total road width in metres. */
+  width: number;
+  /** True if this segment is a bridge over water. */
+  bridge?: boolean;
+  /** True if this road is elevated scenery only (e.g. ECP / Sheares Viaduct). */
+  elevated?: boolean;
+  /** Elevation height in metres (0 for drivable roads). */
+  elevation?: number;
+  /** True if this road segment belongs to the main racing route. */
+  isRoute?: boolean;
+  /** One-way direction (+1 forward, -1 reverse, 0 two-way). */
+  oneway?: number;
+  /** True if road surface should be painted as a drivable apron/track. */
+  drivable: boolean;
+}
+
+export interface CityPolygon {
+  id: string;
+  outer: FlatRing;
+  holes?: FlatRing[];
+  kind?: string;
+  name?: string;
+}
+
+export interface RoutePoint {
+  x: number;
+  z: number;
+  /** Cumulative arc length in metres from start line. */
+  s: number;
+  /** Unit tangent along anticlockwise racing direction. */
+  tx: number;
+  tz: number;
+  /** Half-width of route road at this point (at least 8 m -> total width >= 16 m). */
+  halfWidth: number;
+  /** Signed curvature (rad/m); high magnitude = sharp corner for chevrons. */
+  curvature: number;
+  /** OSM street name at this point. */
+  street: string;
+  /** True when passing over water (bridge deck). */
+  bridge: boolean;
+}
+
+export interface CheckpointDef {
+  index: number;
+  x: number;
+  z: number;
+  /** Tangent direction (forward through gate). */
+  tx: number;
+  tz: number;
+  /** Yaw aligned to tangent (Three.js rotation.y). */
+  yaw: number;
+  halfWidth: number;
+  s: number;
+  street: string;
+  isFinish: boolean;
+}
+
+export interface LandmarkAnchor {
+  key: 'mbs' | 'artscience' | 'flyer' | 'esplanade' | 'merlion' | 'supertrees';
+  x: number;
+  z: number;
+  yaw: number;
+  scale?: number;
+  /** Actual OSM tower points (optional, e.g. 3 MBS towers or multiple Supertree positions). */
+  points?: Array<{ x: number; z: number; height?: number; yaw?: number }>;
+}
+
+export interface CityBarrier {
+  /** Closed or open polyline of soft barrier vertices [x0, z0, x1, z1, ...]. */
+  points: FlatRing;
+  kind: 'edge' | 'waterfront' | 'bridge';
+  closed?: boolean;
+}
+
+export interface StreetLabel {
+  name: string;
+  points: FlatRing;
+  width: number;
+}
+
+export interface CityData {
+  version: number;
+  bounds: CityBounds;
+  waterY: number;
+  routeLength: number;
+  buildings: CityBuilding[];
+  roads: CityRoad[];
+  water: CityPolygon[];
+  parks: CityPolygon[];
+  route: RoutePoint[];
+  checkpoints: CheckpointDef[];
+  landmarks: LandmarkAnchor[];
+  barriers: CityBarrier[];
+  streets: StreetLabel[];
+  /** Stats embedded by build-city.mjs for verification & diagnostics. */
+  stats: {
+    buildingCount: number;
+    partCount: number;
+    trimmedBuildings: number;
+    suppressedBuildings: number;
+    roadCount: number;
+    waterCount: number;
+    parkCount: number;
+    routeLengthM: number;
+    minRouteWidthM: number;
+    checkpointCount: number;
+    landmarkHeights: Record<string, number>;
+  };
+}
+
+export interface CarInput {
+  throttle: number;   // 0..1
+  brake: number;      // 0..1
+  steer: number;      // -1 (right) .. +1 (left)  [matches +yaw CCW]
+  handbrake: boolean;
+  boost: boolean;
+}
+
+export interface CarState {
+  x: number;
+  z: number;
+  y: number;
+  vx: number;
+  vz: number;
+  yaw: number;
+  angularVel: number;
+  speed: number;       // signed forward speed (m/s)
+  speedAbs: number;    // magnitude (m/s)
+  speedKmh: number;
+  lateralSpeed: number;
+  slipAngle: number;   // radians
+  steerAngle: number;  // front wheel visual steer (radians)
+  wheelSpin: number;   // cumulative wheel rotation (radians)
+  gear: number;        // 1..6 (or -1 reverse)
+  rpm: number;         // 0..1 normalised within gear band
+  drifting: boolean;
+  driftCharge: number; // instantaneous charge rate
+  boost: number;       // 0..100
+  boosting: boolean;
+  braking: boolean;
+  reversing: boolean;
+  pitch: number;       // body dive/squat (radians)
+  roll: number;        // body roll (radians)
+  collided: number;    // impact intensity 0..1 this step
+  stuckTimer: number;
+  checkpointIndex: number;
+  streetName: string;
+}
+
+export type GameMode = 'intro' | 'title' | 'countdown' | 'racing' | 'paused' | 'results';
+export type QualityTier = 'high' | 'low';
+
+export interface LapResult {
+  lapTimeMs: number;
+  bestTimeMs: number | null;
+  isNewBest: boolean;
+  splitsMs: number[];
+  topSpeedKmh: number;
+}
