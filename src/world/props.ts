@@ -404,8 +404,8 @@ export function buildProps(data: CityData): PropsHandle {
     if (bar.kind === 'edge') { gr = 1.0; gg = 0.08; gb = 0.78; }
     else if (bar.kind === 'bridge') { gr = 0.25; gg = 0.92; gb = 1.0; }
 
-    const railH = bar.kind === 'bridge' ? 1.05 : 0.88;
-    const halfThick = 0.16;
+    const railH = bar.kind === 'bridge' ? 0.92 : 0.82;
+    const halfThick = bar.kind === 'bridge' ? 0.11 : 0.14;
 
     for (let i = 0; i < segCount; i++) {
       const j = (i + 1) % count;
@@ -438,10 +438,10 @@ export function buildProps(data: CityData): PropsHandle {
         -nx, 0, -nz,
       );
 
-      // Thin glowing top light strip ribbon (visible from above & either side)
-      const sy0 = railH - 0.04;
-      const sy1 = railH + 0.10;
-      const glowW = halfThick + 0.04;
+      // Razor-thin glowing top light strip ribbon (sleek low architectural profile)
+      const sy0 = railH - 0.02;
+      const sy1 = railH + 0.045;
+      const glowW = halfThick + 0.02;
       pushRailQuad(
         railGlowPos, null, railGlowCol,
         ax + nx * glowW, sy0, az + nz * glowW,
@@ -534,15 +534,15 @@ export function buildProps(data: CityData): PropsHandle {
   }
 
   // =======================================================================
-  // 4. Bridge Structural Flair (Helix-inspired pedestrian twist & arch ribs!)
+  // 4. Bridge Structural Flair (Helix-inspired pedestrian twist & sleek low guardrails!)
   // =======================================================================
   const bridgeSpans = extractBridgeSpans(route);
   const cyanTubeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x19e3ff).multiplyScalar(1.85),
+    color: new THREE.Color(0x19e3ff).multiplyScalar(1.65),
     toneMapped: false,
   });
   const violetTubeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x7c3dff).multiplyScalar(2.15),
+    color: new THREE.Color(0x7c3dff).multiplyScalar(1.85),
     toneMapped: false,
   });
   const archSteelMat = new THREE.MeshStandardMaterial({
@@ -551,6 +551,11 @@ export function buildProps(data: CityData): PropsHandle {
     metalness: 0.85,
   });
   disposables.push(cyanTubeMat, violetTubeMat, archSteelMat);
+
+  const esplanadePostMatrices: THREE.Matrix4[] = [];
+  const esplanadeRailCyanGeos: THREE.BufferGeometry[] = [];
+  const esplanadeRailVioletGeos: THREE.BufferGeometry[] = [];
+  const esplanadeHandrailGeos: THREE.BufferGeometry[] = [];
 
   for (const span of bridgeSpans) {
     const midPt = span[Math.floor(span.length * 0.5)];
@@ -575,42 +580,84 @@ export function buildProps(data: CityData): PropsHandle {
         const centerOff = p.halfWidth + 4.4;
         const bx = p.x + prx * sideSign * centerOff;
         const bz = p.z + prz * sideSign * centerOff;
-        deckStrip.push(new THREE.Vector3(bx, 0.45, bz));
+        deckStrip.push(new THREE.Vector3(bx, 0.38, bz));
 
         const phase = t * Math.PI * 5.0;
         const env = Math.sin(t * Math.PI) * 0.45 + 0.55;
-        const r = 3.1 * env;
-        const yc = 3.1 * env + 0.6;
+        const r = 2.6 * env;
+        const yc = 2.75 * env + 0.55;
         helixA.push(new THREE.Vector3(bx + prx * Math.cos(phase) * r, yc + Math.sin(phase) * r, bz + prz * Math.cos(phase) * r));
         helixB.push(new THREE.Vector3(bx - prx * Math.cos(phase) * r, yc - Math.sin(phase) * r, bz - prz * Math.cos(phase) * r));
       }
 
-      const geoA = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helixA), 56, 0.24, 5, false);
-      const geoB = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helixB), 56, 0.24, 5, false);
-      const walkGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(deckStrip), 32, 0.35, 5, false);
+      const geoA = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helixA), 56, 0.17, 5, false);
+      const geoB = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helixB), 56, 0.17, 5, false);
+      const walkGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(deckStrip), 32, 0.28, 5, false);
       group.add(new THREE.Mesh(geoA, cyanTubeMat));
       group.add(new THREE.Mesh(geoB, violetTubeMat));
       group.add(new THREE.Mesh(walkGeo, archSteelMat));
       disposables.push(geoA, geoB, walkGeo);
     } else {
-      // Sleek twin low-profile Esplanade Bridge side arch ribs curving gracefully along deck edges
+      // Sleek low architectural guardrails (<= 1.05 m high!) + delicate vertical steel posts/cables
+      // keeping Esplanade Bridge open and framing the Merlion & bay cleanly!
       for (const side of [-1, 1]) {
-        const ribPts: THREE.Vector3[] = [];
+        const railPts: THREE.Vector3[] = [];
+        const ledPts: THREE.Vector3[] = [];
+        let distAcc = 0;
         for (let i = 0; i < span.length; i++) {
           const p = span[i];
-          const t = i / (span.length - 1);
-          const archH = Math.sin(t * Math.PI) * 7.8 + 0.8;
-          const off = p.halfWidth + 1.55;
-          ribPts.push(new THREE.Vector3(p.x - p.tz * side * off, archH, p.z + p.tx * side * off));
+          const off = p.halfWidth + 1.48;
+          const x = p.x - p.tz * side * off;
+          const z = p.z + p.tx * side * off;
+          railPts.push(new THREE.Vector3(x, 1.04, z));
+          ledPts.push(new THREE.Vector3(x, 0.90, z));
+
+          if (i > 0) {
+            const prev = span[i - 1];
+            distAcc += Math.hypot(p.x - prev.x, p.z - prev.z);
+          }
+          if (i === 0 || i === span.length - 1 || distAcc >= 7.0) {
+            distAcc = 0;
+            dummy.position.set(x, 0.68, z);
+            dummy.rotation.set(0, Math.atan2(-p.tx, -p.tz), 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            esplanadePostMatrices.push(dummy.matrix.clone());
+          }
         }
-        const archGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ribPts), 36, 0.34, 6, false);
-        const stripPts = ribPts.map((pt) => new THREE.Vector3(pt.x, pt.y + 0.38, pt.z));
-        const stripGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stripPts), 36, 0.14, 4, false);
-        group.add(new THREE.Mesh(archGeo, archSteelMat));
-        group.add(new THREE.Mesh(stripGeo, side > 0 ? cyanTubeMat : violetTubeMat));
-        disposables.push(archGeo, stripGeo);
+        const curveTop = new THREE.CatmullRomCurve3(railPts);
+        const curveLed = new THREE.CatmullRomCurve3(ledPts);
+        esplanadeHandrailGeos.push(new THREE.TubeGeometry(curveTop, 32, 0.075, 5, false));
+        const ledGeo = new THREE.TubeGeometry(curveLed, 32, 0.04, 4, false);
+        if (side > 0) esplanadeRailCyanGeos.push(ledGeo);
+        else esplanadeRailVioletGeos.push(ledGeo);
       }
     }
+  }
+
+  if (esplanadeHandrailGeos.length > 0) {
+    const mergedHand = mergeSimpleGeos(esplanadeHandrailGeos);
+    group.add(new THREE.Mesh(mergedHand, archSteelMat));
+    disposables.push(mergedHand);
+  }
+  if (esplanadeRailCyanGeos.length > 0) {
+    const mergedCyan = mergeSimpleGeos(esplanadeRailCyanGeos);
+    group.add(new THREE.Mesh(mergedCyan, cyanTubeMat));
+    disposables.push(mergedCyan);
+  }
+  if (esplanadeRailVioletGeos.length > 0) {
+    const mergedViolet = mergeSimpleGeos(esplanadeRailVioletGeos);
+    group.add(new THREE.Mesh(mergedViolet, violetTubeMat));
+    disposables.push(mergedViolet);
+  }
+  if (esplanadePostMatrices.length > 0) {
+    // Delicate vertical stanchion post + slim horizontal tension cable bar
+    const postGeo = new THREE.BoxGeometry(0.08, 0.72, 0.14);
+    const posts = new THREE.InstancedMesh(postGeo, archSteelMat, esplanadePostMatrices.length);
+    for (let i = 0; i < esplanadePostMatrices.length; i++) posts.setMatrixAt(i, esplanadePostMatrices[i]);
+    posts.instanceMatrix.needsUpdate = true;
+    group.add(posts);
+    disposables.push(postGeo);
   }
 
   // =======================================================================

@@ -41,10 +41,10 @@ export function createPostFx(
   let currentQuality: QualityTier = quality;
   let isReducedMotion = reducedMotion;
 
-  const canMsaa = renderer.capabilities.isWebGL2;
+  // Use multisampling: 0 to avoid the WebGL2 HalfFloat MSAA resolve NaN bug with mipmapBlur on Metal/ANGLE GPUs.
   const composer = new EffectComposer(renderer, {
     frameBufferType: THREE.HalfFloatType,
-    multisampling: canMsaa && quality === 'high' ? 2 : 0,
+    multisampling: 0,
   });
 
   const renderPass = new RenderPass(scene, camera);
@@ -108,7 +108,7 @@ export function createPostFx(
     currentQuality = tier;
     bloom.intensity = tier === 'high' ? 0.65 : 0.48;
     bloom.mipmapBlurPass.levels = tier === 'high' ? 7 : 5;
-    composer.multisampling = canMsaa && tier === 'high' ? 2 : 0;
+    composer.multisampling = 0;
     if (tier === 'low') {
       currentOffsetX = 0;
       chromaticAberration.offset.set(0, 0);

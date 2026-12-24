@@ -118,8 +118,14 @@ export class SoundEngine {
   private currentMode: GameMode = 'title';
 
   /** Must be called from a user gesture (click / pointerdown / keydown) to start/resume audio. */
-  unlock(): void {
+  unlock(fromGesture = false): void {
     if (this.disposed) return;
+
+    // Never construct or resume AudioContext without active user activation (avoids autoplay warnings).
+    if (!fromGesture && typeof navigator !== 'undefined' && 'userActivation' in navigator) {
+      const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+      if (activation && !activation.hasBeenActive) return;
+    }
 
     if (!this.ctx) {
       const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -135,7 +141,7 @@ export class SoundEngine {
 
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {
-        // Retry allowed on next gesture.
+        // Retry allowed on next user gesture.
       });
     }
 

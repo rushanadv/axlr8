@@ -116,7 +116,7 @@ function buildPhaseFlatWater(data: CityData, darkMode: boolean): THREE.Mesh {
   return mesh;
 }
 
-function buildPhaseRouteOverlay(data: CityData): THREE.Mesh {
+function buildPhaseRouteOverlay(data: CityData, yOffset = 0.22): THREE.Mesh {
   const pts = data.route;
   const n = pts.length;
   const positions = new Float32Array((n + 1) * 2 * 3);
@@ -138,10 +138,10 @@ function buildPhaseRouteOverlay(data: CityData): THREE.Mesh {
     const v0 = i * 2;
     const v1 = v0 + 1;
     positions[v0 * 3] = lx;
-    positions[v0 * 3 + 1] = 0.08;
+    positions[v0 * 3 + 1] = yOffset;
     positions[v0 * 3 + 2] = lz;
     positions[v1 * 3] = rpx;
-    positions[v1 * 3 + 1] = 0.08;
+    positions[v1 * 3 + 1] = yOffset;
     positions[v1 * 3 + 2] = rpz;
     normals[v0 * 3 + 1] = 1;
     normals[v1 * 3 + 1] = 1;
@@ -329,7 +329,7 @@ async function boot(): Promise<void> {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(useNeon ? 0x05060d : 0x26303d);
 
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 2800);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 6500);
   camera.position.set(0, 650, 900);
 
   // Sky & Neon PMREM studio environment
@@ -372,7 +372,7 @@ async function boot(): Promise<void> {
   if (!useNeon) {
     phaseFlatWater = buildPhaseFlatWater(data, false);
     scene.add(phaseFlatWater);
-    phase1Route = buildPhaseRouteOverlay(data);
+    phase1Route = buildPhaseRouteOverlay(data, phase === 1 ? 0.22 : 0.02);
     scene.add(phase1Route);
     if (phase === 2) {
       // Subtle translucent cyan racing strip for Phase 2 drivable road clarity
@@ -495,7 +495,6 @@ async function boot(): Promise<void> {
 
   function startNewRace(): void {
     if (!carPhysics || !checkpoints || !flow) return;
-    sound?.unlock();
     checkpoints.reset();
     carPhysics.resetToCheckpoint(data.checkpoints[0], 50);
     const s = carPhysics.getState();
@@ -616,7 +615,7 @@ async function boot(): Promise<void> {
     ) {
       e.preventDefault();
     }
-    sound?.unlock();
+    if (e.isTrusted) sound?.unlock();
 
     if (e.repeat) {
       keys.add(code);
@@ -675,8 +674,8 @@ async function boot(): Promise<void> {
     keys.clear();
   };
 
-  const onFirstGesture = () => {
-    sound?.unlock();
+  const onFirstGesture = (e: Event) => {
+    if (e.isTrusted) sound?.unlock();
     if (flow?.getMode() === 'intro') {
       flow.skipIntro();
     }
@@ -894,13 +893,11 @@ async function boot(): Promise<void> {
     },
   };
 
-  // Pre-compile shaders cleanly to eliminate first-frame stutter
+  // Pre-compile shaders cleanly synchronously (avoids KHR_parallel_shader_compile race with postprocessing EffectComposer)
   try {
-    if (typeof renderer.compileAsync === 'function') {
-      await renderer.compileAsync(scene, camera);
-    }
+    renderer.compile(scene, camera);
   } catch {
-    // Fallback harmlessly if parallel compile is unavailable
+    // Ignore benign driver quirks
   }
 
   // Main animation loop (using THREE.Timer or performance timestamp per threejs-core r187)
@@ -959,6 +956,8 @@ async function boot(): Promise<void> {
     }
 
     // Update animated world systems
+    skyEnv.skyMesh.position.copy(camera.position);
+    skyEnv.skyMesh.updateMatrix();
     skyEnv.update(elapsed);
     cityMeshes.update(elapsed, camera.position);
     landmarks?.update(elapsed);

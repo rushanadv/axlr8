@@ -1769,7 +1769,89 @@ function main() {
     ],
   });
 
-  // 7b. Bridge barriers on main route bridge spans (both sides)
+  // 7b. Bridge barriers on main route bridge spans (strictly parallel along sides, >= halfWidth + 1.4 m)
+  function segDistToRoute(ax, az, bx, bz) {
+    let bestMargin = Infinity;
+    let bestDist = Infinity;
+    let intersects = false;
+    const minX = Math.min(ax, bx) - 20, maxX = Math.max(ax, bx) + 20;
+    const minZ = Math.min(az, bz) - 20, maxZ = Math.max(az, bz) + 20;
+    for (let k = 0; k < route.length; k++) {
+      const r0 = route[k], r1 = route[(k + 1) % route.length];
+      if (Math.max(r0.x, r1.x) < minX || Math.min(r0.x, r1.x) > maxX ||
+          Math.max(r0.z, r1.z) < minZ || Math.min(r0.z, r1.z) > maxZ) continue;
+      if (segmentsIntersect(ax, az, bx, bz, r0.x, r0.z, r1.x, r1.z)) {
+        intersects = true;
+        return { intersects: true, minDist: 0, minMargin: -(Math.max(r0.halfWidth, r1.halfWidth) + 1) };
+      }
+      const d = Math.min(
+        Math.sqrt(distSqToSegment(r0.x, r0.z, ax, az, bx, bz)),
+        Math.sqrt(distSqToSegment(r1.x, r1.z, ax, az, bx, bz)),
+        Math.sqrt(distSqToSegment(ax, az, r0.x, r0.z, r1.x, r1.z)),
+        Math.sqrt(distSqToSegment(bx, bz, r0.x, r0.z, r1.x, r1.z))
+      );
+      const hw = Math.max(r0.halfWidth, r1.halfWidth);
+      if (d < bestDist) bestDist = d;
+      const margin = d - hw;
+      if (margin < bestMargin) bestMargin = margin;
+    }
+    return { intersects, minDist: bestDist, minMargin: bestMargin };
+  }
+
+  function pointInsideRouteBuffer(px, pz, extraPad) {
+    const nr = nearestRoutePoint(px, pz);
+    if (!Number.isFinite(nr.dist) || nr.seg < 0) return false;
+    const hw = Math.max(route[nr.seg].halfWidth, route[(nr.seg + 1) % route.length].halfWidth);
+    return nr.dist < hw + extraPad;
+  }
+
+  // Push only clean polylines where every individual segment clears route by >= minClearanceExtra
+  function pushValidatedBarrier(kind, rawPts, minClearanceExtra) {
+    if (!rawPts || rawPts.length < 2) return;
+    let cur = [rawPts[0]];
+    const flush = () => {
+      if (cur.length >= 2) {
+        const flat = cleanPolyline(cur, 2.0, kind === 'bridge' ? 0.0 : 0.5);
+        if (flat && flat.length >= 4) {
+          // Verify post-simplification that RDP didn't chord across the route
+          let sub = [[flat[0], flat[1]]];
+          for (let i = 0; i < flat.length - 2; i += 2) {
+            const ax = flat[i], az = flat[i + 1];
+            const bx = flat[i + 2], bz = flat[i + 3];
+            const chk = segDistToRoute(ax, az, bx, bz);
+            if (!chk.intersects && chk.minMargin >= minClearanceExtra) {
+              sub.push([bx, bz]);
+            } else {
+              if (sub.length >= 2) {
+                const sf = [];
+                for (const [sx, sz] of sub) sf.push(round1(sx), round1(sz));
+                barriers.push({ kind, points: sf });
+              }
+              sub = [[bx, bz]];
+            }
+          }
+          if (sub.length >= 2) {
+            const sf = [];
+            for (const [sx, sz] of sub) sf.push(round1(sx), round1(sz));
+            barriers.push({ kind, points: sf });
+          }
+        }
+      }
+      cur = [];
+    };
+    for (let i = 0; i < rawPts.length - 1; i++) {
+      const a = rawPts[i], b = rawPts[i + 1];
+      const chk = segDistToRoute(a[0], a[1], b[0], b[1]);
+      if (!chk.intersects && chk.minMargin >= minClearanceExtra) {
+        if (cur.length === 0) cur.push(a);
+        cur.push(b);
+      } else {
+        flush();
+      }
+    }
+    flush();
+  }
+
   let bStart = -1;
   for (let i = 0; i <= route.length; i++) {
     const isB = i < route.length && route[i].bridge;
@@ -1779,27 +1861,31 @@ function main() {
         const leftPts = [], rightPts = [];
         for (let k = bStart; k < i; k++) {
           const p = route[k];
-          // right = (-tz, tx) in (x,z)?? Check src/types.ts:
-          // forward = (-sin(yaw), -cos(yaw)) = (tx, tz)
-          // right   = ( cos(yaw), -sin(yaw)) = (-tz, tx)
+          // forward = (tx, tz), right = (-tz, tx)
           const rx = -p.tz, rz = p.tx;
-          const off = p.halfWidth + 0.6;
-          leftPts.push(round1(p.x - rx * off), round1(p.z - rz * off));
-          rightPts.push(round1(p.x + rx * off), round1(p.z + rz * off));
+          const off = p.halfWidth + 1.4;
+          leftPts.push([p.x - rx * off, p.z - rz * off]);
+          rightPts.push([p.x + rx * off, p.z + rz * off]);
         }
-        barriers.push({ kind: 'bridge', points: leftPts });
-        barriers.push({ kind: 'bridge', points: rightPts });
+        pushValidatedBarrier('bridge', leftPts, 1.0);
+        pushValidatedBarrier('bridge', rightPts, 1.0);
       }
       bStart = -1;
     }
   }
 
-  // 7c. Waterfront barriers along main water shoreline where NOT near route/bridge
+  // 7c. Waterfront barriers along main water shoreline, subdivided densely so NO chord ever crosses route/bridges
   const bridgeRoadPolys = roads.filter((r) => r.bridge && !r.elevated);
-  function nearBridgeOrRoute(px, pz) {
-    if (nearestRoutePoint(px, pz).dist < 13.5) return true;
+  function isBlockedWaterfrontPt(px, pz) {
+    if (
+      px <= wMinX + 2 || px >= wMaxX - 2 || pz <= wMinZ + 2 || pz >= wMaxZ - 2 ||
+      px <= BOUNDS.minX + 12 || px >= BOUNDS.maxX - 12 || pz <= BOUNDS.minZ + 12 || pz >= BOUNDS.maxZ - 12
+    ) {
+      return true;
+    }
+    if (pointInsideRouteBuffer(px, pz, 2.8)) return true; // >= halfWidth + 2.8 m (>= 10.8 m from centerline)
     for (const br of bridgeRoadPolys) {
-      if (minDistToPolyline(px, pz, br.points, false) < br.width * 0.6 + 3) return true;
+      if (minDistToPolyline(px, pz, br.points, false) < br.width * 0.6 + 3.0) return true;
     }
     return false;
   }
@@ -1809,28 +1895,29 @@ function main() {
     const n = w.outer.length / 2;
     let cur = [];
     const flush = () => {
-      if (cur.length >= 3) {
-        const flat = cleanPolyline(cur, 2.0, 0.8);
-        if (flat && flat.length >= 6) barriers.push({ kind: 'waterfront', points: flat });
-      }
+      pushValidatedBarrier('waterfront', cur, 2.5);
       cur = [];
     };
     for (let i = 0; i < n; i++) {
-      const x = w.outer[i * 2], z = w.outer[i * 2 + 1];
-      const onClip =
-        x <= wMinX + 2 || x >= wMaxX - 2 || z <= wMinZ + 2 || z >= wMaxZ - 2 ||
-        x <= BOUNDS.minX + 12 || x >= BOUNDS.maxX - 12 || z <= BOUNDS.minZ + 12 || z >= BOUNDS.maxZ - 12;
-      if (onClip || nearBridgeOrRoute(x, z)) {
+      const j = (i + 1) % n;
+      const ax = w.outer[i * 2], az = w.outer[i * 2 + 1];
+      const bx = w.outer[j * 2], bz = w.outer[j * 2 + 1];
+      const segLen = Math.hypot(bx - ax, bz - az);
+      if (segLen > 200) {
         flush();
         continue;
       }
-      if (cur.length > 0) {
-        const prev = cur[cur.length - 1];
-        if (Math.hypot(x - prev[0], z - prev[1]) > 140) {
+      const steps = Math.max(1, Math.ceil(segLen / 2.5));
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        const px = ax + (bx - ax) * t;
+        const pz = az + (bz - az) * t;
+        if (isBlockedWaterfrontPt(px, pz)) {
           flush();
+        } else {
+          cur.push([px, pz]);
         }
       }
-      cur.push([x, z]);
     }
     flush();
   }

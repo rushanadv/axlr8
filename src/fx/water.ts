@@ -186,8 +186,10 @@ const BAY_WATER_FRAG = /* glsl */ `
     // Subtle raindrop ring sparkle on bay surface.
     color += vec3(0.28, 0.78, 0.98) * length(rGrad) * 0.45 * ripFade;
 
-    float fogFactor = 1.0 - exp(-pow(distToCam * uFogDensity, 2.0));
+    float fogD = distToCam * uFogDensity;
+    float fogFactor = 1.0 - exp(-(fogD * fogD));
     color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+    color = clamp(color, vec3(0.0), vec3(6.0));
 
     gl_FragColor = vec4(color, 1.0);
     #include <tonemapping_fragment>
@@ -269,7 +271,7 @@ export function buildBayWater(
   const material = new THREE.ShaderMaterial({
     name: 'BayWaterShaderMaterial',
     uniforms: {
-      uReflMap: { value: reflection.texture },
+      uReflMap: { value: null },
       uReflMatrix: { value: reflection.reflectionMatrix },
       uReflPlaneY: { value: reflection.planeY },
       uUsePlanar: { value: reflection.enabled ? 1.0 : 0.0 },
@@ -282,6 +284,8 @@ export function buildBayWater(
     vertexShader: BAY_WATER_VERT,
     fragmentShader: BAY_WATER_FRAG,
   });
+  // Assign render target texture after construction to avoid cloneUniforms warning.
+  material.uniforms.uReflMap.value = reflection.texture;
 
   const waterGeo = triangulateWaterPolygons(data.water, data.waterY);
   let waterMesh: THREE.Mesh | null = null;

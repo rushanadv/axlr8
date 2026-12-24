@@ -207,6 +207,44 @@ ${lmMarkers}
     }
   }
 
+  // Verify ZERO barrier segment intersections or violations (< halfWidth + 0.5 m) with route centerline
+  let barrierViolations = 0;
+  let minBarrierMargin = Infinity;
+  let closestBarrierInfo = '';
+  for (let bi = 0; bi < city.barriers.length; bi++) {
+    const br = city.barriers[bi];
+    const n = br.points.length / 2;
+    const count = br.closed ? n : n - 1;
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % n;
+      const ax = br.points[i * 2], az = br.points[i * 2 + 1];
+      const bx = br.points[j * 2], bz = br.points[j * 2 + 1];
+      for (let k = 0; k < city.route.length; k++) {
+        const r0 = city.route[k], r1 = city.route[(k + 1) % city.route.length];
+        const inter = segsIntersect(ax, az, bx, bz, r0.x, r0.z, r1.x, r1.z);
+        const dMin = Math.min(
+          Math.sqrt(distSqToSeg(r0.x, r0.z, ax, az, bx, bz)),
+          Math.sqrt(distSqToSeg(r1.x, r1.z, ax, az, bx, bz)),
+          Math.sqrt(distSqToSeg(ax, az, r0.x, r0.z, r1.x, r1.z)),
+          Math.sqrt(distSqToSeg(bx, bz, r0.x, r0.z, r1.x, r1.z))
+        );
+        const hw = Math.max(r0.halfWidth, r1.halfWidth);
+        const margin = inter ? -hw : dMin - hw;
+        if (margin < minBarrierMargin) {
+          minBarrierMargin = margin;
+          closestBarrierInfo = `barrier[${bi}](${br.kind}) seg=${i} vs route[${k}](${r0.street}) dist=${dMin.toFixed(2)}m hw=${hw}m`;
+        }
+        if (inter || margin < 0.5) {
+          barrierViolations++;
+          console.error(
+            `[FAIL] Barrier ${bi} (${br.kind}) seg ${i} violates route[${k}] (${r0.street}): intersect=${inter}, dist=${dMin.toFixed(2)}m, hw=${hw}m`
+          );
+          break;
+        }
+      }
+    }
+  }
+
   // Water coverage check
   const bayPts = [
     ['Marina Bay center', 0, 220],
@@ -229,6 +267,7 @@ ${lmMarkers}
   console.log(`Route bridge points: ${bridgePts} | Elevated viaduct road segments: ${elevatedRoads}`);
   console.log(`Route start pt[0]: x=${city.route[0].x}, z=${city.route[0].z}, tx=${city.route[0].tx}, tz=${city.route[0].tz}, street=${city.route[0].street}`);
   console.log(`Closest building to route: ${minBuildingClearance.toFixed(2)} m (${closestBld}) | overlaps < 8m: ${overlaps8m}`);
+  console.log(`Closest barrier margin beyond halfWidth: +${minBarrierMargin.toFixed(2)} m (${closestBarrierInfo}) | violations (< +0.5m or intersecting): ${barrierViolations}`);
   console.log('Water checks:', waterChecks);
   console.log('Landmarks:');
   for (const lm of city.landmarks) {
@@ -253,7 +292,7 @@ ${lmMarkers}
     console.log(`  ${bl.id} ${bl.name || '(part)'} h=${bl.height}m minH=${bl.minHeight}m [${bl.bbox[0]},${bl.bbox[1]}]`);
   }
 
-  if (!routeCCW || minW < 16 || overlaps8m > 0 || city.routeLength < 3500 || city.routeLength > 4500) {
+  if (!routeCCW || minW < 16 || overlaps8m > 0 || barrierViolations > 0 || city.routeLength < 3500 || city.routeLength > 4500) {
     process.exitCode = 1;
   }
 }

@@ -563,32 +563,63 @@ export function drawIntroMapOverlay(
     ctx.fill();
   }
 
-  // Crisp plain street labels (faded out early during zoom)
+  // Crisp plain street labels placed cleanly along the circuit route with zero overlap
   const labelAlpha = Math.max(0, 1 - zoomT * 2.5);
-  if (labelAlpha > 0.04) {
-    const targetNames = ['esplanade drive', 'fullerton road', 'collyer quay', 'marina boulevard', 'bayfront avenue', 'raffles avenue'];
-    const placed = new Set<string>();
-    const fontPx = Math.max(11, Math.min(13, w * 0.012)) / scale;
+  if (labelAlpha > 0.04 && data.route.length > 4) {
+    // Explicit outward placement offsets (metres) tuned around Marina Bay so NW corner labels never collide
+    const streetSpecs: Array<{ match: string; text: string; offX: number; offZ: number; pickFrac: number }> = [
+      { match: 'esplanade drive', text: 'ESPLANADE DRIVE', offX: -175, offZ: 28, pickFrac: 0.35 },
+      { match: 'fullerton road', text: 'FULLERTON ROAD', offX: -165, offZ: 6, pickFrac: 0.55 },
+      { match: 'collyer quay', text: 'COLLYER QUAY', offX: -145, offZ: 26, pickFrac: 0.55 },
+      { match: 'marina boulevard', text: 'MARINA BOULEVARD', offX: 8, offZ: 92, pickFrac: 0.55 },
+      { match: 'bayfront avenue', text: 'BAYFRONT AVENUE', offX: 165, offZ: 4, pickFrac: 0.5 },
+      { match: 'raffles avenue', text: 'RAFFLES AVENUE', offX: 78, offZ: -94, pickFrac: 0.35 },
+    ];
+
+    const fontScreenPx = Math.max(11, Math.min(13, w * 0.012));
+    const fontPx = fontScreenPx / scale;
     ctx.font = `600 ${fontPx}px "Oxanium", ui-sans-serif, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    for (const s of data.streets) {
-      const key = s.name.trim().toLowerCase();
-      if (!targetNames.includes(key) || placed.has(key) || s.points.length < 4) continue;
-      const midIdx = Math.floor((s.points.length / 2) * 0.5) * 2;
-      const lx = s.points[midIdx];
-      const lz = s.points[midIdx + 1];
-      if (!Number.isFinite(lx) || !Number.isFinite(lz)) continue;
-      placed.add(key);
+    const placedBoxes: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
+
+    for (const spec of streetSpecs) {
+      const pts = data.route.filter((pt) => pt.street.trim().toLowerCase().includes(spec.match));
+      if (pts.length === 0) continue;
+      const chosen = pts[Math.min(pts.length - 1, Math.floor(pts.length * spec.pickFrac))];
+      let lx = chosen.x + spec.offX;
+      let lz = chosen.z + spec.offZ;
+
+      const textW = ctx.measureText(spec.text).width;
+      const textH = fontPx * 1.45;
+      const pad = 10 / scale;
+
+      // Guard against any residual overlap at narrow viewports by nudging vertically
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const box = {
+          minX: lx - textW * 0.5 - pad,
+          maxX: lx + textW * 0.5 + pad,
+          minY: lz - textH * 0.5 - pad,
+          maxY: lz + textH * 0.5 + pad,
+        };
+        const overlaps = placedBoxes.some(
+          (b) => !(box.maxX < b.minX || box.minX > b.maxX || box.maxY < b.minY || box.minY > b.maxY),
+        );
+        if (!overlaps) {
+          placedBoxes.push(box);
+          break;
+        }
+        lz += (spec.offZ >= 0 ? 1 : -1) * textH * 1.4;
+      }
 
       ctx.save();
-      ctx.globalAlpha = (1 - fadeT) * labelAlpha * 0.92;
-      ctx.lineWidth = 3.6 / scale;
-      ctx.strokeStyle = 'rgba(247, 249, 251, 0.92)';
-      ctx.strokeText(s.name.toUpperCase(), lx, lz);
+      ctx.globalAlpha = (1 - fadeT) * labelAlpha * 0.94;
+      ctx.lineWidth = 3.8 / scale;
+      ctx.strokeStyle = 'rgba(247, 249, 251, 0.95)';
+      ctx.strokeText(spec.text, lx, lz);
       ctx.fillStyle = '#182436';
-      ctx.fillText(s.name.toUpperCase(), lx, lz);
+      ctx.fillText(spec.text, lx, lz);
       ctx.restore();
     }
   }

@@ -19,19 +19,15 @@ export interface CheckpointSystem {
   dispose: () => void;
 }
 
-interface GateVisual {
+interface GateState {
   def: CheckpointDef;
-  group: THREE.Group;
-  beamMat: THREE.MeshBasicMaterial;
-  pillarStripMat: THREE.MeshBasicMaterial;
-  curtainMat: THREE.ShaderMaterial;
-  bannerMat: THREE.MeshBasicMaterial;
-  finishMat: THREE.MeshBasicMaterial | null;
+  isFinish: boolean;
   state: 'next' | 'upcoming' | 'passed';
   passed: boolean;
   /** Right vector in XZ plane (+X local when rotated by yaw). */
   rx: number;
   rz: number;
+  stripIndices: number[];
 }
 
 const COLOR_AMBER = new THREE.Color('#ffb020');
@@ -61,7 +57,6 @@ function createCheckeredTexture(): THREE.CanvasTexture {
         }
       }
     }
-    // Crisp cyan top & bottom framing hairlines
     ctx.fillStyle = '#19e3ff';
     ctx.fillRect(0, 0, width, 4);
     ctx.fillRect(0, height - 4, width, 4);
@@ -74,7 +69,67 @@ function createCheckeredTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createCurtainMaterial(isFinish: boolean): THREE.ShaderMaterial {
+/** Single vertical atlas texture holding labels for all gates (1 draw call total). */
+function createBannerAtlas(checkpoints: CheckpointDef[]): THREE.CanvasTexture {
+  const width = 256;
+  const rowH = 48;
+  const count = Math.max(1, checkpoints.length);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = rowH * count;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 24px "Oxanium", ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < checkpoints.length; i++) {
+      const def = checkpoints[i];
+      const isFinish = def.isFinish || def.index === 0;
+      const label = isFinish ? 'FINISH // 00' : `CP ${String(def.index).padStart(2, '0')}`;
+      ctx.fillText(label, width * 0.5, i * rowH + rowH * 0.5 + 1);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = true;
+  tex.anisotropy = 2;
+  return tex;
+}
+
+/** Merges transformed non-indexed copies of BufferGeometries sharing one material. */
+function mergeBoxGeometries(entries: Array<{ geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }>): THREE.BufferGeometry {
+  let totalVerts = 0;
+  const prepared: THREE.BufferGeometry[] = [];
+  for (const e of entries) {
+    const g = e.geo.index ? e.geo.toNonIndexed() : e.geo.clone();
+    g.applyMatrix4(e.matrix);
+    totalVerts += g.attributes.position.count;
+    prepared.push(g);
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (const g of prepared) {
+    const pos = g.attributes.position.array as Float32Array;
+    const norm = g.attributes.normal.array as Float32Array;
+    positions.set(pos, offset);
+    normals.set(norm, offset);
+    offset += pos.length;
+    g.dispose();
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/** Instanced light curtain shader: 1 single draw call for all 11 checkpoint gates. */
+function createInstancedCurtainMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -82,43 +137,43 @@ function createCurtainMaterial(isFinish: boolean): THREE.ShaderMaterial {
     blending: THREE.AdditiveBlending,
     toneMapped: false,
     uniforms: {
-      uColor: { value: COLOR_CYAN.clone() },
       uTime: { value: 0 },
-      uOpacity: { value: 0.14 },
-      uActive: { value: 0 },
-      uIsFinish: { value: isFinish ? 1 : 0 },
     },
     vertexShader: /* glsl */ `
+      attribute vec3 aColor;
+      attribute vec3 aParams; // x = opacity, y = active, z = isFinish
       varying vec2 vUv;
+      varying vec3 vColor;
+      varying vec3 vParams;
+
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vColor = aColor;
+        vParams = aParams;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
       uniform float uTime;
-      uniform float uOpacity;
-      uniform float uActive;
-      uniform float uIsFinish;
       varying vec2 vUv;
+      varying vec3 vColor;
+      varying vec3 vParams;
 
       void main() {
-        // Soft vertical light curtain hanging from overhead beam
+        float uOpacity = vParams.x;
+        float uActive = vParams.y;
+        float uIsFinish = vParams.z;
+
         float topFade = smoothstep(0.0, 0.92, vUv.y);
         float bottomEdge = smoothstep(0.0, 0.08, vUv.y) * 0.25 + 0.75;
         float sideFade = smoothstep(0.0, 0.09, vUv.x) * smoothstep(1.0, 0.91, vUv.x);
-
-        // Subtle scanlines
         float scan = 0.78 + 0.22 * sin(vUv.y * 56.0 - uTime * 3.5);
 
-        // Pulsing chevron ticks when this gate is the active next checkpoint
         float cx = abs(vUv.x - 0.5) * 2.0;
         float chevPhase = fract((vUv.y * 2.8 + cx * 1.15) - uTime * 1.25);
         float chev = smoothstep(0.62, 0.78, chevPhase) * smoothstep(0.98, 0.84, chevPhase);
         float chevBand = smoothstep(0.08, 0.22, 1.0 - cx);
 
-        // Checkered faint whisper on start/finish gate
         float checker = 0.0;
         if (uIsFinish > 0.5) {
           float gx = floor(vUv.x * 16.0);
@@ -126,40 +181,82 @@ function createCurtainMaterial(isFinish: boolean): THREE.ShaderMaterial {
           checker = mod(gx + gy, 2.0) * smoothstep(0.55, 0.98, vUv.y) * 0.45;
         }
 
-        // Top intensity bar right under overhead beam
         float topBar = smoothstep(0.88, 1.0, vUv.y) * 0.85;
-
         float energy = (topFade * 0.42 * scan + topBar + checker + chev * chevBand * uActive * 0.85) * sideFade * bottomEdge;
-        vec3 col = uColor * (1.0 + uActive * 0.95);
+        vec3 col = vColor * (1.0 + uActive * 0.95);
         gl_FragColor = vec4(col * energy, energy * uOpacity);
       }
     `,
   });
 }
 
-function createGateLabelTexture(index: number, isFinish: boolean): THREE.CanvasTexture {
-  const width = 256;
-  const height = 40;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, width, height);
-    // Razor thin angled ticks flanking label
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 22px "Oxanium", ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const label = isFinish ? 'FINISH // 00' : `CP ${String(index).padStart(2, '0')}`;
-    ctx.fillText(label, width * 0.5, height * 0.5 + 1);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 2;
-  return tex;
+/** Instanced banner shader: 1 draw call sampling per-gate row from banner atlas texture. */
+function createInstancedBannerMaterial(atlas: THREE.CanvasTexture, count: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uMap: { value: atlas },
+      uCount: { value: Math.max(1, count) },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uCount;
+      attribute vec4 aColorOpacity;
+      attribute float aRowIndex;
+      varying vec2 vUv;
+      varying vec4 vColorOpacity;
+
+      void main() {
+        float inv = 1.0 / uCount;
+        // Row 0 is top of canvas (v in [1 - inv, 1])
+        float vMin = 1.0 - (aRowIndex + 1.0) * inv;
+        vUv = vec2(uv.x, vMin + uv.y * inv);
+        vColorOpacity = aColorOpacity;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      varying vec2 vUv;
+      varying vec4 vColorOpacity;
+
+      void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        float alpha = tex.a * vColorOpacity.a;
+        if (alpha < 0.02) discard;
+        gl_FragColor = vec4(tex.rgb * vColorOpacity.rgb, alpha);
+      }
+    `,
+  });
 }
 
+/** Unclamped HDR per-instance color basic material for strips/rails/holo bars (1 draw call). */
+function createInstancedHdrMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    toneMapped: false,
+    vertexShader: /* glsl */ `
+      attribute vec3 aColor;
+      varying vec3 vColor;
+      void main() {
+        vColor = aColor;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      void main() {
+        gl_FragColor = vec4(vColor, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Builds sleek neon checkpoint arch gates using batched/instanced rendering.
+ * Total draw calls across all 11 gates: ~6 (down from ~145!).
+ */
 export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem {
   const group = new THREE.Group();
   group.name = 'checkpoint-gates';
@@ -168,240 +265,370 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
   const materials: THREE.Material[] = [];
   const textures: THREE.Texture[] = [];
 
-  const checkeredTex = createCheckeredTexture();
-  textures.push(checkeredTex);
+  const count = checkpoints.length;
+  const gateHeight = 8.4;
 
   const carbonMat = new THREE.MeshStandardMaterial({
     color: '#0e111a',
     roughness: 0.36,
     metalness: 0.72,
   });
-  materials.push(carbonMat);
-
   const pillarTrimMat = new THREE.MeshStandardMaterial({
     color: '#182030',
     roughness: 0.25,
     metalness: 0.85,
   });
-  materials.push(pillarTrimMat);
+  materials.push(carbonMat, pillarTrimMat);
 
-  const gates: GateVisual[] = [];
-  const count = checkpoints.length;
-  const gateHeight = 8.4;
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  geometries.push(unitBox);
 
-  // Shared geometries for pillars (slightly angled inward for sleek silhouette)
-  const baseFootGeo = new THREE.BoxGeometry(0.95, 0.45, 1.35);
-  const pillarGeo = new THREE.BoxGeometry(0.42, gateHeight, 0.62);
-  const pillarStripGeo = new THREE.BoxGeometry(0.11, gateHeight - 0.5, 0.14);
-  const sideWingGeo = new THREE.BoxGeometry(0.28, 3.2, 0.95);
-  geometries.push(baseFootGeo, pillarGeo, pillarStripGeo, sideWingGeo);
+  const carbonParts: Array<{ geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+  const trimParts: Array<{ geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+  const stripMatrices: THREE.Matrix4[] = [];
+
+  const gates: GateState[] = [];
+  const finishIndices: number[] = [];
+
+  const gateMat = new THREE.Matrix4();
+  const localMat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  const euler = new THREE.Euler();
+
+  const makeLocal = (x: number, y: number, z: number, rz: number, sx: number, sy: number, sz: number) => {
+    pos.set(x, y, z);
+    euler.set(0, 0, rz);
+    quat.setFromEuler(euler);
+    scl.set(sx, sy, sz);
+    localMat.compose(pos, quat, scl);
+    return new THREE.Matrix4().multiplyMatrices(gateMat, localMat);
+  };
 
   for (let i = 0; i < count; i++) {
     const def = checkpoints[i];
     const isFinish = def.isFinish || def.index === 0;
     const span = def.halfWidth * 2 + 2.0;
     const halfSpan = span * 0.5;
-
-    const gateGroup = new THREE.Group();
-    gateGroup.name = isFinish ? 'gate-finish' : `gate-cp-${def.index}`;
-    gateGroup.position.set(def.x, 0, def.z);
-    gateGroup.rotation.y = def.yaw;
-
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: COLOR_CYAN.clone(),
-      toneMapped: false,
-    });
-    const pillarStripMat = new THREE.MeshBasicMaterial({
-      color: COLOR_CYAN.clone(),
-      toneMapped: false,
-    });
-    const curtainMat = createCurtainMaterial(isFinish);
-
-    const labelTex = createGateLabelTexture(def.index, isFinish);
-    textures.push(labelTex);
-    const bannerMat = new THREE.MeshBasicMaterial({
-      map: labelTex,
-      color: COLOR_CYAN.clone(),
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      toneMapped: false,
-    });
-
-    materials.push(beamMat, pillarStripMat, curtainMat, bannerMat);
-
-    // Left & right angled slim carbon pillars
-    for (const side of [-1, 1] as const) {
-      const foot = new THREE.Mesh(baseFootGeo, pillarTrimMat);
-      foot.position.set(side * (halfSpan + 0.12), 0.225, 0);
-      gateGroup.add(foot);
-
-      const pillar = new THREE.Mesh(pillarGeo, carbonMat);
-      pillar.position.set(side * halfSpan, gateHeight * 0.5, 0);
-      pillar.rotation.z = side * 0.085;
-      gateGroup.add(pillar);
-
-      // Inner emissive edge strip on both front & rear faces of pillar
-      const innerStrip = new THREE.Mesh(pillarStripGeo, pillarStripMat);
-      innerStrip.position.set(side * (halfSpan - 0.18), gateHeight * 0.5, 0);
-      innerStrip.rotation.z = side * 0.085;
-      gateGroup.add(innerStrip);
-
-      // Outer aero collar wing
-      const wing = new THREE.Mesh(sideWingGeo, pillarTrimMat);
-      wing.position.set(side * (halfSpan + 0.36), 2.1, 0);
-      wing.rotation.z = side * 0.12;
-      gateGroup.add(wing);
-    }
-
     const topSpan = span - 0.7;
 
-    // Overhead slim carbon crossbeam
-    const beamGeo = new THREE.BoxGeometry(topSpan + 1.1, isFinish ? 0.82 : 0.44, isFinish ? 0.96 : 0.62);
-    geometries.push(beamGeo);
-    const beam = new THREE.Mesh(beamGeo, carbonMat);
-    beam.position.set(0, gateHeight, 0);
-    gateGroup.add(beam);
+    gateMat.compose(
+      new THREE.Vector3(def.x, 0, def.z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, def.yaw, 0)),
+      new THREE.Vector3(1, 1, 1),
+    );
 
-    // Underside glowing neon rail across full overhead span
-    const railGeo = new THREE.BoxGeometry(topSpan + 0.1, isFinish ? 0.16 : 0.14, isFinish ? 0.36 : 0.22);
-    geometries.push(railGeo);
-    const rail = new THREE.Mesh(railGeo, beamMat);
-    rail.position.set(0, gateHeight - (isFinish ? 0.46 : 0.26), 0);
-    gateGroup.add(rail);
+    const stripIndices: number[] = [];
 
-    // Bold checkered HDR light strip on Start/Finish gate (both faces)
-    let finishMat: THREE.MeshBasicMaterial | null = null;
-    if (isFinish) {
-      finishMat = new THREE.MeshBasicMaterial({
-        map: checkeredTex,
-        color: new THREE.Color('#d8f7ff'),
-        toneMapped: false,
+    // Left & right angled slim carbon pillars, feet, wings, and emissive inner edge strips
+    for (const side of [-1, 1] as const) {
+      trimParts.push({
+        geo: unitBox,
+        matrix: makeLocal(side * (halfSpan + 0.12), 0.225, 0, 0, 0.95, 0.45, 1.35),
       });
-      materials.push(finishMat);
-      const checkerGeo = new THREE.PlaneGeometry(topSpan + 0.55, 0.78);
-      geometries.push(checkerGeo);
-      const frontStrip = new THREE.Mesh(checkerGeo, finishMat);
-      frontStrip.position.set(0, gateHeight, 0.5);
-      gateGroup.add(frontStrip);
-      const backStrip = new THREE.Mesh(checkerGeo, finishMat);
-      backStrip.position.set(0, gateHeight, -0.5);
-      backStrip.rotation.y = Math.PI;
-      gateGroup.add(backStrip);
+      carbonParts.push({
+        geo: unitBox,
+        matrix: makeLocal(side * halfSpan, gateHeight * 0.5, 0, side * 0.085, 0.42, gateHeight, 0.62),
+      });
+      trimParts.push({
+        geo: unitBox,
+        matrix: makeLocal(side * (halfSpan + 0.36), 2.1, 0, side * 0.12, 0.28, 3.2, 0.95),
+      });
+
+      stripIndices.push(stripMatrices.length);
+      stripMatrices.push(
+        makeLocal(side * (halfSpan - 0.18), gateHeight * 0.5, 0, side * 0.085, 0.11, gateHeight - 0.5, 0.14),
+      );
     }
 
+    // Overhead slim carbon crossbeam
+    carbonParts.push({
+      geo: unitBox,
+      matrix: makeLocal(0, gateHeight, 0, 0, topSpan + 1.1, isFinish ? 0.82 : 0.44, isFinish ? 0.96 : 0.62),
+    });
+
+    // Underside glowing neon rail across overhead span
+    stripIndices.push(stripMatrices.length);
+    stripMatrices.push(
+      makeLocal(0, gateHeight - (isFinish ? 0.46 : 0.26), 0, 0, topSpan + 0.1, isFinish ? 0.16 : 0.14, isFinish ? 0.36 : 0.22),
+    );
+
     // Floating thin holo banner bar beneath crossbeam
-    const holoBarGeo = new THREE.BoxGeometry(Math.min(7.5, topSpan * 0.45), 0.1, 0.12);
-    geometries.push(holoBarGeo);
-    const holoBar = new THREE.Mesh(holoBarGeo, beamMat);
-    holoBar.position.set(0, gateHeight - 1.38, 0);
-    gateGroup.add(holoBar);
+    stripIndices.push(stripMatrices.length);
+    stripMatrices.push(
+      makeLocal(0, gateHeight - 1.38, 0, 0, Math.min(7.5, topSpan * 0.45), 0.1, 0.12),
+    );
 
-    // Floating translucent checkpoint label facing oncoming driver (+Z local)
-    const bannerGeo = new THREE.PlaneGeometry(4.6, 0.72);
-    geometries.push(bannerGeo);
-    const banner = new THREE.Mesh(bannerGeo, bannerMat);
-    banner.position.set(0, gateHeight + (isFinish ? 0.92 : 0.68), 0.02);
-    gateGroup.add(banner);
+    if (isFinish) finishIndices.push(i);
 
-    // Translucent vertical light curtain
-    const curtainGeo = new THREE.PlaneGeometry(topSpan - 0.1, gateHeight - 0.35);
-    geometries.push(curtainGeo);
-    const curtain = new THREE.Mesh(curtainGeo, curtainMat);
-    curtain.position.set(0, (gateHeight - 0.35) * 0.5, 0);
-    gateGroup.add(curtain);
-
-    // Local +X right vector matches (-tz, tx)
-    const rx = -def.tz;
-    const rz = def.tx;
-
-    group.add(gateGroup);
     gates.push({
       def,
-      group: gateGroup,
-      beamMat,
-      pillarStripMat,
-      curtainMat,
-      bannerMat,
-      finishMat,
+      isFinish,
       state: 'upcoming',
       passed: false,
-      rx,
-      rz,
+      rx: -def.tz,
+      rz: def.tx,
+      stripIndices,
     });
   }
 
-  // Locate finish index (usually 0)
-  const finishIdx = Math.max(0, gates.findIndex((g) => g.def.isFinish || g.def.index === 0));
+  // Draw call 1 & 2: Static merged carbon beams/pillars + trim feet/wings
+  const carbonGeo = mergeBoxGeometries(carbonParts);
+  const trimGeo = mergeBoxGeometries(trimParts);
+  geometries.push(carbonGeo, trimGeo);
+  const carbonMesh = new THREE.Mesh(carbonGeo, carbonMat);
+  carbonMesh.name = 'checkpoints-carbon';
+  const trimMesh = new THREE.Mesh(trimGeo, pillarTrimMat);
+  trimMesh.name = 'checkpoints-trim';
+  group.add(carbonMesh, trimMesh);
 
+  // Draw call 3: Instanced HDR emissive strips across all gates
+  const stripColors = new Float32Array(stripMatrices.length * 3);
+  const stripColorAttr = new THREE.InstancedBufferAttribute(stripColors, 3);
+  stripColorAttr.setUsage(THREE.DynamicDrawUsage);
+  const stripGeo = unitBox.clone();
+  stripGeo.setAttribute('aColor', stripColorAttr);
+  geometries.push(stripGeo);
+  const stripMat = createInstancedHdrMaterial();
+  materials.push(stripMat);
+  const stripMesh = new THREE.InstancedMesh(stripGeo, stripMat, Math.max(1, stripMatrices.length));
+  stripMesh.name = 'checkpoints-strips';
+  stripMesh.frustumCulled = false;
+  for (let i = 0; i < stripMatrices.length; i++) {
+    stripMesh.setMatrixAt(i, stripMatrices[i]);
+  }
+  stripMesh.instanceMatrix.needsUpdate = true;
+  group.add(stripMesh);
+
+  // Draw call 4: Checkered Start/Finish HDR arch strip (front + back merged into 1 geo)
+  let finishMat: THREE.MeshBasicMaterial | null = null;
+  if (finishIndices.length > 0) {
+    const checkeredTex = createCheckeredTexture();
+    textures.push(checkeredTex);
+    finishMat = new THREE.MeshBasicMaterial({
+      map: checkeredTex,
+      color: new THREE.Color('#d8f7ff'),
+      toneMapped: false,
+    });
+    materials.push(finishMat);
+
+    const planeGeo = new THREE.PlaneGeometry(1, 1);
+    const finishParts: THREE.BufferGeometry[] = [];
+    for (const fi of finishIndices) {
+      const def = checkpoints[fi];
+      const topSpan = def.halfWidth * 2 + 1.3;
+      const gMat = new THREE.Matrix4().compose(
+        new THREE.Vector3(def.x, 0, def.z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, def.yaw, 0)),
+        new THREE.Vector3(1, 1, 1),
+      );
+      for (const face of [1, -1] as const) {
+        const pg = planeGeo.toNonIndexed();
+        const lm = new THREE.Matrix4().compose(
+          new THREE.Vector3(0, gateHeight, face * 0.5),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, face === 1 ? 0 : Math.PI, 0)),
+          new THREE.Vector3(topSpan + 0.55, 0.78, 1),
+        );
+        pg.applyMatrix4(new THREE.Matrix4().multiplyMatrices(gMat, lm));
+        finishParts.push(pg);
+      }
+    }
+    planeGeo.dispose();
+
+    const totalV = finishParts.reduce((s, g) => s + g.attributes.position.count, 0);
+    const posArr = new Float32Array(totalV * 3);
+    const uvArr = new Float32Array(totalV * 2);
+    let po = 0;
+    let uo = 0;
+    for (const pg of finishParts) {
+      posArr.set(pg.attributes.position.array as Float32Array, po);
+      uvArr.set(pg.attributes.uv.array as Float32Array, uo);
+      po += pg.attributes.position.array.length;
+      uo += pg.attributes.uv.array.length;
+      pg.dispose();
+    }
+    const finishGeo = new THREE.BufferGeometry();
+    finishGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    finishGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    finishGeo.computeBoundingSphere();
+    geometries.push(finishGeo);
+    const finishMesh = new THREE.Mesh(finishGeo, finishMat);
+    finishMesh.name = 'checkpoints-finish-checker';
+    group.add(finishMesh);
+  }
+
+  // Draw call 5: Instanced light curtains across all gates
+  const curtainColors = new Float32Array(Math.max(1, count) * 3);
+  const curtainParams = new Float32Array(Math.max(1, count) * 3);
+  const curtainColorAttr = new THREE.InstancedBufferAttribute(curtainColors, 3);
+  const curtainParamAttr = new THREE.InstancedBufferAttribute(curtainParams, 3);
+  curtainColorAttr.setUsage(THREE.DynamicDrawUsage);
+  curtainParamAttr.setUsage(THREE.DynamicDrawUsage);
+  const curtainGeo = new THREE.PlaneGeometry(1, 1);
+  curtainGeo.setAttribute('aColor', curtainColorAttr);
+  curtainGeo.setAttribute('aParams', curtainParamAttr);
+  geometries.push(curtainGeo);
+  const curtainMat = createInstancedCurtainMaterial();
+  materials.push(curtainMat);
+  const curtainMesh = new THREE.InstancedMesh(curtainGeo, curtainMat, Math.max(1, count));
+  curtainMesh.name = 'checkpoints-curtains';
+  curtainMesh.frustumCulled = false;
+
+  // Draw call 6: Instanced banner label atlas across all gates
+  const bannerAtlas = createBannerAtlas(checkpoints);
+  textures.push(bannerAtlas);
+  const bannerColorOp = new Float32Array(Math.max(1, count) * 4);
+  const bannerRowArr = new Float32Array(Math.max(1, count));
+  const bannerColorAttr = new THREE.InstancedBufferAttribute(bannerColorOp, 4);
+  bannerColorAttr.setUsage(THREE.DynamicDrawUsage);
+  const bannerGeo = new THREE.PlaneGeometry(4.6, 0.72);
+  bannerGeo.setAttribute('aColorOpacity', bannerColorAttr);
+  bannerGeo.setAttribute('aRowIndex', new THREE.InstancedBufferAttribute(bannerRowArr, 1));
+  geometries.push(bannerGeo);
+  const bannerMat = createInstancedBannerMaterial(bannerAtlas, count);
+  materials.push(bannerMat);
+  const bannerMesh = new THREE.InstancedMesh(bannerGeo, bannerMat, Math.max(1, count));
+  bannerMesh.name = 'checkpoints-banners';
+  bannerMesh.frustumCulled = false;
+
+  for (let i = 0; i < count; i++) {
+    const def = checkpoints[i];
+    const isFinish = def.isFinish || def.index === 0;
+    const topSpan = def.halfWidth * 2 + 1.3;
+    const gMat = new THREE.Matrix4().compose(
+      new THREE.Vector3(def.x, 0, def.z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, def.yaw, 0)),
+      new THREE.Vector3(1, 1, 1),
+    );
+
+    const cm = new THREE.Matrix4().compose(
+      new THREE.Vector3(0, (gateHeight - 0.35) * 0.5, 0),
+      new THREE.Quaternion(),
+      new THREE.Vector3(topSpan - 0.1, gateHeight - 0.35, 1),
+    );
+    curtainMesh.setMatrixAt(i, new THREE.Matrix4().multiplyMatrices(gMat, cm));
+
+    const bm = new THREE.Matrix4().compose(
+      new THREE.Vector3(0, gateHeight + (isFinish ? 0.92 : 0.68), 0.02),
+      new THREE.Quaternion(),
+      new THREE.Vector3(1, 1, 1),
+    );
+    bannerMesh.setMatrixAt(i, new THREE.Matrix4().multiplyMatrices(gMat, bm));
+    bannerRowArr[i] = i;
+  }
+  curtainMesh.instanceMatrix.needsUpdate = true;
+  bannerMesh.instanceMatrix.needsUpdate = true;
+  group.add(curtainMesh, bannerMesh);
+
+  const finishIdx = Math.max(0, gates.findIndex((g) => g.isFinish));
   let nextIdx = count > 1 ? (finishIdx + 1) % count : finishIdx;
   let passedCount = 0;
   let splits: number[] = [];
 
+  const tmpCol = new THREE.Color();
+
   function syncVisualStates(): void {
     for (let i = 0; i < gates.length; i++) {
       const g = gates[i];
-      if (i === nextIdx) {
-        g.state = 'next';
-      } else if (g.passed) {
-        g.state = 'passed';
-      } else {
-        g.state = 'upcoming';
-      }
+      if (i === nextIdx) g.state = 'next';
+      else if (g.passed) g.state = 'passed';
+      else g.state = 'upcoming';
     }
   }
 
-  function applyStaticColors(): void {
-    for (const g of gates) {
-      const isFinish = g.def.isFinish || g.def.index === 0;
+  function applyColors(pulse = 1.0): void {
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      const o3 = i * 3;
+      const o4 = i * 4;
+
       if (g.state === 'next') {
-        g.beamMat.color.copy(COLOR_AMBER).multiplyScalar(1.9);
-        g.pillarStripMat.color.copy(COLOR_AMBER).multiplyScalar(1.7);
-        g.bannerMat.color.copy(COLOR_AMBER).multiplyScalar(1.8);
-        g.bannerMat.opacity = 1;
-        g.curtainMat.uniforms.uColor.value.copy(COLOR_AMBER);
-        g.curtainMat.uniforms.uActive.value = 1;
-        g.curtainMat.uniforms.uOpacity.value = 0.28;
-        if (g.finishMat) {
-          g.finishMat.color.copy(COLOR_AMBER).lerp(COLOR_WHITE_HDR, 0.45).multiplyScalar(1.85);
+        tmpCol.copy(COLOR_AMBER).multiplyScalar(1.85 * pulse);
+        for (let k = 0; k < g.stripIndices.length; k++) {
+          const si = g.stripIndices[k] * 3;
+          const boost = k === g.stripIndices.length - 2 ? 1.0 : 0.9;
+          stripColors[si] = tmpCol.r * boost;
+          stripColors[si + 1] = tmpCol.g * boost;
+          stripColors[si + 2] = tmpCol.b * boost;
+        }
+        curtainColors[o3] = COLOR_AMBER.r;
+        curtainColors[o3 + 1] = COLOR_AMBER.g;
+        curtainColors[o3 + 2] = COLOR_AMBER.b;
+        curtainParams[o3] = 0.24 + 0.08 * (pulse - 0.88) / 0.24;
+        curtainParams[o3 + 1] = 1;
+        curtainParams[o3 + 2] = g.isFinish ? 1 : 0;
+
+        bannerColorOp[o4] = COLOR_AMBER.r * 1.65;
+        bannerColorOp[o4 + 1] = COLOR_AMBER.g * 1.65;
+        bannerColorOp[o4 + 2] = COLOR_AMBER.b * 1.65;
+        bannerColorOp[o4 + 3] = 1;
+
+        if (g.isFinish && finishMat) {
+          finishMat.color.copy(COLOR_AMBER).lerp(COLOR_WHITE_HDR, 0.45).multiplyScalar(1.85);
         }
       } else if (g.state === 'passed') {
-        g.beamMat.color.copy(COLOR_PASSED).multiplyScalar(0.55);
-        g.pillarStripMat.color.copy(COLOR_PASSED).multiplyScalar(0.4);
-        g.bannerMat.color.copy(COLOR_PASSED).multiplyScalar(0.8);
-        g.bannerMat.opacity = 0.3;
-        g.curtainMat.uniforms.uColor.value.copy(COLOR_PASSED);
-        g.curtainMat.uniforms.uActive.value = 0;
-        g.curtainMat.uniforms.uOpacity.value = 0.03;
-        if (g.finishMat) {
-          g.finishMat.color.set('#556b7d').multiplyScalar(0.7);
+        tmpCol.copy(COLOR_PASSED).multiplyScalar(0.46);
+        for (const idx of g.stripIndices) {
+          const si = idx * 3;
+          stripColors[si] = tmpCol.r;
+          stripColors[si + 1] = tmpCol.g;
+          stripColors[si + 2] = tmpCol.b;
+        }
+        curtainColors[o3] = COLOR_PASSED.r;
+        curtainColors[o3 + 1] = COLOR_PASSED.g;
+        curtainColors[o3 + 2] = COLOR_PASSED.b;
+        curtainParams[o3] = 0.03;
+        curtainParams[o3 + 1] = 0;
+        curtainParams[o3 + 2] = g.isFinish ? 1 : 0;
+
+        bannerColorOp[o4] = COLOR_PASSED.r * 0.8;
+        bannerColorOp[o4 + 1] = COLOR_PASSED.g * 0.8;
+        bannerColorOp[o4 + 2] = COLOR_PASSED.b * 0.8;
+        bannerColorOp[o4 + 3] = 0.3;
+
+        if (g.isFinish && finishMat) {
+          finishMat.color.set('#556b7d').multiplyScalar(0.7);
         }
       } else {
-        // Upcoming: faint cool cyan (finish stays recognizable as bold checkered arch)
-        g.beamMat.color.copy(COLOR_CYAN).multiplyScalar(isFinish ? 1.25 : 0.65);
-        g.pillarStripMat.color.copy(COLOR_CYAN).multiplyScalar(isFinish ? 1.05 : 0.48);
-        g.bannerMat.color.copy(COLOR_CYAN).multiplyScalar(0.95);
-        g.bannerMat.opacity = isFinish ? 0.9 : 0.55;
-        g.curtainMat.uniforms.uColor.value.copy(COLOR_CYAN);
-        g.curtainMat.uniforms.uActive.value = 0;
-        g.curtainMat.uniforms.uOpacity.value = isFinish ? 0.14 : 0.09;
-        if (g.finishMat) {
-          g.finishMat.color.copy(COLOR_WHITE_HDR).multiplyScalar(1.45);
+        const railMul = g.isFinish ? 1.25 : 0.65;
+        for (const idx of g.stripIndices) {
+          const si = idx * 3;
+          stripColors[si] = COLOR_CYAN.r * railMul;
+          stripColors[si + 1] = COLOR_CYAN.g * railMul;
+          stripColors[si + 2] = COLOR_CYAN.b * railMul;
+        }
+        curtainColors[o3] = COLOR_CYAN.r;
+        curtainColors[o3 + 1] = COLOR_CYAN.g;
+        curtainColors[o3 + 2] = COLOR_CYAN.b;
+        curtainParams[o3] = g.isFinish ? 0.14 : 0.09;
+        curtainParams[o3 + 1] = 0;
+        curtainParams[o3 + 2] = g.isFinish ? 1 : 0;
+
+        bannerColorOp[o4] = COLOR_CYAN.r * 0.95;
+        bannerColorOp[o4 + 1] = COLOR_CYAN.g * 0.95;
+        bannerColorOp[o4 + 2] = COLOR_CYAN.b * 0.95;
+        bannerColorOp[o4 + 3] = g.isFinish ? 0.9 : 0.55;
+
+        if (g.isFinish && finishMat) {
+          finishMat.color.copy(COLOR_WHITE_HDR).multiplyScalar(1.45);
         }
       }
     }
+
+    stripColorAttr.needsUpdate = true;
+    curtainColorAttr.needsUpdate = true;
+    curtainParamAttr.needsUpdate = true;
+    bannerColorAttr.needsUpdate = true;
   }
 
   function reset(): void {
     passedCount = 0;
     splits = [];
     nextIdx = count > 1 ? (finishIdx + 1) % count : finishIdx;
-    for (const g of gates) {
-      g.passed = false;
-    }
+    for (const g of gates) g.passed = false;
     syncVisualStates();
-    applyStaticColors();
+    applyColors(1.0);
   }
 
   function checkCross(prevX: number, prevZ: number, x: number, z: number): CheckpointCrossEvent | null {
@@ -409,11 +636,9 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
     const g = gates[nextIdx];
     const def = g.def;
 
-    // Signed distance along forward normal (tx, tz)
     const dPrev = (prevX - def.x) * def.tx + (prevZ - def.z) * def.tz;
     const dCurr = (x - def.x) * def.tx + (z - def.z) * def.tz;
 
-    // Must cross from behind plane (dPrev <= 0) to ahead (dCurr >= 0) with positive travel
     if (dPrev <= 0 && dCurr >= 0 && dCurr > dPrev) {
       const t = (0 - dPrev) / (dCurr - dPrev);
       const hitX = prevX + (x - prevX) * t;
@@ -429,14 +654,13 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
         splits.push(crossedIdx);
 
         if (isFinish) {
-          // Wrap cleanly back to first intermediate checkpoint if caller keeps ticking
           nextIdx = count > 1 ? (finishIdx + 1) % count : finishIdx;
         } else {
           nextIdx = (crossedIdx + 1) % count;
         }
 
         syncVisualStates();
-        applyStaticColors();
+        applyColors(1.0);
 
         return {
           index: def.index,
@@ -451,16 +675,20 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
   }
 
   function update(time: number): void {
+    curtainMat.uniforms.uTime.value = time;
     const pulse = 0.88 + 0.24 * Math.sin(time * 5.2);
-    for (let i = 0; i < gates.length; i++) {
-      const g = gates[i];
-      g.curtainMat.uniforms.uTime.value = time;
-      if (g.state === 'next') {
-        g.beamMat.color.copy(COLOR_AMBER).multiplyScalar(1.85 * pulse);
-        g.pillarStripMat.color.copy(COLOR_AMBER).multiplyScalar(1.62 * pulse);
-        g.bannerMat.color.copy(COLOR_AMBER).multiplyScalar(1.65 * (0.9 + 0.14 * Math.sin(time * 5.2)));
-        g.curtainMat.uniforms.uOpacity.value = 0.22 + 0.1 * Math.sin(time * 4.4);
+    const g = gates[nextIdx];
+    if (g) {
+      tmpCol.copy(COLOR_AMBER).multiplyScalar(1.85 * pulse);
+      for (const idx of g.stripIndices) {
+        const si = idx * 3;
+        stripColors[si] = tmpCol.r;
+        stripColors[si + 1] = tmpCol.g;
+        stripColors[si + 2] = tmpCol.b;
       }
+      stripColorAttr.needsUpdate = true;
+      curtainParams[nextIdx * 3] = 0.22 + 0.1 * Math.sin(time * 4.4);
+      curtainParamAttr.needsUpdate = true;
     }
   }
 

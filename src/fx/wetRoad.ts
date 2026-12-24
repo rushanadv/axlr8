@@ -88,21 +88,24 @@ const WET_ROAD_FRAG = /* glsl */ `
     return v;
   }
 
-  // Analytical expanding concentric raindrop ripples in a tiled world-space cell.
+  // Analytical expanding raindrop ripples blended organically so they read wet rather than geometric.
   vec2 rippleLayer(vec2 worldXZ, float cellScale, float speed, float timeOffset) {
     vec2 p = worldXZ / cellScale;
     vec2 cell = floor(p);
     vec2 f = fract(p) - 0.5;
     vec2 rnd = hash22(cell + timeOffset * 3.17);
-    vec2 center = (rnd - 0.5) * 0.55;
-    float t = fract(uTime * speed + rnd.x * 1.7 + timeOffset);
+    // Skip ~35% of cells per cycle for natural irregular rainfall spacing.
+    if (rnd.x > 0.65) return vec2(0.0);
+    vec2 center = (rnd - 0.5) * 0.58;
+    float t = fract(uTime * speed + rnd.y * 1.9 + timeOffset);
     vec2 d = f - center;
-    float dist = length(d) + 1e-4;
-    float radius = t * 0.44;
+    float jitter = (valueNoise(worldXZ * 3.7 + timeOffset) - 0.5) * 0.035;
+    float dist = length(d) + 1e-4 + jitter;
+    float radius = t * 0.38;
     float ring = dist - radius;
-    float env = exp(-ring * ring * 180.0) * (1.0 - t) * smoothstep(0.0, 0.08, t);
-    float slope = -sin(ring * 42.0) * env;
-    return (d / dist) * slope;
+    float env = exp(-ring * ring * 78.0) * (1.0 - t) * (1.0 - t) * smoothstep(0.0, 0.14, t);
+    float slope = -sin(ring * 24.0) * env * 0.58;
+    return (d / (length(d) + 1e-4)) * slope;
   }
 
   // Anti-aliased line helper taking a precomputed derivative width so it stays safe inside branches.
@@ -172,22 +175,24 @@ const WET_ROAD_FRAG = /* glsl */ `
     float puddle = smoothstep(0.46, 0.64, puddleNoise + puddleBias);
     float roughness = mix(0.35, 0.025, puddle);
 
-    // Concentric expanding rain ripples (strong inside puddles, faint on damp tarmac).
-    float rippleFade = (1.0 - smoothstep(22.0, 125.0, distToCam)) * mix(0.15, 1.0, puddle);
+    // Soft organic rain ripples inside puddles (faded smoothly with distance).
+    float rippleFade = (1.0 - smoothstep(18.0, 95.0, distToCam)) * mix(0.08, 0.85, puddle);
     vec2 ripGrad = vec2(0.0);
     if (rippleFade > 0.02) {
-      ripGrad += rippleLayer(vWorldPos.xz, 1.05, 0.95, 0.0);
+      ripGrad += rippleLayer(vWorldPos.xz, 1.35, 0.82, 0.0);
       if (uHighQuality > 0.5) {
-        ripGrad += rippleLayer(vWorldPos.xz + vec2(0.47, 0.63), 0.78, 1.18, 1.37) * 0.72;
+        ripGrad += rippleLayer(vWorldPos.xz + vec2(0.57, 0.71), 1.92, 0.68, 2.13) * 0.65;
       }
+      // Modulate organically by puddle noise so rings never read like stamped targets.
+      ripGrad *= 0.45 + 0.55 * valueNoise(vWorldPos.xz * 0.65 + uTime * 0.08);
     }
 
     // Subtle micro-asphalt tilt on damp surfaces for sparkling anisotropic specular.
     vec2 microSlope = (vec2(fineGrain - 0.5, microGrain - 0.5)) * (1.0 - puddle) * 0.065 * grainFade;
     vec3 N = normalize(vec3(
-      ripGrad.x * 0.13 * rippleFade + microSlope.x,
+      ripGrad.x * 0.075 * rippleFade + microSlope.x,
       1.0,
-      ripGrad.y * 0.13 * rippleFade + microSlope.y
+      ripGrad.y * 0.075 * rippleFade + microSlope.y
     ));
 
     // Road markings drawn analytically in shader for zero extra draw calls & crisp AA.
@@ -267,8 +272,8 @@ const WET_ROAD_FRAG = /* glsl */ `
 
     // Planar reflection sampling with ripple distortion & vertical anisotropic damp streak.
     vec3 reflDir = reflect(-viewDir, N);
-    float ndotv = max(dot(N, viewDir), 0.0);
-    float fresnel = mix(0.10, 0.92, pow(1.0 - ndotv, 3.4));
+    float ndotv = clamp(dot(N, viewDir), 0.0, 1.0);
+    float fresnel = mix(0.10, 0.92, pow(max(1.0 - ndotv, 0.0), 3.4));
     float reflStrength = fresnel * mix(0.46, 1.0, puddle);
 
     vec3 reflColor;
@@ -295,10 +300,10 @@ const WET_ROAD_FRAG = /* glsl */ `
       reflColor = fakeSkylineReflection(reflDir, vWorldPos.xz) * mix(0.75, 1.15, puddle);
     }
 
-    // Raindrop ring specular glint (catches overhead cyan/magenta night sky glow).
+    // Subtle raindrop ripple glint blended softly into dark puddles.
     float ringSpec = length(ripGrad) * rippleFade;
     vec3 rippleTint = mix(vec3(0.08, 0.55, 0.85), vec3(0.65, 0.16, 0.65), 0.5 + 0.5 * sin(vWorldPos.x * 0.05 + vWorldPos.z * 0.04));
-    color += rippleTint * ringSpec * 0.16 * (0.25 + fresnel * 0.75);
+    color += rippleTint * ringSpec * 0.075 * (0.25 + fresnel * 0.75);
 
     // Subtle physical bounce from the player car: cyan underglow & twin headlight wet sheen.
     vec2 toFrag = vWorldPos.xz - uCarPos.xz;
@@ -317,8 +322,10 @@ const WET_ROAD_FRAG = /* glsl */ `
       // Twin headlight cone sheen stretching forward ahead of nose (-Z local).
       if (localF > 1.2 && localF < 38.0) {
         float beamSpread = 0.85 + localF * 0.20;
-        float leftBeam = exp(-pow((localR + 0.68) / beamSpread, 2.0));
-        float rightBeam = exp(-pow((localR - 0.68) / beamSpread, 2.0));
+        float lb = (localR + 0.68) / beamSpread;
+        float rb = (localR - 0.68) / beamSpread;
+        float leftBeam = exp(-(lb * lb));
+        float rightBeam = exp(-(rb * rb));
         float falloff = smoothstep(1.2, 3.0, localF) * exp(-localF * 0.075);
         float beam = (leftBeam + rightBeam) * falloff;
         vec3 headTint = vec3(0.45, 0.72, 0.92);
@@ -328,7 +335,8 @@ const WET_ROAD_FRAG = /* glsl */ `
       // Faint magenta-red taillight pool behind the wedge coupe.
       if (localF < -1.5 && localF > -14.0) {
         float tailSpread = 1.1 + (-localF) * 0.16;
-        float tail = exp(-pow(localR / tailSpread, 2.0)) * smoothstep(-1.5, -2.5, localF) * exp(localF * 0.28);
+        float tb = localR / tailSpread;
+        float tail = exp(-(tb * tb)) * smoothstep(-1.5, -2.5, localF) * exp(localF * 0.28);
         color += vec3(0.95, 0.08, 0.36) * tail * (0.12 + 0.22 * puddle);
       }
     }
@@ -338,8 +346,11 @@ const WET_ROAD_FRAG = /* glsl */ `
     color = mix(color, color * (1.0 - 0.45 * puddle) + clampedRefl * 0.92, reflStrength);
 
     // Distance exponential fog matching sky/city violet haze.
-    float fogFactor = 1.0 - exp(-pow(distToCam * uFogDensity, 2.0));
+    float fogD = distToCam * uFogDensity;
+    float fogFactor = 1.0 - exp(-(fogD * fogD));
     color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+    // Guard against any NaN/Inf corrupting HalfFloatType mipmap bloom.
+    color = clamp(color, vec3(0.0), vec3(6.0));
 
     gl_FragColor = vec4(color, 1.0);
     #include <tonemapping_fragment>
@@ -617,22 +628,24 @@ export function buildWetRoadSystem(
   const group = new THREE.Group();
   group.name = 'WetRoadSystem';
 
+  const sharedUniforms: Record<string, THREE.IUniform> = {
+    uReflMap: { value: null },
+    uReflMatrix: { value: reflection.reflectionMatrix },
+    uUsePlanar: { value: reflection.enabled ? 1.0 : 0.0 },
+    uHighQuality: { value: 1.0 },
+    uTime: { value: 0 },
+    uRouteLength: { value: Math.max(data.routeLength, 1) },
+    uResolution: { value: new THREE.Vector2(1280, 720) },
+    uFogColor: { value: new THREE.Color(DEFAULT_FOG_COLOR) },
+    uFogDensity: { value: DEFAULT_FOG_DENSITY },
+    uCarPos: { value: new THREE.Vector3(0, -100, 0) },
+    uCarYaw: { value: 0 },
+    uBoost: { value: 0 },
+  };
+
   const material = new THREE.ShaderMaterial({
     name: 'WetRoadShaderMaterial',
-    uniforms: {
-      uReflMap: { value: reflection.texture },
-      uReflMatrix: { value: reflection.reflectionMatrix },
-      uUsePlanar: { value: reflection.enabled ? 1.0 : 0.0 },
-      uHighQuality: { value: 1.0 },
-      uTime: { value: 0 },
-      uRouteLength: { value: Math.max(data.routeLength, 1) },
-      uResolution: { value: new THREE.Vector2(1280, 720) },
-      uFogColor: { value: new THREE.Color(DEFAULT_FOG_COLOR) },
-      uFogDensity: { value: DEFAULT_FOG_DENSITY },
-      uCarPos: { value: new THREE.Vector3(0, -100, 0) },
-      uCarYaw: { value: 0 },
-      uBoost: { value: 0 },
-    },
+    uniforms: sharedUniforms,
     vertexShader: WET_ROAD_VERT,
     fragmentShader: WET_ROAD_FRAG,
     polygonOffset: true,
@@ -641,12 +654,20 @@ export function buildWetRoadSystem(
   });
 
   const routeMaterial = material;
-  const secondaryMat = material.clone();
-  // Share uniform object references so updates stay zero-overhead and synced.
-  secondaryMat.uniforms = material.uniforms;
-  secondaryMat.polygonOffset = true;
-  secondaryMat.polygonOffsetFactor = -0.5;
-  secondaryMat.polygonOffsetUnits = -0.5;
+  // Construct separately instead of material.clone() and assign uReflMap after construction
+  // so UniformsUtils.cloneUniforms never tries to clone a WebGLRenderTarget texture.
+  const secondaryMat = new THREE.ShaderMaterial({
+    name: 'SecondaryWetRoadShaderMaterial',
+    uniforms: { uReflMap: { value: null } },
+    vertexShader: WET_ROAD_VERT,
+    fragmentShader: WET_ROAD_FRAG,
+    polygonOffset: true,
+    polygonOffsetFactor: -0.5,
+    polygonOffsetUnits: -0.5,
+  });
+  material.uniforms = sharedUniforms;
+  secondaryMat.uniforms = sharedUniforms;
+  sharedUniforms.uReflMap.value = reflection.texture;
 
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [material, secondaryMat];

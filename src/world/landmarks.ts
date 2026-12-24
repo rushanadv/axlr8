@@ -187,7 +187,7 @@ function buildMBS(
         if (!gl_FrontFacing) n = -n;
         vec3 v = normalize(cameraPosition - vWorldPos);
         float dist = length(cameraPosition - vWorldPos);
-        float fres = pow(1.0 - max(dot(v, n), 0.0), 3.0);
+        float fres = pow(max(0.0, 1.0 - clamp(dot(v, n), 0.0, 1.0)), 3.0);
 
         // Sleek dark obsidian-blue curtain wall glass
         vec3 base = vec3(0.010, 0.014, 0.032);
@@ -310,8 +310,8 @@ function buildMBS(
   };
 
   // Vertical glowing cyan/ice architectural fin strips on tower front bay curve
-  const finMat = makeGlowMat(0x28dcff, 1.55);
-  const podiumGlowMat = makeGlowMat(0xffb446, 1.45);
+  // (merged together with the Skypark infinity-pool rim strip for minimal draw calls!)
+  const finMat = makeGlowMat(0x22dcff, 1.95);
   const podiumGlassMat = new THREE.MeshStandardMaterial({
     color: 0x0b1526,
     roughness: 0.14,
@@ -319,20 +319,21 @@ function buildMBS(
     emissive: new THREE.Color(0x0c3452),
     emissiveIntensity: 0.85,
   });
-  disposables.push(finMat, podiumGlowMat, podiumGlassMat);
+  disposables.push(finMat, podiumGlassMat);
+
+  const towerGeos: THREE.BufferGeometry[] = [];
+  const finGeos: THREE.BufferGeometry[] = [];
+  const podiumGeos: THREE.BufferGeometry[] = [];
 
   for (const tw of localTowers) {
-    const tGroup = new THREE.Group();
-    tGroup.position.set(tw.x, 0, tw.z);
-
     const wingBay = buildCurvedWingGeo(1, deckY);
     const wingBack = buildCurvedWingGeo(-1, deckY);
     const core = new THREE.BoxGeometry(26, deckY * 0.62, 14);
     core.translate(0, deckY * 0.64, 0);
-    const towerGeo = mergeGeometriesSimple([wingBay, wingBack, core]);
-    const mesh = new THREE.Mesh(towerGeo, towerMat);
-    tGroup.add(mesh);
-    disposables.push(towerGeo);
+    wingBay.translate(tw.x, 0, tw.z);
+    wingBack.translate(tw.x, 0, tw.z);
+    core.translate(tw.x, 0, tw.z);
+    towerGeos.push(wingBay, wingBack, core);
 
     // Sweeping vertical cyan light fin along outer bay-facing spine of each tower
     const finPts: THREE.Vector3[] = [];
@@ -340,28 +341,23 @@ function buildMBS(
       const t = i / 14;
       const zc = (1 - t) * (1 - t) * 26.5 + 2 * (1 - t) * t * 14.5 + t * t * 5.2;
       const hz = 12.5 * 0.5 * (1.0 - 0.18 * t) + 0.35;
-      finPts.push(new THREE.Vector3(0, t * deckY, zc + hz));
+      finPts.push(new THREE.Vector3(tw.x, t * deckY, tw.z + zc + hz));
     }
-    const finCurve = new THREE.CatmullRomCurve3(finPts);
-    const finGeo = new THREE.TubeGeometry(finCurve, 22, 0.42, 4, false);
-    const finMesh = new THREE.Mesh(finGeo, finMat);
-    tGroup.add(finMesh);
-    disposables.push(finGeo);
+    finGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(finPts), 22, 0.42, 4, false));
 
     // Side glowing structural corner fin accent
-    const sideFinPts = finPts.map((p) => new THREE.Vector3(-15.8 + (p.y / deckY) * 2.0, p.y, p.z - 2.6));
-    const sideFinGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sideFinPts), 16, 0.28, 4, false);
-    tGroup.add(new THREE.Mesh(sideFinGeo, finMat));
-    disposables.push(sideFinGeo);
+    const sideFinPts = finPts.map((p) => new THREE.Vector3(p.x - 15.8 + (p.y / deckY) * 2.0, p.y, p.z - 2.6));
+    finGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sideFinPts), 16, 0.28, 4, false));
 
     // Sweeping glazed atrium podium base connecting the curved legs
     const podGeo = new THREE.BoxGeometry(46, 15, 44);
-    podGeo.translate(0, 7.5, 4);
-    tGroup.add(new THREE.Mesh(podGeo, podiumGlassMat));
-    disposables.push(podGeo);
-
-    mbs.add(tGroup);
+    podGeo.translate(tw.x, 7.5, tw.z + 4);
+    podiumGeos.push(podGeo);
   }
+
+  const mergedTowersGeo = mergeGeometriesSimple(towerGeos);
+  mbs.add(new THREE.Mesh(mergedTowersGeo, towerMat));
+  disposables.push(mergedTowersGeo);
 
   // Sweeping lower continuous hotel base mall podium bridging the 3 towers
   const minTX = Math.min(...localTowers.map((t) => t.x));
@@ -370,14 +366,17 @@ function buildMBS(
   const baseMid = (minTX + maxTX) * 0.5;
   const basePodiumGeo = new THREE.BoxGeometry(baseSpan, 11, 24);
   basePodiumGeo.translate(baseMid, 5.5, 22);
-  mbs.add(new THREE.Mesh(basePodiumGeo, podiumGlassMat));
-  disposables.push(basePodiumGeo);
+  podiumGeos.push(basePodiumGeo);
 
-  // Subtle warm lobby cornice glow ribbon
+  const mergedPodiumGeo = mergeGeometriesSimple(podiumGeos);
+  mbs.add(new THREE.Mesh(mergedPodiumGeo, podiumGlassMat));
+  disposables.push(mergedPodiumGeo);
+
+  // Warm-gold architectural light trims (base cornice + Skypark underside soffit & ribs!)
+  const warmTrimGeos: THREE.BufferGeometry[] = [];
   const baseRibbonGeo = new THREE.BoxGeometry(baseSpan + 0.6, 0.55, 0.55);
   baseRibbonGeo.translate(baseMid, 10.6, 34.2);
-  mbs.add(new THREE.Mesh(baseRibbonGeo, podiumGlowMat));
-  disposables.push(baseRibbonGeo);
+  warmTrimGeos.push(baseRibbonGeo);
 
   // ----- Iconic 340 m Cantilevered Skypark Boat Deck -----
   const skyparkShape = new THREE.Shape();
@@ -420,15 +419,31 @@ function buildMBS(
   mbs.add(new THREE.Mesh(hullGeo, hullMat));
   disposables.push(hullGeo, hullMat);
 
-  // Underbelly warm-gold glowing architectural soffit strip
+  // Underbelly warm-gold glowing architectural soffit rim + inner keel & transverse ribs!
   const bellyShape = skyparkShape.getPoints(36);
   const bellyPts3D = bellyShape.map((p) => new THREE.Vector3(p.x, deckY - 0.6, p.y));
-  const bellyGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bellyPts3D, true), 64, 0.75, 5, true);
-  const bellyMat = makeGlowMat(0xffa43b, 1.85);
-  mbs.add(new THREE.Mesh(bellyGeo, bellyMat));
-  disposables.push(bellyGeo, bellyMat);
+  warmTrimGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bellyPts3D, true), 64, 0.82, 5, true));
+  const innerKeelPts = bellyShape.map((p) => new THREE.Vector3(baseMid + (p.x - baseMid) * 0.84, deckY - 1.35, p.y * 0.66));
+  warmTrimGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(innerKeelPts, true), 48, 0.42, 4, true));
+  for (let i = 0; i < 16; i++) {
+    const u = i / 15;
+    const rx = sternX + prowSign * (18 + u * 298);
+    const halfSpanZ = 18.5 * Math.sin(0.24 + u * (Math.PI - 0.65));
+    const ribGeo = new THREE.BoxGeometry(0.95, 0.48, Math.max(8, halfSpanZ * 1.9));
+    ribGeo.translate(rx, deckY - 1.25, 0);
+    warmTrimGeos.push(ribGeo);
+  }
+  // Dramatic cantilever prow spine strips glowing softly underneath
+  const prowSpine = new THREE.BoxGeometry(74, 0.52, 1.4);
+  prowSpine.translate(prowX - prowSign * 42, deckY - 1.15, 0);
+  warmTrimGeos.push(prowSpine);
 
-  // Upper glowing cyan infinity pool rim strip (bay side!)
+  const bellyMat = makeGlowMat(0xffa43b, 1.85);
+  const mergedWarmGeo = mergeGeometriesSimple(warmTrimGeos);
+  mbs.add(new THREE.Mesh(mergedWarmGeo, bellyMat));
+  disposables.push(mergedWarmGeo, bellyMat);
+
+  // Upper glowing cyan infinity pool rim strip (bay side!) merged with tower fins
   const poolPts: THREE.Vector3[] = [];
   for (let i = 0; i <= 18; i++) {
     const u = i / 18;
@@ -436,10 +451,11 @@ function buildMBS(
     const zEdge = 17.5 - Math.pow((u - 0.45) * 1.4, 2) * 3.8;
     poolPts.push(new THREE.Vector3(x, deckY + 12.6, zEdge));
   }
-  const poolGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(poolPts), 30, 0.65, 5, false);
-  const poolMat = makeGlowMat(0x19e3ff, 2.35);
-  mbs.add(new THREE.Mesh(poolGeo, poolMat));
-  disposables.push(poolGeo, poolMat);
+  finGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(poolPts), 30, 0.68, 5, false));
+
+  const mergedFinGeo = mergeGeometriesSimple(finGeos);
+  mbs.add(new THREE.Mesh(mergedFinGeo, finMat));
+  disposables.push(mergedFinGeo);
 
   // Infinity pool glowing water ribbon on top deck
   const waterStripGeo = new THREE.BoxGeometry(152, 0.4, 9.5);
@@ -550,7 +566,7 @@ function buildArtScience(
         if (!gl_FrontFacing) n = -n;
         vec3 v = normalize(cameraPosition - vWorldPos);
         float dist = length(cameraPosition - vWorldPos);
-        float fres = pow(1.0 - max(dot(v, n), 0.0), 2.4);
+        float fres = pow(max(0.0, 1.0 - clamp(dot(v, n), 0.0, 1.0)), 2.4);
 
         // Pale matte-pearl fiberglass shell
         vec3 pearl = vec3(0.24, 0.27, 0.36);
@@ -579,6 +595,10 @@ function buildArtScience(
   const edgeCyanMat = makeGlowMat(0x19e3ff, 2.0);
   const edgeMagMat = makeGlowMat(0xff2bd6, 2.1);
   disposables.push(edgeCyanMat, edgeMagMat);
+
+  const petalGeos: THREE.BufferGeometry[] = [];
+  const innerRibGeos: THREE.BufferGeometry[] = [];
+  const outerRibGeos: THREE.BufferGeometry[] = [];
 
   const buildPetal = (
     angle: number,
@@ -637,12 +657,8 @@ function buildArtScience(
     pGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     pGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
     pGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    pGeo.computeBoundingSphere();
-
-    const pWrap = new THREE.Group();
-    pWrap.rotation.y = angle;
-    pWrap.add(new THREE.Mesh(pGeo, petalMat));
-    disposables.push(pGeo);
+    pGeo.rotateY(angle);
+    petalGeos.push(pGeo);
 
     // Thin razor-sharp glowing rim outline tracing both sides & crest
     const outlinePts: THREE.Vector3[] = [];
@@ -650,10 +666,9 @@ function buildArtScience(
     for (let iu = 1; iu <= segU; iu++) outlinePts.push(grid[segV][iu].clone().add(new THREE.Vector3(0, 0.15, 0.15)));
     for (let iv = segV - 1; iv >= 0; iv--) outlinePts.push(grid[iv][segU].clone().add(new THREE.Vector3(0.15, 0.1, 0.1)));
     const ribGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outlinePts), 28, 0.19, 4, false);
-    pWrap.add(new THREE.Mesh(ribGeo, isInner ? edgeMagMat : edgeCyanMat));
-    disposables.push(ribGeo);
-
-    grp.add(pWrap);
+    ribGeo.rotateY(angle);
+    if (isInner) innerRibGeos.push(ribGeo);
+    else outerRibGeos.push(ribGeo);
   };
 
   // 10 asymmetric sweeping lotus fingers (inner higher ring + outer broader ring)
@@ -672,6 +687,18 @@ function buildArtScience(
   for (const [ang, h, reach, w, isInner] of petalSpecs) {
     buildPetal(ang, h, reach, w, isInner);
   }
+
+  const mergedPetals = mergeGeometriesSimple(petalGeos);
+  grp.add(new THREE.Mesh(mergedPetals, petalMat));
+  disposables.push(mergedPetals);
+
+  const mergedInnerRibs = mergeGeometriesSimple(innerRibGeos);
+  grp.add(new THREE.Mesh(mergedInnerRibs, edgeMagMat));
+  disposables.push(mergedInnerRibs);
+
+  const mergedOuterRibs = mergeGeometriesSimple(outerRibGeos);
+  grp.add(new THREE.Mesh(mergedOuterRibs, edgeCyanMat));
+  disposables.push(mergedOuterRibs);
 
   return grp;
 }
@@ -880,7 +907,7 @@ function buildFlyer(
   wheel.add(ledMesh);
   disposables.push(ledGeo, ledMat);
 
-  // 28 Glass passenger capsules counter-rotated to stay upright
+  // 28 Glass passenger capsules as 2 InstancedMeshes (cuts 56 draw calls -> 2!), counter-rotated upright!
   const capsuleBodyGeo = new THREE.CapsuleGeometry(2.3, 4.4, 5, 10);
   capsuleBodyGeo.rotateX(Math.PI * 0.5);
   const capsuleGlowGeo = new THREE.BoxGeometry(2.4, 0.45, 5.2);
@@ -897,23 +924,30 @@ function buildFlyer(
   disposables.push(capsuleBodyGeo, capsuleGlowGeo, capsuleGlassMat, capsuleFloorMat);
 
   const capsuleCount = 28;
-  const capsuleGroups: THREE.Group[] = [];
+  const capsuleBodies = new THREE.InstancedMesh(capsuleBodyGeo, capsuleGlassMat, capsuleCount);
+  const capsuleFloors = new THREE.InstancedMesh(capsuleGlowGeo, capsuleFloorMat, capsuleCount);
+  const capRadius = radius + 3.0;
+  const capAngles = new Float32Array(capsuleCount);
   for (let i = 0; i < capsuleCount; i++) {
-    const ang = (i / capsuleCount) * Math.PI * 2;
-    const cap = new THREE.Group();
-    cap.position.set(Math.cos(ang) * (radius + 3.0), Math.sin(ang) * (radius + 3.0), 0);
-    cap.add(new THREE.Mesh(capsuleBodyGeo, capsuleGlassMat));
-    cap.add(new THREE.Mesh(capsuleGlowGeo, capsuleFloorMat));
-    wheel.add(cap);
-    capsuleGroups.push(cap);
+    capAngles[i] = (i / capsuleCount) * Math.PI * 2;
   }
+  wheel.add(capsuleBodies, capsuleFloors);
 
+  const capDummy = new THREE.Object3D();
   const update = (time: number) => {
     const angle = time * 0.045;
     wheel.rotation.z = angle;
-    for (let i = 0; i < capsuleGroups.length; i++) {
-      capsuleGroups[i].rotation.z = -angle;
+    for (let i = 0; i < capsuleCount; i++) {
+      const a = capAngles[i];
+      capDummy.position.set(Math.cos(a) * capRadius, Math.sin(a) * capRadius, 0);
+      capDummy.rotation.set(0, 0, -angle);
+      capDummy.scale.set(1, 1, 1);
+      capDummy.updateMatrix();
+      capsuleBodies.setMatrixAt(i, capDummy.matrix);
+      capsuleFloors.setMatrixAt(i, capDummy.matrix);
     }
+    capsuleBodies.instanceMatrix.needsUpdate = true;
+    capsuleFloors.instanceMatrix.needsUpdate = true;
   };
 
   return { group: grp, update };
@@ -1003,14 +1037,13 @@ function buildEsplanade(
   const domeQuat = new THREE.Quaternion();
   const spikeQuat = new THREE.Quaternion();
 
+  const shellGeos: THREE.BufferGeometry[] = [];
   for (const d of domeSpecs) {
     const shellGeo = new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52);
     shellGeo.scale(d.rx * 0.97, d.ry * 0.97, d.rz * 0.97);
-    const shellMesh = new THREE.Mesh(shellGeo, innerGlassMat);
-    shellMesh.position.set(d.x, 8.2, d.z);
-    shellMesh.rotation.y = d.yaw;
-    grp.add(shellMesh);
-    disposables.push(shellGeo);
+    shellGeo.rotateY(d.yaw);
+    shellGeo.translate(d.x, 8.2, d.z);
+    shellGeos.push(shellGeo);
 
     domeQuat.setFromAxisAngle(upVec, d.yaw);
 
@@ -1049,6 +1082,10 @@ function buildEsplanade(
     }
   }
 
+  const mergedShells = mergeGeometriesSimple(shellGeos);
+  grp.add(new THREE.Mesh(mergedShells, innerGlassMat));
+  disposables.push(mergedShells);
+
   // Faceted metallic pyramid sunshade spike catching cyan/magenta grazing rim glow
   const spikeGeo = new THREE.ConeGeometry(2.65, 3.3, 3);
   spikeGeo.translate(0, 1.35, 0);
@@ -1077,7 +1114,7 @@ function buildEsplanade(
         if (!gl_FrontFacing) n = -n;
         vec3 v = normalize(cameraPosition - vWorldPos);
         float dist = length(cameraPosition - vWorldPos);
-        float fres = pow(1.0 - max(dot(v, n), 0.0), 2.2);
+        float fres = pow(max(0.0, 1.0 - clamp(dot(v, n), 0.0, 1.0)), 2.2);
 
         // Dark anodized titanium-champagne skin catching cyan & magenta rim lights
         float keyCyan = max(dot(n, normalize(vec3(0.65, 0.35, 0.7))), 0.0);
@@ -1307,7 +1344,8 @@ function buildMerlion(
           float phase = fract(uTime * 0.65 + float(i) * 0.3333);
           float ringR = 0.08 + phase * 0.88;
           float width = 0.035 + phase * 0.045;
-          float ring = exp(-pow((r - ringR) / width, 2.0));
+          float rd = (r - ringR) / width;
+          float ring = exp(-(rd * rd));
           acc += ring * (1.0 - phase) * (1.0 - phase);
         }
         float splashCore = exp(-r * r * 36.0) * (0.65 + 0.35 * sin(uTime * 19.0));
