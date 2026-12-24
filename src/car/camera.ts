@@ -34,7 +34,8 @@ function smoothstep01(t: number): number {
 }
 
 /**
- * Spring-lagged chase camera with drift framing, dynamic speed FOV, wall raycast pullback,
+ * Chase camera locked to the car at a fixed distance: it swings behind the direction of travel, and only
+ * leans a few centimetres with acceleration. Speed is felt through the road, not a stretching lens. Wall raycast pullback,
  * reduced-motion damping, and smooth blend transitions from title orbit / flyover modes.
  */
 export class ChaseCamera {
@@ -54,6 +55,9 @@ export class ChaseCamera {
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private curFov = 60;
+  /** How far the car has pulled ahead of (+) or closed on (-) the camera, in metres. */
+  private surge = 0;
+  private lastSpeed = 0;
   private impactShake = 0;
   private lastAppliedPos = new THREE.Vector3();
   private lastAppliedLook = new THREE.Vector3();
@@ -90,6 +94,8 @@ export class ChaseCamera {
     this.chaseYaw = state.yaw;
     this.chaseYawInitialized = true;
     this.impactShake = 0;
+    this.surge = 0;
+    this.lastSpeed = state.speed;
     this.computeDesiredChase(state, this.camPos, this.camLook);
     this.curFov = this.computeTargetFov(state);
     this.applyWallPullback(state, this.camPos);
@@ -176,28 +182,24 @@ export class ChaseCamera {
       return;
     }
 
-    // Blend chase yaw between car heading and actual travel direction during drifts
+    // Swing behind where the car is going rather than where it points, so slides show off its flank
     let targetYaw = state.yaw;
-    if (state.speedAbs > 8.0 && state.speed > 0) {
+    if (state.speedAbs > 5 && state.speed > 0) {
       const velYaw = Math.atan2(-state.vx, -state.vz);
-      const driftMix = state.drifting ? 0.42 : 0.16;
-      targetYaw = lerpAngle(state.yaw, velYaw, driftMix);
+      const follow = 0.62 * clamp((state.speedAbs - 5) / 8, 0, 1);
+      targetYaw = lerpAngle(state.yaw, velYaw, follow);
     }
+    const yawRate = this.reducedMotion ? 10 : lerp(4.2, 7.2, clamp(state.speedAbs / 45, 0, 1));
+    this.chaseYaw = lerpAngle(this.chaseYaw, targetYaw, 1 - Math.exp(-yawRate * safeDt));
 
-    const yawLagRate = this.reducedMotion ? 9.0 : state.drifting ? 4.4 : 6.8;
-    this.chaseYaw = lerpAngle(this.chaseYaw, targetYaw, 1 - Math.exp(-yawLagRate * safeDt));
+    const accel = safeDt > 0 ? clamp((state.speed - this.lastSpeed) / safeDt, -18, 14) : 0;
+    this.lastSpeed = state.speed;
+    const surgeTarget = this.reducedMotion ? 0 : accel * 0.022;
+    this.surge += (surgeTarget - this.surge) * (1 - Math.exp(-3.2 * safeDt));
 
-    this.computeDesiredChase(state, this.tmpPos, this.tmpLook);
-
-    // Smooth positional & look-at spring lag
-    const posRate = this.reducedMotion ? 11.0 : 9.2;
-    const lookRate = 13.5;
-    this.camPos.lerp(this.tmpPos, 1 - Math.exp(-posRate * safeDt));
-    this.camLook.lerp(this.tmpLook, 1 - Math.exp(-lookRate * safeDt));
-
-    // Dynamic FOV (60..85° normal, 60..68° reducedMotion)
-    const targetFov = this.computeTargetFov(state);
-    this.curFov = lerp(this.curFov, targetFov, 1 - Math.exp(-5.0 * safeDt));
+    // The pose is rebuilt from the car every frame: no positional lag, so it never trails off at speed
+    this.computeDesiredChase(state, this.camPos, this.camLook);
+    this.curFov = lerp(this.curFov, this.computeTargetFov(state), 1 - Math.exp(-2.5 * safeDt));
 
     // Copy before pullback so smoothing operates on unobstructed anchor
     this.tmpVec.copy(this.camPos);
@@ -212,16 +214,12 @@ export class ChaseCamera {
       this.impactShake *= Math.exp(-9.5 * safeDt);
       if (this.impactShake < 0.002) this.impactShake = 0;
 
-      const speedFactor = clamp((state.speedKmh - 130) / 130, 0, 1);
-      const boostVib = state.boosting ? 0.022 : 0;
-      const microAmp = speedFactor * 0.026 + boostVib;
-      const impAmp = this.impactShake * 0.22;
-
-      if (microAmp > 0 || impAmp > 0) {
-        const totalAmp = microAmp + impAmp;
-        this.tmpVec.x += (Math.sin(elapsed * 47.3) * 0.7 + Math.sin(elapsed * 93.7) * 0.3) * totalAmp;
-        this.tmpVec.y += (Math.cos(elapsed * 53.1) * 0.6 + Math.sin(elapsed * 111.2) * 0.4) * totalAmp * 0.75;
-        shakeRoll = Math.sin(elapsed * 61.9) * (this.impactShake * 0.018 + (state.boosting ? 0.003 : 0));
+      // Fine road buzz at speed, plus a knock on impact
+      const amp = clamp((state.speedKmh - 90) / 190, 0, 1) * 0.0065 + this.impactShake * 0.16;
+      if (amp > 0) {
+        this.tmpVec.x += (Math.sin(elapsed * 47.3) * 0.7 + Math.sin(elapsed * 93.7) * 0.3) * amp;
+        this.tmpVec.y += (Math.cos(elapsed * 53.1) * 0.6 + Math.sin(elapsed * 111.2) * 0.4) * amp;
+        shakeRoll = Math.sin(elapsed * 61.9) * this.impactShake * 0.014;
       }
     } else {
       this.impactShake = 0;
@@ -245,38 +243,15 @@ export class ChaseCamera {
   }
 
   private computeTargetFov(state: CarState): number {
-    const speedT = clamp(state.speedKmh / 230, 0, 1);
-    if (this.reducedMotion) {
-      return 60 + speedT * 6.0 + (state.boosting ? 2.0 : 0);
-    }
-    const boostExtra = state.boosting ? clamp((state.speedKmh - 190) / 75, 0.35, 1.0) * 5.0 : 0;
-    return 60 + Math.pow(speedT, 1.15) * 20.0 + boostExtra;
+    return this.reducedMotion ? 58 : 58 + clamp(state.speedKmh / 260, 0, 1) * 4;
   }
 
   private computeDesiredChase(state: CarState, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
     const fx = -Math.sin(this.chaseYaw);
     const fz = -Math.cos(this.chaseYaw);
-    const speedT = clamp(state.speedKmh / 230, 0, 1);
-    const boostPull = state.boosting ? 0.55 : 0;
-
-    // Dramatic rear 3/4 chase framing: coupe fills lower center, skyline rises ahead
-    const dist = 6.0 + speedT * 0.55 + boostPull;
-    const height = 2.18 - speedT * 0.22;
-
-    outPos.set(state.x - fx * dist, state.y + height, state.z - fz * dist);
-
-    // Slight drift swing reveals glowing side strakes & sparks
-    if (state.drifting && !this.reducedMotion) {
-      const rx = Math.cos(this.chaseYaw);
-      const rz = -Math.sin(this.chaseYaw);
-      const sideOffset = clamp(state.slipAngle * 1.15, -0.75, 0.75);
-      outPos.x -= rx * sideOffset;
-      outPos.z -= rz * sideOffset;
-    }
-
-    // Look slightly above the car toward the road horizon ahead
-    const lookAhead = 8.5 + speedT * 4.5;
-    outLook.set(state.x + fx * lookAhead, state.y + 1.12, state.z + fz * lookAhead);
+    const dist = 5.75 + this.surge;
+    outPos.set(state.x - fx * dist, state.y + 1.92, state.z - fz * dist);
+    outLook.set(state.x + fx * 9, state.y + 0.98, state.z + fz * 9);
   }
 
   private applyWallPullback(state: CarState, pos: THREE.Vector3): void {

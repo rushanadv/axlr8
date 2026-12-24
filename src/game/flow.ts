@@ -1,7 +1,7 @@
 import type { GameMode, LapResult } from '../types';
 
-export const BEST_LAP_STORAGE_KEY = 'axlr8_best_lap_ms';
-export const BEST_SPLITS_STORAGE_KEY = 'axlr8_best_splits';
+export const BEST_LAP_STORAGE_KEY = 'axlr8_best_lap_ms_v2';
+export const BEST_SPLITS_STORAGE_KEY = 'axlr8_best_splits_v2';
 const INTRO_SEEN_SESSION_KEY = 'axlr8_intro_seen';
 
 export const INTRO_DURATION_MS = 2000;

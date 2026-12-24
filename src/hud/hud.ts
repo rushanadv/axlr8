@@ -1,3 +1,4 @@
+import { CAR_SPECS } from '../car/specs';
 import type { CarInput, CarState, CheckpointDef, CityData, GameMode, LapResult, QualityTier } from '../types';
 import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
 import { drawIntroMapOverlay, Minimap } from './minimap';
@@ -6,6 +7,7 @@ import './hud.css';
 
 export interface HudCallbacks {
   onRace: () => void;
+  onSelectCar: (id: string) => void;
   onResume: () => void;
   onRestart: () => void;
   onTitle: () => void;
@@ -57,6 +59,7 @@ export class HudController {
 
   private mode: GameMode = 'title';
   private hudVisible = true;
+  private readonly carButtons = new Map<string, HTMLButtonElement>();
   private toastTimeout: number | null = null;
   private lastCountdownShown: number | null = null;
   private driveHintDismissed = false;
@@ -123,12 +126,36 @@ export class HudController {
     this.titleBestEl.className = 'title-best';
     this.titleBestEl.hidden = true;
 
-    actions.append(raceBtn, this.titleBestEl);
-    titleCenter.append(wordmark, subtitle, actions);
+    const picker = document.createElement('div');
+    picker.className = 'title-cars';
+    picker.setAttribute('role', 'group');
+    picker.setAttribute('aria-label', 'Choose your car');
+    for (const spec of CAR_SPECS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'title-car';
+      const name = document.createElement('span');
+      name.className = 'title-car-name';
+      name.textContent = spec.name;
+      const blurb = document.createElement('span');
+      blurb.className = 'title-car-blurb';
+      blurb.textContent = spec.blurb;
+      btn.append(name, blurb);
+      btn.addEventListener('click', (e) => {
+        this.callbacks.onSelectCar(spec.id);
+        if (e.detail > 0) btn.blur(); // after a mouse or touch pick, Enter starts the race
+      });
+      this.carButtons.set(spec.id, btn);
+      picker.append(btn);
+    }
 
-    const spacer = document.createElement('div');
-    spacer.className = 'title-bottom-spacer';
-    this.titleEl.append(titleTop, titleCenter, spacer);
+    actions.append(raceBtn, this.titleBestEl);
+    titleCenter.append(wordmark, subtitle);
+
+    const titleBottom = document.createElement('div');
+    titleBottom.className = 'title-bottom';
+    titleBottom.append(picker, actions);
+    this.titleEl.append(titleTop, titleCenter, titleBottom);
 
     // 3. Countdown
     this.countdownEl = document.createElement('div');
@@ -598,6 +625,10 @@ export class HudController {
       row.append(name, time, delta);
       this.resultsSplitsEl.append(row);
     }
+  }
+
+  setCar(id: string): void {
+    for (const [key, btn] of this.carButtons) btn.setAttribute('aria-pressed', String(key === id));
   }
 
   setMuted(muted: boolean): void {

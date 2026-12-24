@@ -184,17 +184,17 @@ function buildMBS(
         vec2 cell = vec2(along / 3.9, vLocalPos.y / 3.55);
         vec2 q = fract(cell);
         vec2 fw = fwidth(cell);
-        float detail = 1.0 - smoothstep(0.35, 0.9, max(fw.x, fw.y));
+        float detail = 1.0 - smoothstep(0.15, 0.5, max(fw.x, fw.y));
         float rnd = hash21(floor(cell));
         float slab = mix(0.24, 1.0 - smoothstep(0.20, 0.24 + fw.y, q.y), detail);
         float fin = mix(0.08, smoothstep(0.44 - fw.x, 0.46, abs(q.x - 0.5)), detail);
 
-        vec3 pn = normalize(n + vec3((rnd - 0.5) * 0.02, (fract(rnd * 9.1) - 0.5) * 0.016, 0.0));
+        vec3 pn = normalize(n + vec3((rnd - 0.5) * 0.004, (fract(rnd * 9.1) - 0.5) * 0.004, 0.0) * detail);
         float fres = 0.05 + 0.95 * pow(1.0 - max(dot(v, pn), 0.0), 5.0);
         vec3 r = reflect(-v, pn);
-        vec3 glass = mix(vec3(0.035, 0.045, 0.05), vec3(0.26, 0.24, 0.21) * (0.4 + 0.6 * vis), step(0.62, rnd) * 0.6);
+        vec3 glass = mix(vec3(0.035, 0.045, 0.05), vec3(0.26, 0.24, 0.21) * (0.4 + 0.6 * vis), mix(0.2, step(0.72, rnd) * 0.45, detail));
         glass += cityReflection(r, 0.3) * mix(vec3(0.30, 0.36, 0.38), vec3(1.0), fres);
-        glass += uSunColor * vis * pow(max(dot(r, uSunDir), 0.0), 700.0) * 18.0;
+        glass += uSunColor * vis * pow(max(dot(r, uSunDir), 0.0), 420.0) * 7.0;
         vec3 wall = vec3(0.66, 0.63, 0.57) * (0.88 + 0.2 * texture2D(uNoise, vWorldPos.xy * 0.02).b);
         vec3 solid = daylight(wall, n, v, 0.7, 0.04, vis, 0.95);
         vec3 col = mix(glass, solid, max(slab, fin * 0.8));

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { DAYLIGHT_GLSL, patchDaylight, sunUniforms } from '../world/atmosphere';
-import type { CityData, CityRoad, QualityTier, RoutePoint } from '../types';
+import type { CityData, CityRoad, RoutePoint } from '../types';
 import type { PlanarReflection } from './planarReflection';
+import { buildRacingLine } from '../game/racingLine';
 
 export interface RoadSystem {
   group: THREE.Group;
-  setQuality: (tier: QualityTier) => void;
   update: (carPos?: THREE.Vector3, carYaw?: number) => void;
   dispose: () => void;
 }
@@ -13,27 +13,27 @@ export interface RoadSystem {
 const ROAD_VERT = /* glsl */ `
   attribute vec4 aRoadMeta; // x: isRoute (1/0), y: halfWidth (m), z: curvature (rad/m), w: isBridge (1/0)
 
-  uniform mat4 uReflMatrix;
+  attribute vec3 aLine;     // racing line offset from centre (m), rubber laid down (0..1), marked half-width (m)
 
   varying vec3 vWorldPos;
   varying vec2 vRoadUv;     // x: -1..1 across width, y: arc length s (m)
   varying vec4 vRoadMeta;
-  varying vec4 vReflCoord;
+  varying vec3 vLine;
 
   void main() {
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
     vWorldPos = worldPos.xyz;
     vRoadUv = uv;
     vRoadMeta = aRoadMeta;
-    vReflCoord = uReflMatrix * worldPos;
+    vLine = aLine;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
+    // Streets overlap at junctions: draw them in a fixed order instead of letting them flicker
+    gl_Position.z -= position.y * 4.0e-4 * gl_Position.w;
   }
 `;
 
 const ROAD_FRAG = /* glsl */ `
   ${DAYLIGHT_GLSL}
-  uniform sampler2D uReflMap;
-  uniform float uUsePlanar;
   uniform float uRouteLength;
   uniform vec3 uCarPos;
   uniform float uCarYaw;
@@ -41,122 +41,200 @@ const ROAD_FRAG = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec2 vRoadUv;
   varying vec4 vRoadMeta;
-  varying vec4 vReflCoord;
+  varying vec3 vLine;
 
   float band(float coord, float center, float halfW, float fw) {
     float d = abs(coord - center);
     return 1.0 - smoothstep(halfW - fw, halfW + fw, d);
   }
 
+  float hash12(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+  }
+
+  // A line that repeats every period metres, box-filtered so it fades instead of crawling
+  float joint(float u, float halfW, float period, float fw) {
+    float d = abs(fract(u / period + 0.5) - 0.5) * period;
+    return (1.0 - smoothstep(halfW, halfW + fw, d)) * min(1.0, 2.0 * halfW / fw);
+  }
+
   void main() {
     float isRoute = vRoadMeta.x;
     float halfW = max(vRoadMeta.y, 2.0);
-    float x = vRoadUv.x * halfW;       // metres from the centreline
+    float isBridge = vRoadMeta.w;
+    float x = vRoadUv.x * halfW;       // metres from the centreline, + = right
     float ax = abs(x);
     float s = vRoadUv.y;               // metres along the road
     float xFw = max(fwidth(x), 0.004);
     float sFw = max(fwidth(s), 0.004);
     vec2 wp = vWorldPos.xz;
     vec3 v = normalize(cameraPosition - vWorldPos);
+    float dist = distance(cameraPosition, vWorldPos);
 
     vec4 big = texture2D(uNoise, wp * 0.0093);
     vec4 mid = texture2D(uNoise, wp * 0.083);
     vec4 fine = texture2D(uNoise, wp * 0.71);
-    vec4 grit = texture2D(uNoise, wp * 2.9);
+    vec4 grit = texture2D(uNoise, wp * 0.29);
+    vec4 along = texture2D(uNoise, vec2(x * 0.11, s * 0.0035));   // stretched the way traffic runs
 
-    // Sun-bleached asphalt with aggregate, darker resurfaced panels and polished wheel tracks
-    vec3 albedo = mix(vec3(0.105, 0.102, 0.098), vec3(0.165, 0.158, 0.148), big.a * 0.7 + mid.b * 0.3);
-    float stones = grit.r * 0.6 + fine.r * 0.4;
-    albedo *= 0.62 + 0.76 * stones;
-    float panel = smoothstep(0.60, 0.61, texture2D(uNoise, vec2(floor(s / 23.0) * 0.137, floor((x + halfW) / 3.4) * 0.31)).r);
-    albedo *= 1.0 - 0.20 * panel;
-    float lane = halfW > 6.0 ? halfW / 2.0 : halfW;
+    // Asphalt: pale stones in dark binder, laid in lane-wide strips by the paver
+    float lane = vLine.z > 6.0 ? vLine.z / 2.0 : halfW;
+    float strip = floor((x + halfW) / lane);
+    vec3 albedo = mix(vec3(0.078, 0.078, 0.079), vec3(0.108, 0.105, 0.101), big.a * 0.65 + mid.b * 0.35);
+    albedo *= 0.94 + 0.12 * hash12(vec2(strip, floor(s / 170.0)));
+    float stones = fine.r * 0.55 + grit.r * 0.45;
+    float speck = smoothstep(0.80, 0.97, fine.r) * (1.0 - smoothstep(8.0, 30.0, dist));
+    albedo *= 0.60 + 0.80 * stones;
+    albedo += speck * vec3(0.085, 0.080, 0.072);
+    albedo *= 0.88 + 0.24 * along.b;
+
+    // Paving seams between strips, and a day joint across the road now and then
+    float seam = joint(x + halfW + 0.12, 0.014, lane, xFw) * step(ax, halfW - 1.0);
+    seam = max(seam, joint(s + strip * 17.0, 0.012, 96.0, sFw) * 0.8);
+    albedo *= 1.0 - 0.45 * seam * (0.6 + 0.6 * mid.b);
+
+    // Utility trenches: neat rectangles of newer, darker mix with a sealed edge
+    vec2 cell = vec2(floor(s / 31.0), strip);
+    float h1 = hash12(cell + 3.7);
+    if (h1 > 0.80) {
+      float h2 = hash12(cell + 11.3);
+      float h3 = hash12(cell + 23.9);
+      vec2 c = vec2((strip + 0.5) * lane - halfW + (h2 - 0.5) * lane * 0.35, (cell.x + 0.3 + 0.4 * h3) * 31.0);
+      vec2 d2 = abs(vec2(x, s) - c) - vec2(0.55 + 0.5 * h3, 1.2 + 5.5 * h2);
+      float d = max(d2.x, d2.y);
+      float fw = max(xFw, sFw);
+      albedo *= 1.0 - 0.26 * (1.0 - smoothstep(-fw, fw, d));
+      albedo *= 1.0 - 0.45 * (1.0 - smoothstep(0.018, 0.018 + fw, abs(d)));
+    }
+
+    // Wheel tracks polished by daily traffic
     float inLane = abs(mod(ax, lane) - lane * 0.5);
-    float track = exp(-pow((inLane - 0.80) / 0.34, 2.0));
-    albedo *= 1.0 - 0.17 * track * (0.5 + big.b);
-    float oil = exp(-pow(inLane / 0.45, 2.0)) * smoothstep(0.45, 0.75, texture2D(uNoise, vec2(x * 0.05, s * 0.012)).b);
-    albedo *= 1.0 - 0.22 * oil;
-    // Hairline cracks sealed with tar
-    float crack = abs(texture2D(uNoise, wp * 0.021 + mid.ba * 0.03).b - 0.5);
-    float crackFw = fwidth(crack);
-    float seal = (1.0 - smoothstep(0.003, 0.004 + crackFw, crack)) * smoothstep(0.55, 0.62, big.b) * clamp(0.006 / max(crackFw, 0.001), 0.0, 1.0);
-    albedo = mix(albedo, vec3(0.030), seal * 0.75);
-    float edgeDust = smoothstep(halfW - 1.1, halfW, ax);
-    albedo = mix(albedo, vec3(0.24, 0.21, 0.17), edgeDust * 0.45 * (0.4 + mid.b));
+    float track = exp(-pow((inLane - 0.82) / 0.30, 2.0));
+    albedo *= 1.0 - 0.10 * track * (0.4 + big.b);
+    float rough = 0.88 - 0.10 * track;
 
-    float rough = 0.86 - 0.16 * track - 0.2 * oil;
+    // Rubber laid down on the racing line, heaviest where cars brake and turn
+    float off = x - vLine.x;
+    float tyres = exp(-pow((abs(off) - 0.80) / 0.24, 2.0));
+    float swept = exp(-pow(off / 2.1, 2.0));
+    float streaks = texture2D(uNoise, vec2(off * 0.19, s * 0.0016)).b;
+    float rubber = vLine.y * (0.60 * tyres * smoothstep(0.32, 0.62, streaks) + 0.42 * swept * (0.55 + 0.6 * streaks));
+    // Individual locked-wheel marks
+    vec2 sk = vec2(floor(s / 43.0), 5.0);
+    float k1 = hash12(sk);
+    float k2 = hash12(sk + 7.0);
+    float drift = off + (k1 - 0.5) * 3.2 - (fract(s / 43.0) - 0.5) * (k2 - 0.5) * 2.4;
+    float mark = smoothstep(0.13, 0.08, abs(abs(drift) - 0.78)) * smoothstep(0.08, 0.35, fract(s / 43.0)) * smoothstep(0.78, 0.70, fract(s / 43.0));
+    rubber = max(rubber, mark * step(0.45, k2) * smoothstep(0.35, 0.6, vLine.y) * (0.45 + 0.4 * fine.g));
+    rubber = clamp(rubber, 0.0, 0.85) * isRoute;
+    albedo = mix(albedo, vec3(0.020, 0.020, 0.021), rubber);
+    rough = mix(rough, 0.62, rubber);
 
-    // Paint: Singapore's double yellow kerb lines, white lane dashes
-    vec3 paint = vec3(0.0);
+    // Paint
+    vec3 paint = vec3(0.62, 0.61, 0.58);
     float mask = 0.0;
     if (isRoute > 0.5) {
-      float yellow = max(band(ax, halfW - 0.55, 0.055, xFw), band(ax, halfW - 0.80, 0.055, xFw));
-      paint = vec3(0.62, 0.40, 0.045);
+      // Singapore's double yellow kerb lines
+      float yellow = max(band(ax, halfW - 0.62, 0.05, xFw), band(ax, halfW - 0.84, 0.05, xFw));
+      paint = mix(paint, vec3(0.60, 0.37, 0.035), yellow);
       mask = yellow;
-      float dash = smoothstep(0.0, 0.05, fract(s / 8.0)) * (1.0 - smoothstep(0.38, 0.40, fract(s / 8.0)));
-      float laneLine = band(ax, lane, 0.065, xFw) * dash * step(lane + 1.0, halfW);
-      float centre = band(ax, 0.0, 0.065, xFw) * dash;
-      float white = max(laneLine, centre);
-      paint = mix(paint, vec3(0.66, 0.65, 0.61), white);
+      // 2.75 m lane dashes, 5.5 m gaps
+      float dash = abs(fract(s / 8.25) - 0.5) * 8.25;
+      dash = 1.0 - smoothstep(1.375 - sFw, 1.375 + sFw, dash);
+      float lines = max(band(ax, lane, 0.06, xFw) * step(lane + 1.0, halfW), band(ax, 0.0, 0.06, xFw)) * dash;
+
+      // Straight-ahead arrows in the middle lanes
+      vec2 a = vec2(ax - lane * 0.5, mod(s, 187.0) - 90.0);
+      float shaft = band(a.x, 0.0, 0.085, xFw) * step(0.0, a.y) * step(a.y, 2.7);
+      float head = step(2.6, a.y) * step(a.y, 4.5) * (1.0 - smoothstep(-xFw, xFw, abs(a.x) - 0.40 * (4.5 - a.y) / 1.9));
+      lines = max(lines, max(shaft, head));
+
+      float back = uRouteLength - s;
+      if (back < 62.0 && back > 0.6) {
+        // Staggered grid slots behind the line
+        float col = step(0.0, x);
+        vec2 g = vec2(ax - lane * 0.62, back - 5.0 - col * 4.5);
+        float row = mod(g.y, 9.0);
+        float bar = band(row, 0.06, 0.06, sFw) * step(abs(g.x), 1.25);
+        float legs = band(abs(g.x), 1.25, 0.05, xFw) * step(row, 0.75);
+        lines = max(bar, legs) * step(0.0, g.y);
+      }
+      float white = lines * (1.0 - yellow);
       mask = max(mask, white);
 
-      // Painted red and white kerbing through the tight corners
+      // Red and white kerbing through the tight corners
       float corner = smoothstep(0.0095, 0.016, abs(vRoadMeta.z));
-      float kerb = smoothstep(halfW - 0.46, halfW - 0.44, ax) * corner;
-      vec3 kerbCol = mix(vec3(0.50, 0.035, 0.025), vec3(0.70, 0.69, 0.66), smoothstep(0.5 - sFw, 0.5 + sFw, abs(fract(s / 3.0) - 0.5) * 2.0));
+      float kerb = smoothstep(halfW - 0.50 - xFw, halfW - 0.50, ax) * corner;
+      vec3 kerbCol = mix(vec3(0.46, 0.030, 0.022), vec3(0.66, 0.65, 0.62), smoothstep(0.5 - sFw, 0.5 + sFw, abs(fract(s / 2.4) - 0.5) * 2.0));
+      kerbCol *= 0.80 + 0.35 * mid.b;
       paint = mix(paint, kerbCol, kerb);
       mask = max(mask, kerb);
 
       float sWrap = min(s, max(0.0, uRouteLength - s));
-      if (sWrap < 1.8) {
-        float checker = mod(floor((x + 40.0) / 0.9) + floor(s / 0.9 + 40.0), 2.0);
-        paint = mix(vec3(0.02), vec3(0.72), checker);
+      if (sWrap < 0.6) {
+        float checker = mod(floor((x + 40.0) / 0.4) + floor(s / 0.4 + 40.0), 2.0);
+        paint = mix(vec3(0.03), vec3(0.66), checker);
         mask = 1.0;
       }
     } else {
-      mask = band(ax, 0.0, 0.06, xFw) * step(0.55, fract(s / 9.0)) * 0.8;
-      paint = vec3(0.60, 0.59, 0.55);
+      float dash = abs(fract(s / 9.0) - 0.5) * 9.0;
+      mask = band(ax, 0.0, 0.055, xFw) * (1.0 - smoothstep(1.5 - sFw, 1.5 + sFw, dash));
     }
-    float worn = mask * smoothstep(0.16, 0.42, stones * 0.6 + big.b * 0.5);
-    albedo = mix(albedo, paint * (0.78 + 0.3 * stones), worn * 0.92);
+    // Paint wears off the high stones first, and under the tyres
+    float worn = mask * smoothstep(0.10, 0.34, stones * 0.7 + big.b * 0.35 - 0.10 * track) * (1.0 - rubber * 0.6);
+    albedo = mix(albedo, paint * (0.80 + 0.28 * stones), worn * 0.94);
+    rough = mix(rough, 0.6, worn);
 
-    // A few damp patches left by the dawn shower: darker, smoother, and reflective
-    float damp = isRoute * smoothstep(0.585, 0.66, texture2D(uNoise, wp * 0.0061 + 0.4).a + (mid.b - 0.5) * 0.16 + edgeDust * 0.03);
-    float pool = damp * smoothstep(0.50, 0.62, mid.b * 0.6 + big.b * 0.4 + 0.06 * edgeDust);
-    albedo *= 1.0 - 0.48 * damp;
-    rough = mix(rough, 0.34, damp);
+    // Concrete gutter with iron grates, dust gathering against the kerb
+    float gutter = smoothstep(halfW - 0.36 - xFw, halfW - 0.36 + xFw, ax) * (1.0 - mask);
+    albedo = mix(albedo, vec3(0.20, 0.19, 0.175) * (0.72 + 0.4 * mid.b), gutter * 0.9);
+    vec2 gr = vec2(ax - (halfW - 0.19), mod(s, 14.0) - 7.0);
+    float grate = (1.0 - smoothstep(0.15, 0.15 + xFw, abs(gr.x))) * (1.0 - smoothstep(0.30, 0.30 + sFw, abs(gr.y)));
+    albedo = mix(albedo, vec3(0.035) + 0.05 * joint(gr.y, 0.012, 0.06, sFw), grate * (1.0 - smoothstep(0.0095, 0.012, abs(vRoadMeta.z))));
+    albedo = mix(albedo, vec3(0.17, 0.15, 0.12), smoothstep(halfW - 0.9, halfW - 0.3, ax) * 0.30 * mid.b);
 
-    float near = 1.0 - smoothstep(12.0, 60.0, distance(cameraPosition, vWorldPos));
-    vec3 n = normalize(vec3((grit.r - 0.5) * 0.30 * near, 1.0, (fine.r - 0.5) * 0.30 * near));
-    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), pool));
+    // Manhole covers
+    vec2 mc = vec2(floor(s / 53.0), 2.0);
+    float mh = hash12(mc);
+    vec2 mp = vec2(x - (mh - 0.5) * halfW * 1.1, s - (mc.x + 0.2 + 0.6 * hash12(mc + 5.0)) * 53.0);
+    float ml = length(mp);
+    if (ml < 0.6 && mh > 0.3 && isBridge < 0.5) {
+      float px = max(xFw, sFw);
+      float lid = 1.0 - smoothstep(0.31, 0.31 + px, ml);
+      vec2 stud = abs(fract(mp / 0.055) - 0.5);
+      albedo = mix(albedo, vec3(0.030), 1.0 - smoothstep(0.37, 0.37 + px, ml));
+      albedo = mix(albedo, vec3(0.075, 0.070, 0.064) * (0.7 + 0.8 * step(max(stud.x, stud.y), 0.28)), lid);
+      rough = mix(rough, 0.45, lid);
+    }
+
+    // Steel expansion joints across the bridges
+    float steel = isBridge * joint(s, 0.10, 32.0, sFw);
+    albedo = mix(albedo, vec3(0.055), steel);
+    rough = mix(rough, 0.5, steel);
+
+    // Relief from the stones; the finest scale only near the eye
+    float near = 1.0 - smoothstep(6.0, 40.0, dist);
+    float e = 0.011;
+    vec2 slope = vec2(fine.r - texture2D(uNoise, (wp + vec2(e, 0.0)) * 0.71).r, fine.r - texture2D(uNoise, (wp + vec2(0.0, e)) * 0.71).r);
+    vec3 n = normalize(vec3(slope.x * 0.42 * near, 1.0, slope.y * 0.42 * near));
 
     float vis = sunVisibility(vWorldPos, vec3(0.0, 1.0, 0.0));
-    float ao = 1.0;
+    float ao = mix(1.0, 0.72, smoothstep(halfW - 0.5, halfW, ax));
     vec2 toFrag = wp - uCarPos.xz;
     if (dot(toFrag, toFrag) < 40.0) {
       // Contact shading under the sills and tyres
       vec2 fwd = vec2(-sin(uCarYaw), -cos(uCarYaw));
       vec2 q = abs(vec2(dot(toFrag, vec2(-fwd.y, fwd.x)), dot(toFrag, fwd)));
       vec2 o = max(q - vec2(0.80, 2.02), 0.0);
-      ao = 1.0 - 0.86 * exp(-dot(o, o) * 9.0);
+      ao *= 1.0 - 0.86 * exp(-dot(o, o) * 9.0);
     }
     vec3 col = daylight(albedo, n, v, rough, 0.04, vis, ao);
 
-    float fres = 0.02 + 0.98 * pow(1.0 - max(v.y, 0.0), 5.0);
-    float mirror = fres * mix(damp * 0.32, 0.95, pool);
-    if (mirror > 0.004) {
-      vec3 refl = skyRadiance(reflect(-v, n));
-      if (uUsePlanar > 0.5 && vReflCoord.w > 0.05) {
-        vec2 uv = vReflCoord.xy / vReflCoord.w + n.xz * 0.05;
-        float blur = mix(0.022, 0.002, pool);
-        refl = vec3(0.0);
-        for (int i = 0; i < 5; i++) {
-          refl += texture2D(uReflMap, clamp(uv + vec2(0.0, (float(i) - 2.0) * blur), 0.002, 0.998)).rgb;
-        }
-        refl = min(refl / 5.0, vec3(6.0));
-      }
-      col = mix(col, refl, mirror * ao);
-    }
+    // Dry tarmac still picks up the sky at a low angle, more so where it is polished
+    float graze = pow(1.0 - max(v.y, 0.0), 6.0);
+    col = mix(col, skyRadiance(normalize(vec3(-v.x, max(v.y, 0.04) + 0.10, -v.z))), graze * (0.14 + 0.10 * track + 0.14 * rubber) * ao);
 
     gl_FragColor = vec4(min(max(aerial(col, vWorldPos), 0.0), vec3(20.0)), 1.0);
     #include <tonemapping_fragment>
@@ -164,84 +242,63 @@ const ROAD_FRAG = /* glsl */ `
   }
 `;
 
-/** Build a smooth closed ribbon BufferGeometry from the racing route centerline. */
+const COLUMNS = 8;
+
+/** The circuit as a closed ribbon, split across its width so markings stay smooth through corners. */
 function buildRouteGeometry(route: RoutePoint[], routeLength: number, y: number): THREE.BufferGeometry {
   const n = route.length;
-  const positions = new Float32Array((n + 1) * 2 * 3);
-  const normals = new Float32Array((n + 1) * 2 * 3);
-  const uvs = new Float32Array((n + 1) * 2 * 2);
-  const meta = new Float32Array((n + 1) * 2 * 4);
-  const indices = new Uint32Array(n * 6);
+  const line = buildRacingLine(route);
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const meta: number[] = [];
+  const lines: number[] = [];
+  const indices: number[] = [];
+  const row = COLUMNS + 1;
+
+  const rubberAt = (i: number) => {
+    let sum = 0;
+    for (let k = -2; k <= 2; k++) {
+      const a = (i + k + n) % n;
+      const b = (a + 1) % n;
+      const ds = Math.max(1, Math.hypot(line.x[b] - line.x[a], line.z[b] - line.z[a]));
+      const braking = Math.max(0, (line.speed[a] ** 2 - line.speed[b] ** 2) / (2 * ds)) / 9.3;
+      const turning = Math.max(0, (48 - line.speed[a]) / 30);
+      sum += Math.min(1, 0.22 + braking * 0.6 + turning * 0.7);
+    }
+    return sum / 5;
+  };
 
   for (let i = 0; i <= n; i++) {
     const pt = route[i % n];
     const s = i === n ? routeLength : pt.s;
     const hw = Math.max(pt.halfWidth, 8.0);
-
-    // Right vector matching src/types.ts: forward (tx, tz) -> right (-tz, tx).
-    const rx = -pt.tz;
-    const rz = pt.tx;
-
-    const lx = pt.x - rx * hw;
-    const lz = pt.z - rz * hw;
-    const rxp = pt.x + rx * hw;
-    const rzp = pt.z + rz * hw;
-
-    const vBase = i * 2;
-    const pIdx = vBase * 3;
-    positions[pIdx + 0] = lx;
-    positions[pIdx + 1] = y;
-    positions[pIdx + 2] = lz;
-    positions[pIdx + 3] = rxp;
-    positions[pIdx + 4] = y;
-    positions[pIdx + 5] = rzp;
-
-    normals[pIdx + 0] = 0;
-    normals[pIdx + 1] = 1;
-    normals[pIdx + 2] = 0;
-    normals[pIdx + 3] = 0;
-    normals[pIdx + 4] = 1;
-    normals[pIdx + 5] = 0;
-
-    const uvIdx = vBase * 2;
-    uvs[uvIdx + 0] = -1;
-    uvs[uvIdx + 1] = s;
-    uvs[uvIdx + 2] = 1;
-    uvs[uvIdx + 3] = s;
-
-    const mIdx = vBase * 4;
-    const isBridge = pt.bridge ? 1 : 0;
-    meta[mIdx + 0] = 1;
-    meta[mIdx + 1] = hw;
-    meta[mIdx + 2] = pt.curvature;
-    meta[mIdx + 3] = isBridge;
-    meta[mIdx + 4] = 1;
-    meta[mIdx + 5] = hw;
-    meta[mIdx + 6] = pt.curvature;
-    meta[mIdx + 7] = isBridge;
-
-    if (i < n) {
-      const l0 = vBase;
-      const r0 = vBase + 1;
-      const l1 = vBase + 2;
-      const r1 = vBase + 3;
-      const iIdx = i * 6;
-      // CCW winding facing +Y: (right) x (forward) = +Y.
-      indices[iIdx + 0] = l0;
-      indices[iIdx + 1] = r0;
-      indices[iIdx + 2] = r1;
-      indices[iIdx + 3] = l0;
-      indices[iIdx + 4] = r1;
-      indices[iIdx + 5] = l1;
+    const rubber = rubberAt(i % n);
+    // Lane lines ease between widths instead of stepping wherever the street gets wider
+    let marked = 0;
+    for (let k = -14; k <= 14; k++) marked += Math.max(route[(i + k + n) % n].halfWidth, 8) / 29;
+    for (let c = 0; c <= COLUMNS; c++) {
+      const across = (c / COLUMNS) * 2 - 1;
+      // Right vector matching src/types.ts: forward (tx, tz) -> right (-tz, tx).
+      positions.push(pt.x - pt.tz * hw * across, y, pt.z + pt.tx * hw * across);
+      normals.push(0, 1, 0);
+      uvs.push(across, s);
+      meta.push(1, hw, pt.curvature, pt.bridge ? 1 : 0);
+      lines.push(line.offset[i % n], rubber, marked);
+      if (i < n && c < COLUMNS) {
+        const a = i * row + c;
+        indices.push(a, a + 1, a + row + 1, a, a + row + 1, a + row);
+      }
     }
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setAttribute('aRoadMeta', new THREE.BufferAttribute(meta, 4));
-  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aRoadMeta', new THREE.Float32BufferAttribute(meta, 4));
+  geo.setAttribute('aLine', new THREE.Float32BufferAttribute(lines, 3));
+  geo.setIndex(indices);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -325,14 +382,15 @@ function buildBridgeSkirtGeometry(route: RoutePoint[], topY: number, bottomY: nu
 }
 
 /** Merge all secondary drivable (non-route, non-elevated) road polylines into one draw call. */
-function buildSecondaryRoadsGeometry(roads: CityRoad[], y: number): THREE.BufferGeometry | null {
+function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number): THREE.BufferGeometry | null {
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
   const meta: number[] = [];
   const indices: number[] = [];
 
-  for (const road of roads) {
+  for (const [index, road] of roads.entries()) {
+    const y = baseY + (index % 24) * 0.0007;
     const pts = road.points;
     const count = Math.floor(pts.length / 2);
     if (count < 2) continue;
@@ -422,6 +480,7 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], y: number): THREE.Buffer
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('aRoadMeta', new THREE.Float32BufferAttribute(meta, 4));
+  geo.setAttribute('aLine', new THREE.Float32BufferAttribute(new Float32Array(positions.length), 3));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
   return geo;
@@ -436,9 +495,6 @@ export function buildRoadSystem(
 
   const sharedUniforms: Record<string, THREE.IUniform> = {
     ...sunUniforms,
-    uReflMap: { value: null },
-    uReflMatrix: { value: reflection.reflectionMatrix },
-    uUsePlanar: { value: reflection.enabled ? 1.0 : 0.0 },
     uRouteLength: { value: Math.max(data.routeLength, 1) },
     uCarPos: { value: new THREE.Vector3(0, -100, 0) },
     uCarYaw: { value: 0 },
@@ -454,30 +510,14 @@ export function buildRoadSystem(
     polygonOffsetUnits: -1,
   });
 
-  const routeMaterial = material;
-  // Construct separately instead of material.clone() and assign uReflMap after construction
-  // so UniformsUtils.cloneUniforms never tries to clone a WebGLRenderTarget texture.
-  const secondaryMat = new THREE.ShaderMaterial({
-    name: 'SecondaryRoadShaderMaterial',
-    uniforms: { uReflMap: { value: null } },
-    vertexShader: ROAD_VERT,
-    fragmentShader: ROAD_FRAG,
-    polygonOffset: true,
-    polygonOffsetFactor: -0.5,
-    polygonOffsetUnits: -0.5,
-  });
-  material.uniforms = sharedUniforms;
-  secondaryMat.uniforms = sharedUniforms;
-  sharedUniforms.uReflMap.value = reflection.texture;
-
   const geos: THREE.BufferGeometry[] = [];
-  const mats: THREE.Material[] = [material, secondaryMat];
+  const mats: THREE.Material[] = [material];
   const hiddenRefs: THREE.Object3D[] = [];
 
   if (data.route.length >= 3) {
     const routeGeo = buildRouteGeometry(data.route, data.routeLength, 0.035);
     geos.push(routeGeo);
-    const routeMesh = new THREE.Mesh(routeGeo, routeMaterial);
+    const routeMesh = new THREE.Mesh(routeGeo, material);
     routeMesh.name = 'MainRouteAsphalt';
     routeMesh.matrixAutoUpdate = false;
     routeMesh.updateMatrix();
@@ -503,10 +543,10 @@ export function buildRoadSystem(
   }
 
   const secondaryRoads = data.roads.filter((r) => r.drivable && !r.isRoute && !r.elevated);
-  const secondaryGeo = buildSecondaryRoadsGeometry(secondaryRoads, 0.015);
+  const secondaryGeo = buildSecondaryRoadsGeometry(secondaryRoads, 0.01);
   if (secondaryGeo) {
     geos.push(secondaryGeo);
-    const secMesh = new THREE.Mesh(secondaryGeo, secondaryMat);
+    const secMesh = new THREE.Mesh(secondaryGeo, material);
     secMesh.name = 'SecondaryRoads';
     secMesh.matrixAutoUpdate = false;
     secMesh.updateMatrix();
@@ -518,12 +558,7 @@ export function buildRoadSystem(
   // Hide flat road surfaces during the planar reflection pass so nothing below y = 0 blocks mirror camera.
   reflection.addHidden(...hiddenRefs);
 
-  const setQuality = (tier: QualityTier) => {
-    sharedUniforms.uUsePlanar.value = tier === 'high' && reflection.enabled ? 1 : 0;
-  };
-
   const update = (carPos?: THREE.Vector3, carYaw?: number) => {
-    sharedUniforms.uUsePlanar.value = reflection.enabled ? 1 : 0;
     if (carPos) (sharedUniforms.uCarPos.value as THREE.Vector3).copy(carPos);
     if (carYaw !== undefined) sharedUniforms.uCarYaw.value = carYaw;
   };
@@ -534,5 +569,5 @@ export function buildRoadSystem(
     for (const m of mats) m.dispose();
   };
 
-  return { group, setQuality, update, dispose };
+  return { group, update, dispose };
 }

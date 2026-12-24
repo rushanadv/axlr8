@@ -169,7 +169,7 @@ export const DAYLIGHT_GLSL = /* glsl */ `
   }
 
   vec3 skyIrradiance(vec3 n) {
-    vec3 up = vec3(0.40, 0.54, 0.78);
+    vec3 up = vec3(0.45, 0.54, 0.68);
     vec3 side = vec3(0.40, 0.44, 0.50);
     vec3 ground = vec3(0.30, 0.25, 0.20);
     vec3 a = n.y > 0.0 ? mix(side, up, n.y) : mix(side, ground, -n.y);
@@ -199,7 +199,7 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     vec3 sky = skyWithClouds(normalize(vec3(r.x, abs(r.y) + 0.02, r.z)));
     float toSun = max(dot(normalize(vec3(r.x, 0.0, r.z) + 1e-4), -normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0);
     vec3 blocks = mix(vec3(0.15, 0.18, 0.23), vec3(0.55, 0.44, 0.33), toSun);
-    blocks *= 0.75 + 0.5 * texture2D(uNoise, vec2(az * 2.2, r.y * 2.0 + seed)).r;
+    blocks *= 0.75 + 0.5 * texture2D(uNoise, vec2(az * 0.6, r.y * 0.4 + seed)).b;
     return mix(blocks, sky, smoothstep(line - 0.02, line + 0.02, r.y));
   }
 `;

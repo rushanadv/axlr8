@@ -6,10 +6,12 @@ import { buildCityMeshes } from './world/cityMesh';
 import { buildLandmarks } from './world/landmarks';
 import { buildProps } from './world/props';
 import { buildSkyAndEnv } from './world/skyAndEnv';
-import { LAYER_MAIN_ONLY, buildVegetation, createLeafAtlas } from './world/vegetation';
+import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, buildVegetation, createLeafAtlas } from './world/vegetation';
 import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, patchDaylight } from './world/atmosphere';
-import { createCarModel } from './car/carModel';
+import { createCarModel, type CarModelHandle } from './car/carModel';
 import { SpatialGrid } from './car/spatialGrid';
+import { buildRacingLine } from './game/racingLine';
+import { CAR_SPECS } from './car/specs';
 import { CarPhysics } from './car/physics';
 import { ChaseCamera } from './car/camera';
 import { PlanarReflection } from './fx/planarReflection';
@@ -29,6 +31,7 @@ declare global {
       clearCameraOverride: () => void;
       setQuality: (tier: QualityTier) => void;
       startRace: () => void;
+      selectCar: (id: string) => void;
       setCarPose: (x: number, z: number, yaw: number, speedKmh?: number) => void;
       teleportToRouteIndex: (idx: number, speedKmh?: number) => void;
       setInputOverride: (input: Partial<CarInput> | null) => void;
@@ -131,7 +134,10 @@ function getTitleFlyoverPose(
     // Low dramatic orbit behind/around the parked coupe on Esplanade Bridge
     const k = cycle / 9;
     const ang = carState.yaw + Math.PI * (0.14 - k * 0.28);
-    const dist = 7.4 - k * 0.7;
+    // Portrait screens are narrow: stand further back and aim at the car itself
+    const portrait = window.innerHeight > window.innerWidth;
+    const dist = (7.4 - k * 0.7) * (portrait ? 1.5 : 1);
+    const ahead = portrait ? 1 : 30;
     const h = 1.9 + Math.sin(k * Math.PI) * 0.45;
     return {
       position: [
@@ -139,7 +145,12 @@ function getTitleFlyoverPose(
         h,
         carState.z + Math.cos(ang) * dist,
       ],
-      lookAt: [carState.x + 120 * k * 0.1, 1.15, carState.z + 32],
+      // Aimed low so the car sits above the car picker
+      lookAt: [
+        carState.x - Math.sin(carState.yaw) * ahead,
+        2.1 - (dist + ahead) * 0.18,
+        carState.z - Math.cos(carState.yaw) * ahead,
+      ],
       fov: 54,
     };
   } else if (cycle < 18) {
@@ -169,6 +180,14 @@ function getTitleFlyoverPose(
       lookAt: [-340, 82, 180],
       fov: 56,
     };
+  }
+}
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null; // storage can be blocked
   }
 }
 
@@ -217,6 +236,7 @@ async function boot(): Promise<void> {
   scene.add(cityMeshes.group, landBase, vegetation.group, landmarks.group, props.group);
 
   const reflection = new PlanarReflection(renderer, { planeY: 0, scale: 0.5, maxDimension: 960 });
+  reflection.mirrorCamera.layers.enable(LAYER_SECONDARY_VIEWS);
   reflection.setEnabled(quality === 'high');
   // Flat ground at y <= 0 would block the mirrored camera's view up at the skyline
   for (const name of ['parks', 'routeCurbsAndDecks']) {
@@ -238,7 +258,13 @@ async function boot(): Promise<void> {
   // Phase 2+ Car, spatial grid, physics, chase camera
   const spatialGrid = new SpatialGrid(data.buildings, data.barriers);
   const carPhysics = new CarPhysics(data, spatialGrid);
-  const carModel = createCarModel(renderer);
+  const racingLine = buildRacingLine(data.route);
+  let car = CAR_SPECS.find((c) => c.id === readStored('axlr8.car')) ?? CAR_SPECS[0];
+  carPhysics.setSpec(car);
+  const carModels = new Map<string, CarModelHandle>();
+  let carModel = createCarModel(renderer, car.id);
+  carModels.set(car.id, carModel);
+  let titleStart = 0; // the title flyover opens on the car, and returns to it when you pick another
   const chaseCamera = new ChaseCamera(camera, spatialGrid);
   chaseCamera.setReducedMotion(reducedMotion);
 
@@ -256,7 +282,7 @@ async function boot(): Promise<void> {
     scene.add(checkpoints.group);
   }
 
-  const sound = new SoundEngine();
+  const sound = new SoundEngine(car);
   let hud: HudController | null = null;
   let flow: GameFlow | null = null;
 
@@ -266,7 +292,6 @@ async function boot(): Promise<void> {
   let cameraOverride: { pos: [number, number, number]; lookAt: [number, number, number]; fov: number } | null = null;
   let lastCarX = 0;
   let lastCarZ = 0;
-  let lastBoostState = false;
   let prevBestSplits: number[] | null = null;
 
   // Frame metrics & adaptive quality fallback
@@ -303,11 +328,35 @@ async function boot(): Promise<void> {
     quality = next;
     applyPixelRatio();
     reflection?.setEnabled(quality === 'high');
-    road.setQuality(quality);
     bayWater?.setQuality(quality);
     postFx?.setQuality(quality);
     hud?.setQuality(quality);
     lowFpsTimer = 0;
+  }
+
+  function selectCar(id: string): void {
+    const next = CAR_SPECS.find((c) => c.id === id);
+    if (!next || flow?.getMode() !== 'title') return;
+    titleStart = elapsed;
+    if (next === car) return;
+    car = next;
+    try {
+      localStorage.setItem('axlr8.car', id);
+    } catch {
+      // Not remembered next time; the choice still applies now
+    }
+    carModel.group.visible = false;
+    let model = carModels.get(id);
+    if (!model) {
+      model = createCarModel(renderer, next.id);
+      carModels.set(id, model);
+      scene.add(model.group);
+    }
+    carModel = model;
+    carModel.group.visible = true;
+    carPhysics.setSpec(car);
+    sound.setCar(car);
+    hud?.setCar(id);
   }
 
   function startNewRace(): void {
@@ -317,7 +366,6 @@ async function boot(): Promise<void> {
     const s = carPhysics.getState();
     lastCarX = s.x;
     lastCarZ = s.z;
-    lastBoostState = false;
     chaseCamera.snapToState(s);
     prevBestSplits = flow.getBestSplits();
     flow.startRace();
@@ -353,6 +401,7 @@ async function boot(): Promise<void> {
     });
 
     hud = new HudController(uiRoot, data, {
+      onSelectCar: selectCar,
       onRace: () => {
         sound?.unlock();
         startNewRace();
@@ -397,6 +446,7 @@ async function boot(): Promise<void> {
     });
     hud.setQuality(quality);
     hud.setMuted(false);
+    hud.setCar(car.id);
 
     if (carPhysics) {
       const s = carPhysics.getState();
@@ -421,6 +471,8 @@ async function boot(): Promise<void> {
   // Input listeners
   const onKeyDown = (e: KeyboardEvent) => {
     const code = e.code;
+    // A focused button handles its own Enter and Space
+    if ((code === 'Enter' || code === 'Space') && e.target instanceof HTMLButtonElement && flow?.getMode() !== 'racing') return;
     if (
       code === 'ArrowUp' || code === 'ArrowDown' ||
       code === 'ArrowLeft' || code === 'ArrowRight' ||
@@ -444,6 +496,11 @@ async function boot(): Promise<void> {
       }
       if (m === 'title' && (code === 'Enter' || code === 'Space')) {
         startNewRace();
+        return;
+      }
+      if (m === 'title' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
+        const step = code === 'ArrowRight' ? 1 : CAR_SPECS.length - 1;
+        selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + step) % CAR_SPECS.length].id);
         return;
       }
       if (m === 'results' && (code === 'Enter' || code === 'Space' || code === 'KeyR')) {
@@ -513,28 +570,20 @@ async function boot(): Promise<void> {
         bestIdx = i;
       }
     }
-    const lookPts = Math.min(8, Math.max(3, Math.floor(2 + s.speedAbs * 0.1)));
-    const target = route[(bestIdx + lookPts) % route.length];
-    const desiredYaw = Math.atan2(-(target.x - s.x), -(target.z - s.z));
-    let err = desiredYaw - s.yaw;
+    const n = route.length;
+    const ahead = Math.max(1, Math.round((5 + s.speedAbs * 0.34) / 8));
+    const t = (bestIdx + ahead) % n;
+    let err = Math.atan2(-(racingLine.x[t] - s.x), -(racingLine.z[t] - s.z)) - s.yaw;
     while (err > Math.PI) err -= Math.PI * 2;
     while (err < -Math.PI) err += Math.PI * 2;
-
-    // Look ahead for sharp corner speed modulation
-    let maxCurv = 0;
-    for (let k = 2; k <= 12; k++) {
-      const c = Math.abs(route[(bestIdx + k) % route.length].curvature);
-      if (c > maxCurv) maxCurv = c;
-    }
-    const targetSpeed = maxCurv > 0.025 ? 24 : maxCurv > 0.015 ? 36 : 64;
-    const tooFast = s.speedAbs > targetSpeed + 3;
-
+    const here = (bestIdx + 1) % n;
+    const over = s.speedAbs - racingLine.speed[here] * 0.95;
     return {
-      throttle: tooFast ? 0.1 : 1,
-      brake: tooFast ? 0.65 : 0,
-      steer: Math.max(-1, Math.min(1, err * 2.2)),
+      throttle: over > 0.5 ? 0 : over > -1.5 ? 0.45 : 1,
+      brake: over > 1.2 ? Math.min(1, over * 0.3) : 0,
+      steer: Math.max(-1, Math.min(1, err * 5 - s.angularVel * 0.25)),
       handbrake: false,
-      boost: maxCurv < 0.008 && s.boost > 20 && s.speedAbs > 32,
+      boost: false,
     };
   }
 
@@ -591,10 +640,6 @@ async function boot(): Promise<void> {
         lastCarX = curr.x;
         lastCarZ = curr.z;
       }
-      if (curr.boosting && !lastBoostState && active) {
-        sound?.playBoost();
-      }
-      lastBoostState = curr.boosting;
 
       if (checkpoints && active && !stepRes.autoReset) {
         const hit = checkpoints.checkCross(lastCarX, lastCarZ, curr.x, curr.z);
@@ -660,6 +705,7 @@ async function boot(): Promise<void> {
     },
     setQuality: (tier) => applyQuality(tier),
     startRace: () => startNewRace(),
+    selectCar,
     setCarPose: (x, z, yaw, speedKmh = 0) => {
       if (!carPhysics) return;
       const s = carPhysics.getState();
@@ -770,7 +816,7 @@ async function boot(): Promise<void> {
       camera.updateProjectionMatrix();
       camera.lookAt(...cameraOverride.lookAt);
     } else if (interpState && (mode === 'title' || mode === 'intro' || mode === 'results')) {
-      const pose = getTitleFlyoverPose(elapsed, data, interpState);
+      const pose = getTitleFlyoverPose(elapsed - titleStart, data, interpState);
       chaseCamera.setFlyover(pose);
     } else if (interpState) {
       chaseCamera.update(interpState, dt, elapsed);
@@ -779,7 +825,7 @@ async function boot(): Promise<void> {
     // Update animated world systems
     skyEnv.skyMesh.position.copy(camera.position);
     skyEnv.skyMesh.updateMatrix();
-    vegetation.update(elapsed);
+    vegetation.update(elapsed, camera.position);
     landmarks.update(elapsed);
     checkpoints?.update(elapsed);
 
@@ -795,7 +841,7 @@ async function boot(): Promise<void> {
     );
 
     if (sound && interpState && flow) {
-      sound.update(interpState, flow.getMode(), dt);
+      sound.update(interpState, input.throttle, flow.getMode(), dt);
     }
 
     if (hud && flow && interpState && (mode === 'countdown' || mode === 'racing')) {
@@ -835,7 +881,7 @@ async function boot(): Promise<void> {
     sunShadows.dispose();
     reflection?.dispose();
     postFx?.dispose();
-    carModel?.dispose();
+    for (const model of carModels.values()) model.dispose();
     checkpoints?.dispose();
     hud?.dispose();
     sound?.dispose();
