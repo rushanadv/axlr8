@@ -1,6 +1,7 @@
 import type { CarInput, CarState, CheckpointDef, CityData } from '../types';
 import { SpatialGrid, isInWater } from './spatialGrid';
 import { CAR_SPECS, type CarSpec } from './specs';
+import { ROAD, SURFACES, SurfaceMap } from './surface';
 
 export const FIXED_DT = 1 / 120;
 
@@ -16,7 +17,14 @@ const WHEELBASE = CG_FRONT + CG_REAR;
 const CG_HEIGHT = 0.42;
 const YAW_INERTIA = 1.75;      // radius of gyration squared (m^2)
 const SLIP_PEAK = 0.125;       // slip angle of peak grip, about 7 degrees
-const SHIFT_TIME = 0.16;
+const SLIP_RATIO_PEAK = 0.11;  // wheelspin or lock-up fraction of peak grip
+const HALF_TRACK = 0.8;
+const PITCH_INERTIA = 1.6;     // radii of gyration squared (m^2)
+const ROLL_INERTIA = 0.36;
+const WHEEL_MASS = 0.02;       // rotating inertia of one wheel as a share of the car's mass
+const ENGINE_MASS = 0.07;
+/** Longest frame that is still simulated in full. Longer ones only happen after the tab was hidden. */
+const MAX_FRAME = 0.25;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -36,9 +44,9 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + wrapAngle(b - a) * t;
 }
 
-/** Tyre side force, normalised: rises to 1 at SLIP_PEAK, then falls away gently as the tyre slides. */
+/** Tyre force, normalised: rises to 1 at its peak slip, then falls away gently as the tyre slides. */
 function tyreCurve(slip: number): number {
-  return Math.sin(1.38 * Math.atan(2.16 * (slip / SLIP_PEAK)));
+  return Math.sin(1.38 * Math.atan(2.16 * slip));
 }
 
 function createInitialState(): CarState {
@@ -56,13 +64,14 @@ function createInitialState(): CarState {
     lateralSpeed: 0,
     slipAngle: 0,
     steerAngle: 0,
-    wheelSpin: 0,
+    wheelSpin: [0, 0, 0, 0],
+    wheelSlip: [0, 0, 0, 0],
+    wheelLift: [0, 0, 0, 0],
+    heave: 0,
+    surface: ROAD,
     gear: 1,
     rpm: 0.14,
     drifting: false,
-    driftCharge: 0,
-    boost: 50,
-    boosting: false,
     braking: false,
     reversing: false,
     pitch: 0,
@@ -70,7 +79,7 @@ function createInitialState(): CarState {
     collided: 0,
     stuckTimer: 0,
     checkpointIndex: 0,
-    streetName: 'Esplanade Drive',
+    streetName: '',
   };
 }
 
@@ -88,13 +97,16 @@ function copyState(dst: CarState, src: CarState): void {
   dst.lateralSpeed = src.lateralSpeed;
   dst.slipAngle = src.slipAngle;
   dst.steerAngle = src.steerAngle;
-  dst.wheelSpin = src.wheelSpin;
+  for (let i = 0; i < 4; i++) {
+    dst.wheelSpin[i] = src.wheelSpin[i];
+    dst.wheelSlip[i] = src.wheelSlip[i];
+    dst.wheelLift[i] = src.wheelLift[i];
+  }
+  dst.heave = src.heave;
+  dst.surface = src.surface;
   dst.gear = src.gear;
   dst.rpm = src.rpm;
   dst.drifting = src.drifting;
-  dst.driftCharge = src.driftCharge;
-  dst.boost = src.boost;
-  dst.boosting = src.boosting;
   dst.braking = src.braking;
   dst.reversing = src.reversing;
   dst.pitch = src.pitch;
@@ -113,8 +125,9 @@ export interface PhysicsStepResult {
 }
 
 /**
- * Fixed 120 Hz arcade vehicle physics with drift/boost economy, dual-circle sliding wall collision,
- * stuck/water auto-reset, and smooth prev/curr interpolation.
+ * Fixed 120 Hz four-wheel car: every tyre has its own load, spin, slip and surface, the body rides on
+ * springs, and an engine with a torque curve drives through a gearbox and a limited-slip differential.
+ * Assists sit on top (traction control, anti-lock, castor, spin control), then wall collisions and resets.
  */
 export class CarPhysics {
   private readonly cityData: CityData;
@@ -129,9 +142,16 @@ export class CarPhysics {
   private shiftTimer = 0;
   private steerInput = 0;
   private slideTime = 0;
-  private longAccel = 0;
+  /** Speed of each tyre's tread (m/s): equals ground speed when rolling, more when spinning, less when locking. */
+  private readonly tread = [0, 0, 0, 0];
+  private readonly ground = [0, 0, 0, 0];
+  private readonly load = [0, 0, 0, 0];
+  private readonly wheelGrip = [1, 1, 1, 1];
+  private heaveVel = 0;
   private pitchVel = 0;
   private rollVel = 0;
+  private spool = 0;
+  private readonly surfaces: SurfaceMap;
   private streetQueryCooldown = 0;
   private lastCheckpoint: CheckpointDef | null = null;
   private framePeakCollision = 0;
@@ -139,12 +159,13 @@ export class CarPhysics {
   constructor(cityData: CityData, spatialGrid?: SpatialGrid) {
     this.cityData = cityData;
     this.grid = spatialGrid ?? new SpatialGrid(cityData.buildings, cityData.barriers);
+    this.surfaces = new SurfaceMap(cityData);
     this.prevState = createInitialState();
     this.currState = createInitialState();
     this.interpState = createInitialState();
 
     if (cityData.checkpoints.length > 0) {
-      this.resetToCheckpoint(cityData.checkpoints[0], 50);
+      this.resetToCheckpoint(cityData.checkpoints[0]);
     }
   }
 
@@ -179,13 +200,16 @@ export class CarPhysics {
     o.lateralSpeed = lerp(p.lateralSpeed, c.lateralSpeed, alpha);
     o.slipAngle = lerp(p.slipAngle, c.slipAngle, alpha);
     o.steerAngle = lerp(p.steerAngle, c.steerAngle, alpha);
-    o.wheelSpin = lerp(p.wheelSpin, c.wheelSpin, alpha);
+    for (let i = 0; i < 4; i++) {
+      o.wheelSpin[i] = lerp(p.wheelSpin[i], c.wheelSpin[i], alpha);
+      o.wheelSlip[i] = c.wheelSlip[i];
+      o.wheelLift[i] = lerp(p.wheelLift[i], c.wheelLift[i], alpha);
+    }
+    o.heave = lerp(p.heave, c.heave, alpha);
+    o.surface = c.surface;
     o.gear = c.gear;
     o.rpm = lerp(p.rpm, c.rpm, alpha);
     o.drifting = c.drifting;
-    o.driftCharge = lerp(p.driftCharge, c.driftCharge, alpha);
-    o.boost = lerp(p.boost, c.boost, alpha);
-    o.boosting = c.boosting;
     o.braking = c.braking;
     o.reversing = c.reversing;
     o.pitch = lerp(p.pitch, c.pitch, alpha);
@@ -197,15 +221,32 @@ export class CarPhysics {
     return o;
   }
 
+  /** Puts the car somewhere at a given speed, already rolling in the right gear. */
+  public place(x: number, z: number, yaw: number, speed: number): void {
+    const s = this.currState;
+    s.x = x;
+    s.z = z;
+    s.yaw = yaw;
+    s.vx = -Math.sin(yaw) * speed;
+    s.vz = -Math.cos(yaw) * speed;
+    s.angularVel = 0;
+    s.speed = s.speedAbs = speed;
+    s.speedKmh = speed * 3.6;
+    this.tread.fill(speed);
+    this.gear = 1;
+    while (this.gear < this.spec.gears.length && this.spec.gears[this.gear - 1] * 0.9 < speed) this.gear++;
+    s.gear = this.gear;
+    copyState(this.prevState, s);
+  }
+
   public setLastCheckpoint(cp: CheckpointDef): void {
     this.lastCheckpoint = cp;
     this.currState.checkpointIndex = cp.index;
   }
 
-  public resetToCheckpoint(cp: CheckpointDef, boostLevel?: number): void {
+  public resetToCheckpoint(cp: CheckpointDef): void {
     this.lastCheckpoint = cp;
     const s = this.currState;
-    const boostKeep = boostLevel !== undefined ? clamp(boostLevel, 0, 100) : Math.max(s.boost, 25);
 
     s.x = cp.x;
     s.z = cp.z;
@@ -223,9 +264,10 @@ export class CarPhysics {
     s.gear = 1;
     s.rpm = 0.14;
     s.drifting = false;
-    s.driftCharge = 0;
-    s.boost = boostKeep;
-    s.boosting = false;
+    s.heave = 0;
+    s.surface = ROAD;
+    s.wheelSlip.fill(0);
+    s.wheelLift.fill(0);
     s.braking = false;
     s.reversing = false;
     s.pitch = 0;
@@ -239,7 +281,10 @@ export class CarPhysics {
     this.shiftTimer = 0;
     this.steerInput = 0;
     this.slideTime = 0;
-    this.longAccel = 0;
+    this.tread.fill(0);
+    this.ground.fill(0);
+    this.heaveVel = 0;
+    this.spool = 0;
     this.pitchVel = 0;
     this.rollVel = 0;
     this.accumulator = 0;
@@ -255,20 +300,19 @@ export class CarPhysics {
    * Pass active=false during countdown/pause/title so car stays parked while still keeping clean state.
    */
   public update(dt: number, input: CarInput, active = true): PhysicsStepResult {
-    const clampedDt = clamp(dt, 0, 0.05);
+    const clampedDt = clamp(dt, 0, MAX_FRAME);
     this.framePeakCollision = 0;
 
     if (!active) {
       copyState(this.prevState, this.currState);
       this.currState.collided = 0;
-      this.currState.driftCharge = 0;
-      this.currState.boosting = false;
       this.currState.drifting = false;
       this.currState.braking = input.brake > 0.1;
       // Gently settle suspension pitch/roll
       const settle = 1 - Math.exp(-8 * clampedDt);
       this.currState.pitch = lerp(this.currState.pitch, 0, settle);
       this.currState.roll = lerp(this.currState.roll, 0, settle);
+      this.currState.heave = lerp(this.currState.heave, 0, settle);
       this.currState.steerAngle = lerp(this.currState.steerAngle, input.steer * 0.42, settle);
       // Let the driver rev against the clutch on the grid
       this.currState.rpm = lerp(this.currState.rpm, 0.13 + input.throttle * 0.62, 1 - Math.exp(-6 * clampedDt));
@@ -279,9 +323,8 @@ export class CarPhysics {
     this.accumulator += clampedDt;
     let autoReset = false;
     let autoResetReason: 'water' | 'stuck' | null = null;
-    let substeps = 0;
 
-    while (this.accumulator >= FIXED_DT && substeps < 8) {
+    while (this.accumulator >= FIXED_DT) {
       copyState(this.prevState, this.currState);
       const res = this.stepFixed(input);
       if (res.collided > this.framePeakCollision) {
@@ -294,11 +337,6 @@ export class CarPhysics {
         break;
       }
       this.accumulator -= FIXED_DT;
-      substeps++;
-    }
-
-    if (substeps === 8) {
-      this.accumulator = 0;
     }
 
     return {
@@ -359,81 +397,167 @@ export class CarPhysics {
       const upAt = gears[this.gear - 1] * (throttle > 0.4 ? 0.965 : 0.74);
       if (this.shiftTimer === 0 && this.gear < gears.length && u > upAt && !(s.drifting && throttle > 0.4)) {
         this.gear++;
-        this.shiftTimer = SHIFT_TIME;
+        this.shiftTimer = spec.shift;
       } else if (this.shiftTimer === 0 && this.gear > 1 && u < gears[this.gear - 2] * (throttle > 0.4 ? 0.72 : 0.56)) {
         this.gear--;
-        this.shiftTimer = SHIFT_TIME * 0.7;
+        this.shiftTimer = spec.shift * 0.7;
       }
     }
     const gear = this.gear;
 
-    // --- Boost --------------------------------------------------------------
-    s.boosting = Boolean(input.boost) && s.boost > 0.25 && brake < 0.5 && u > -1;
-    if (s.boosting) s.boost = Math.max(0, s.boost - 24 * dt);
+    // --- Tyre loads: each corner is a spring, a damper and its share of an anti-roll bar ---
+    const downforce = spec.aero * speedMag * speedMag * G;
+    const load = this.load;
+    const ground = this.ground;
+    const squash = [0, 0, 0, 0];
+    let roughest = ROAD;
+    let offRoadDrag = 0;
+    for (let i = 0; i < 4; i++) {
+      const ax = i < 2 ? CG_FRONT : -CG_REAR;
+      const sx = i % 2 ? HALF_TRACK : -HALF_TRACK;
+      const px = s.x + fx * ax + rx * sx;
+      const pz = s.z + fz * ax + rz * sx;
+      const kind = this.surfaces.at(px, pz);
+      const surf = SURFACES[kind];
+      if (kind > roughest) roughest = kind;
+      this.wheelGrip[i] = surf.grip;
+      offRoadDrag += surf.drag * 0.25;
+      // Tread rubber rounds off the sharpest bumps
+      const height = surf.bump * Math.sin(px * surf.pitch * 2.1 + 0.7 * Math.sin(pz * surf.pitch)) * Math.sin(pz * surf.pitch * 1.7 + 1.3);
+      const was = ground[i];
+      ground[i] += (height - was) * 0.4;
+      const body = s.heave + s.pitch * ax + s.roll * sx;
+      const bodyVel = this.heaveVel + this.pitchVel * ax + this.rollVel * sx;
+      squash[i] = ground[i] - body;
+      const spring = spec.spring * squash[i] + spec.spring * 0.105 * ((ground[i] - was) / dt - bodyVel);
+      const rest = ((i < 2 ? CG_REAR : CG_FRONT) / WHEELBASE) * G * 0.5;
+      load[i] = rest + spring;
+    }
+    for (const [l, bar] of [[0, spec.barFront], [2, spec.barRear]] as const) {
+      const twist = (squash[l] - squash[l + 1]) * bar;
+      load[l] += twist;
+      load[l + 1] -= twist;
+    }
+    let lift = -G;
+    let pitchPush = 0;
+    let rollPush = 0;
+    for (let i = 0; i < 4; i++) {
+      load[i] = Math.max(0, load[i]);
+      lift += load[i];
+      pitchPush += load[i] * (i < 2 ? CG_FRONT : -CG_REAR);
+      rollPush += load[i] * (i % 2 ? HALF_TRACK : -HALF_TRACK);
+      load[i] += downforce * (i < 2 ? 0.21 : 0.29);
+    }
 
-    // --- Weight on each axle (g), from downforce and acceleration ------------
-    const down = spec.aero * speedMag * speedMag;
-    const shiftG = clamp((this.longAccel / G) * (CG_HEIGHT / WHEELBASE), -0.22, 0.22);
-    const loadF = Math.max(0.15, CG_REAR / WHEELBASE - shiftG + down * 0.42);
-    const loadR = Math.max(0.15, CG_FRONT / WHEELBASE + shiftG + down * 0.58);
-    const capF = spec.gripFront * loadF * G;
-    const capR = spec.gripRear * loadR * G;
+    // --- Engine: torque curve, turbo lag, gear ratio, clutch slip off the line ---
+    const treadSpeed = this.tread;
+    const rearSpeed = (treadSpeed[2] + treadSpeed[3]) / 2;
+    const frontSpeed = (treadSpeed[0] + treadSpeed[1]) / 2;
+    const drivenSpeed = lerp(frontSpeed, rearSpeed, spec.rearDrive >= 1 ? 1 : 0.5);
+    const ratio = gear > 0 ? gears[gear - 1] : V_MAX_REVERSE;
+    const pedal = isReversing ? 0 : throttle;
+    const rev = Math.max(Math.abs(drivenSpeed) / ratio, gear === 1 ? 0.22 + 0.26 * pedal : 0.12);
+    const boostTarget = pedal * clamp((rev - 0.16) / 0.26, 0, 1);
+    this.spool += (boostTarget - this.spool) * (1 - Math.exp(-(boostTarget > this.spool ? 3.4 : 5) * dt));
+    let drive = 0;
+    if (pedal > 0.01 && gear > 0) {
+      const r = clamp(rev, 0, 1) * 8;
+      const k = Math.min(7, Math.floor(r));
+      const torque = lerp(spec.torque[k], spec.torque[k + 1], r - k) * (1 - spec.lag * (1 - this.spool));
+      drive = rev > 1.01 ? 0 : (spec.power * torque * pedal) / (ratio * 0.84);
+      if (this.shiftTimer > 0) drive = 0;
+    } else if (isReversing) {
+      drive = -6.5 * brake * (1 - clamp(-u / V_MAX_REVERSE, 0, 1));
+    } else if (gear > 0 && Math.abs(u) > 1) {
+      drive = -Math.sign(u) * (0.35 + 0.9 * rev) * Math.min(3, 79 / ratio) * 0.5; // engine braking
+    }
 
-    // --- Drive and brakes ----------------------------------------------------
-    let driveF = 0;
-    let driveR = 0;
-    let brakeF = 0;
-    let brakeR = 0;
+    // --- Each tyre: spin, slip in both directions, one shared grip budget ----------
     let isBraking = false;
-    const pedal = s.boosting ? Math.max(throttle, 0.6) : throttle;
-    if (pedal > 0.01 && !isReversing) {
-      const rev = gear > 0 ? clamp(u / gears[gear - 1], 0, 1.02) : 0;
-      // Torque swells through the mid range and tails off at the limiter
-      const pull = gear > 0 ? 0.82 + 0.26 * Math.sin(Math.min(1, rev * 1.12) * Math.PI * 0.62) - 0.14 * rev : 0.8;
-      const power = spec.power * (s.boosting ? 1.42 : 1) * pull;
-      let force = Math.min(power / Math.max(u, 7), (capF + capR) * 1.1) * pedal;
-      if (this.shiftTimer > 0) force *= 0.25;
-      if (u < -1) isBraking = true;
-      driveR = force * spec.rearDrive;
-      driveF = force - driveR;
-      // Traction control: lets the tyre work just past its limit, more so once the driver is holding a slide
-      driveR = Math.min(driveR, capR * (s.drifting ? 0.94 : 0.8));
-      driveF = Math.min(driveF, capF * 0.7);
-    }
-    if (brake > 0.01) {
-      if (isReversing) {
-        driveR -= 6.5 * brake * (1 - clamp(-u / V_MAX_REVERSE, 0, 1));
-      } else {
-        isBraking = true;
-        brakeF = capF * 0.92 * brake; // anti-lock keeps these just short of the limit
-        brakeR = capR * 0.80 * brake;
-      }
-    }
-    if (pedal < 0.05 && brake < 0.05 && Math.abs(u) > 0.3) brakeR += 0.55 + Math.min(1.5, Math.abs(u) * 0.03);
-    if (handbrake) brakeR = Math.max(brakeR, capR * 0.52);
-
-    const dir = u >= 0 ? 1 : -1;
-    const stopping = Math.min(1, Math.abs(u) / 0.8);
-    const longF = driveF - brakeF * dir * stopping;
-    const longR = driveR - brakeR * dir * stopping;
-
-    // --- Side force: each tyre has one budget shared between driving and turning ---
-    const au = Math.max(Math.abs(u), 2.5);
-    const slipF = Math.atan2(v - w * CG_FRONT, au) + steer * dir;
-    const slipR = Math.atan2(v + w * CG_REAR, au);
-    const leftF = Math.sqrt(Math.max(0.2, 1 - (longF / capF) ** 2));
-    const leftR = handbrake && speedMag > 5 ? 0.4 : Math.sqrt(Math.max(0.24, 1 - (longR / capR) ** 2));
-    const sideF = -capF * leftF * tyreCurve(slipF);
-    const sideR = -capR * leftR * tyreCurve(slipR);
-
-    const drag = spec.drag * u * Math.abs(u) + 0.012 * u;
+    if (brake > 0.01 && !isReversing) isBraking = true;
+    if (pedal > 0.01 && u < -1) isBraking = true;
     const cosS = Math.cos(steer);
     const sinS = Math.sin(steer);
-    const accelU = longF * cosS + sideF * sinS + longR - drag;
-    const accelV = sideF * cosS - longF * sinS + sideR;
-    let accelW = (-(sideF * cosS - longF * sinS) * CG_FRONT + sideR * CG_REAR) / YAW_INERTIA;
+    const locked = handbrake && speedMag > 1;
+    let accelU = 0;
+    let accelV = 0;
+    let accelW = 0;
+    let rearSlip = 0;
+    for (let i = 0; i < 4; i++) {
+      const front = i < 2;
+      const ax = front ? CG_FRONT : -CG_REAR;
+      const sx = i % 2 ? HALF_TRACK : -HALF_TRACK;
+      // Ground velocity under this tyre, turned into its own rolling and sideways directions (+yaw is left)
+      const gu = u + w * sx;
+      const gv = v - w * ax;
+      const roll = front ? gu * cosS - gv * sinS : gu;
+      const side = front ? gu * sinS + gv * cosS : gv;
+      const restLoad = ((front ? CG_REAR : CG_FRONT) / WHEELBASE) * G * 0.5;
+      const mu = (front ? spec.gripFront : spec.gripRear) * this.wheelGrip[i] * clamp(1.06 - 0.06 * (load[i] / restLoad), 0.8, 1.04);
+      const cap = Math.max(0.05, mu * load[i]);
+      const ref = Math.max(Math.abs(roll), 3);
+      const sideSlip = Math.atan2(side, Math.max(Math.abs(roll), 2.5)) / SLIP_PEAK;
 
-    // Stability control: damps the rotation only past the angle where a slide would become a spin
+      // Drive torque through the differential
+      const share = (front ? 1 - spec.rearDrive : spec.rearDrive) * 0.5;
+      const other = treadSpeed[i ^ 1];
+      let torque = 0;
+      let inertia = WHEEL_MASS;
+      if (share > 0) {
+        torque = drive * share + (other - treadSpeed[i]) * (front ? 0.5 : 1.8);
+        inertia += (ENGINE_MASS / Math.max(1, Math.abs(gear))) * share;
+      }
+
+      // The tread is solved implicitly, so grip holds firm at any speed without jitter
+      const before = treadSpeed[i];
+      const spinSlip = (before - roll) / ref / SLIP_RATIO_PEAK;
+      const rhoWas = Math.max(0.05, Math.hypot(spinSlip, sideSlip));
+      const hold = (cap * tyreCurve(rhoWas)) / (rhoWas * SLIP_RATIO_PEAK * ref);
+      const give = inertia + dt * hold;
+      let next = (before * inertia + dt * (torque + hold * roll)) / give;
+      let stop = 0;
+      if (isBraking) stop = brake > 0.01 ? cap * 1.5 * brake : cap * pedal;
+      if (locked && !front) stop = cap * 3;
+      if (stop > 0) next = Math.sign(next) * Math.max(0, Math.abs(next) - (dt * stop) / give);
+
+      // Assists: anti-lock and traction control hold the tread near the slip where the tyre works best
+      const dirR = roll >= 0 ? 1 : -1;
+      if (stop > 0 && Math.abs(roll) > 1.5) {
+        const floor = Math.abs(roll) * (locked && !front ? 0.74 : 0.915);
+        if (next * dirR < floor) next = floor * dirR;
+      }
+      if (pedal > 0.01 && share > 0 && roll > -1) {
+        const allow = s.drifting ? lerp(spec.tcSlip, spec.tcSlide, Math.abs(this.steerInput)) : spec.tcSlip;
+        next = Math.min(next, Math.max(roll, 0) + Math.max(gear === 1 ? 0.9 : 0.45, allow * ref));
+      }
+      treadSpeed[i] = next;
+
+      const longSlip = (next - roll) / ref / SLIP_RATIO_PEAK;
+      const rho = Math.hypot(longSlip, sideSlip);
+      const force = rho > 1e-4 ? (cap * tyreCurve(rho)) / rho : 0;
+      const fLong = force * longSlip;
+      const fSide = -force * sideSlip;
+      const bu = front ? fLong * cosS + fSide * sinS : fLong;
+      const bv = front ? -fLong * sinS + fSide * cosS : fSide;
+      accelU += bu;
+      accelV += bv;
+      accelW += (-bv * ax + bu * sx) / YAW_INERTIA;
+      s.wheelSlip[i] = speedMag > 1.5 || Math.abs(next) > 2 ? rho : 0;
+      if (!front) rearSlip += Math.abs(sideSlip) * SLIP_PEAK * 0.5;
+      s.wheelSpin[i] += (next * dt) / WHEEL_RADIUS;
+      s.wheelLift[i] = ground[i] + (load[i] <= 0.01 ? -0.04 : 0);
+    }
+    accelU -= spec.drag * u * Math.abs(u) + (offRoadDrag + 0.12) * clamp(u / 2, -1, 1);
+
+    // --- Body motion on the springs -----------------------------------------
+    this.heaveVel += lift * dt;
+    this.pitchVel += ((pitchPush + accelU * CG_HEIGHT * 1.3) / PITCH_INERTIA) * dt;
+    this.rollVel += ((rollPush + accelV * CG_HEIGHT) / ROLL_INERTIA) * dt;
+    s.heave = clamp(s.heave + this.heaveVel * dt, -0.09, 0.12);
+    s.pitch = clamp(s.pitch + this.pitchVel * dt, -0.08, 0.08);
+    s.roll = clamp(s.roll + this.rollVel * dt, -0.11, 0.11);
+
+    // Spin control: damps the rotation only past the angle where a slide would become a spin
     const bodySlip = speedMag > 3 ? Math.atan2(v, Math.max(Math.abs(u), 2)) : 0;
     const spin = clamp((Math.abs(bodySlip) - 0.5) / 0.35, 0, 1);
     accelW -= w * (0.35 + spin * 5.5) + bodySlip * spin * 7;
@@ -445,6 +569,7 @@ export class CarPhysics {
     nu += accelU * dt;
     nv += accelV * dt;
     if (wasMoving && nu * u < 0 && pedal < 0.05 && !isReversing) nu = 0;
+    if (pedal < 0.05 && !isReversing && Math.abs(nu) < 0.15 && Math.abs(nv) < 0.15) nu = nv = 0;
     s.vx = fx * nu + rx * nv;
     s.vz = fz * nu + rz * nv;
     s.angularVel = clamp(w + accelW * dt, -3.2, 3.2);
@@ -467,73 +592,35 @@ export class CarPhysics {
     s.x += s.vx * dt;
     s.z += s.vz * dt;
 
-    this.longAccel += (accelU - this.longAccel) * (1 - Math.exp(-14 * dt));
-    if (Math.abs(slipR) > 0.17 && speedMag > 8) this.slideTime = Math.min(0.3, this.slideTime + dt);
+    if (rearSlip > 0.17 && speedMag > 8) this.slideTime = Math.min(0.3, this.slideTime + dt);
     else this.slideTime = Math.max(0, this.slideTime - dt * 1.5);
     const drifting = this.slideTime > 0.08;
 
     // Dual-circle sliding collision against spatial grid (front + rear axle circles)
     let hitIntensity = 0;
-    let totalPushX = 0;
-    let totalPushZ = 0;
-    let hitNx = 0;
-    let hitNz = 0;
-    let hitWeight = 0;
-    let frontHit = false;
-    let rearHit = false;
-
-    const frontRes = this.grid.resolveCircleCollision(s.x + fx * CAR_HALF_AXLE, s.z + fz * CAR_HALF_AXLE, CAR_RADIUS);
-    if (frontRes.hit) {
-      frontHit = true;
-      totalPushX += frontRes.pushX;
-      totalPushZ += frontRes.pushZ;
-      hitNx += frontRes.nx * frontRes.penetration;
-      hitNz += frontRes.nz * frontRes.penetration;
-      hitWeight += frontRes.penetration;
-    }
-
-    const rearRes = this.grid.resolveCircleCollision(
-      s.x + totalPushX - fx * CAR_HALF_AXLE,
-      s.z + totalPushZ - fz * CAR_HALF_AXLE,
-      CAR_RADIUS
-    );
-    if (rearRes.hit) {
-      rearHit = true;
-      totalPushX += rearRes.pushX;
-      totalPushZ += rearRes.pushZ;
-      hitNx += rearRes.nx * rearRes.penetration;
-      hitNz += rearRes.nz * rearRes.penetration;
-      hitWeight += rearRes.penetration;
-    }
-
-    if (hitWeight > 0) {
-      s.x += totalPushX;
-      s.z += totalPushZ;
-      const nLen = Math.hypot(hitNx, hitNz);
-      if (nLen > 1e-6) {
-        const nx = hitNx / nLen;
-        const nz = hitNz / nLen;
-        const vn = s.vx * nx + s.vz * nz;
-        if (vn < 0) {
-          const speedBefore = Math.hypot(s.vx, s.vz);
-          const tx = s.vx - vn * nx;
-          const tz = s.vz - vn * nz;
-          // Angle-dependent tangential friction loss: ~12% glancing .. ~25% head-on
-          const impactSin = clamp(-vn / Math.max(speedBefore, 1.0), 0, 1);
-          const keepTangent = 1.0 - (0.12 + 0.13 * impactSin);
-          const bounce = 0.08;
-          s.vx = tx * keepTangent - vn * bounce * nx;
-          s.vz = tz * keepTangent - vn * bounce * nz;
-          hitIntensity = clamp(-vn / 24, 0.08, 1.0);
-
-          // Gentle glancing torque aligns the car parallel to wall ONLY while nose points into it
-          const noseIntoWall = fx * nx + fz * nz;
-          if (frontHit && !rearHit && noseIntoWall < -0.04 && speedBefore > 4.0) {
-            const cross = fx * nz - fz * nx;
-            s.angularVel += clamp(-cross * 2.2, -1.0, 1.0) * 0.18;
-          }
-        }
-      }
+    for (const reach of [CAR_HALF_AXLE, -CAR_HALF_AXLE]) {
+      const res = this.grid.resolveCircleCollision(s.x + fx * reach, s.z + fz * reach, CAR_RADIUS);
+      if (!res.hit) continue;
+      s.x += res.pushX;
+      s.z += res.pushZ;
+      const { nx, nz } = res;
+      // Velocity of that end of the car, including its rotation
+      const ex = s.vx - rx * reach * s.angularVel;
+      const ez = s.vz - rz * reach * s.angularVel;
+      const vn = ex * nx + ez * nz;
+      if (vn >= 0) continue;
+      // An off-centre hit also turns the car, so glancing blows deflect it instead of stopping it dead
+      const armN = -(rx * nx + rz * nz) * reach;
+      const push = (-1.12 * vn) / (1 + (armN * armN) / YAW_INERTIA);
+      const tx = -nz;
+      const tz = nx;
+      const vt = ex * tx + ez * tz;
+      const armT = -(rx * tx + rz * tz) * reach;
+      const scrape = clamp(-vt / (1 + (armT * armT) / YAW_INERTIA), -0.22 * push, 0.22 * push);
+      s.vx += nx * push + tx * scrape;
+      s.vz += nz * push + tz * scrape;
+      s.angularVel = clamp(s.angularVel + (armN * push + armT * scrape) / YAW_INERTIA, -3.2, 3.2);
+      hitIntensity = Math.max(hitIntensity, clamp(-vn / 24, 0.08, 1));
     }
 
     // Recompute final local telemetry
@@ -542,38 +629,10 @@ export class CarPhysics {
     const finalSpeedAbs = Math.hypot(s.vx, s.vz);
     const finalSlip = finalSpeedAbs > 1.8 ? Math.atan2(latSpeed, Math.max(Math.abs(fwdSpeed), 1.8)) : 0;
 
-    // Charge boost during real drifts! (also allow while boosting=false; reward slip even if holding slightly)
-    let driftCharge = 0;
-    if (drifting && finalSpeedAbs > 8.5 && Math.abs(finalSlip) > 0.11 && !s.boosting) {
-      const slipBonus = clamp((Math.abs(finalSlip) - 0.11) / 0.42, 0, 1);
-      const speedBonus = clamp(finalSpeedAbs / 38, 0.45, 1.0);
-      driftCharge = (20 + 26 * slipBonus) * speedBonus;
-      s.boost = Math.min(100, s.boost + driftCharge * dt);
-    }
-
-    // Revs follow the wheels through the gear, with a little flare while the rears are slipping
-    let rpm: number;
+    // Revs follow the driven wheels through the gear, so wheelspin and gear changes are heard
     const idle = spec.idle / spec.redline;
-    if (gear === -1) {
-      rpm = clamp(idle + (Math.abs(fwdSpeed) / V_MAX_REVERSE) * 0.55, idle, 0.8);
-    } else {
-      const launch = gear === 1 ? pedal * 0.42 * (1 - clamp(fwdSpeed / 9, 0, 1)) : 0;
-      const slipFlare = drifting && pedal > 0.3 ? 0.08 : 0;
-      rpm = clamp(Math.max(idle, fwdSpeed / gears[gear - 1], idle + launch) + slipFlare, idle, 1);
-    }
+    const rpm = gear === -1 ? clamp(idle + (Math.abs(fwdSpeed) / V_MAX_REVERSE) * 0.55, idle, 0.8) : clamp(rev, idle, 1);
     s.rpm += (rpm - s.rpm) * (1 - Math.exp(-(this.shiftTimer > 0 ? 24 : 34) * dt));
-
-    // The body rides on springs: it leans, dives and settles with a slight overshoot
-    const leftAccel = s.angularVel * fwdSpeed;
-    const targetPitch = clamp(this.longAccel * 0.0036, -0.06, 0.045);
-    const targetRoll = clamp(-leftAccel * 0.0034, -0.075, 0.075);
-    this.pitchVel += ((targetPitch - s.pitch) * 105 - this.pitchVel * 11.5) * dt;
-    this.rollVel += ((targetRoll - s.roll) * 88 - this.rollVel * 10) * dt;
-    s.pitch += this.pitchVel * dt;
-    s.roll += this.rollVel * dt;
-
-    // Update wheel spin
-    s.wheelSpin += (fwdSpeed * dt) / WHEEL_RADIUS;
 
     s.speed = fwdSpeed;
     s.speedAbs = finalSpeedAbs;
@@ -582,7 +641,7 @@ export class CarPhysics {
     s.slipAngle = finalSlip;
     s.gear = gear;
     s.drifting = drifting && finalSpeedAbs > 7.0;
-    s.driftCharge = driftCharge;
+    s.surface = roughest;
     s.braking = isBraking || (handbrake && fwdSpeed > 1.0);
     s.reversing = isReversing && fwdSpeed < -0.15;
     s.collided = hitIntensity;
@@ -669,6 +728,6 @@ export class CarPhysics {
       }
     }
 
-    return bestStreet || this.currState.streetName || 'Marina Bay';
+    return bestStreet || this.currState.streetName;
   }
 }

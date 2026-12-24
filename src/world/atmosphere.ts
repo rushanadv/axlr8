@@ -192,15 +192,30 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     return direct + albedo * skyIrradiance(n) * ao;
   }
 
-  // What a mirror facade sees: sky and clouds above a soft skyline.
+  // One row of reflected buildings: x = how much of it covers this direction, y = its brightness
+  vec2 blockRow(float az, float up, float count, float low, float tall, float seed) {
+    float u = az * count + seed * 17.0;
+    float id = floor(u);
+    float h1 = fract(sin(id * 91.7 + seed * 13.1) * 4375.5);
+    float h2 = fract(sin(id * 47.3 + seed * 29.7) * 2731.3);
+    float edge = min(fract(u), 1.0 - fract(u));
+    float top = low + tall * h1 * h1;
+    float body = smoothstep(top + 0.008, top - 0.008, up) * smoothstep(0.02 + 0.10 * h2, 0.05 + 0.10 * h2, edge);
+    float floors = 0.88 + 0.12 * smoothstep(0.3, 0.6, abs(fract(up * 90.0) - 0.5) * 2.0);
+    return vec2(body, (0.65 + 0.7 * h2) * floors);
+  }
+
+  // What a mirror facade sees: sky and clouds above rows of square-topped buildings.
   vec3 cityReflection(vec3 r, float seed) {
     float az = atan(r.x, r.z);
-    float line = 0.05 + 0.20 * texture2D(uNoise, vec2(az * 0.42 + seed * 0.37, 0.21)).g;
     vec3 sky = skyWithClouds(normalize(vec3(r.x, abs(r.y) + 0.02, r.z)));
     float toSun = max(dot(normalize(vec3(r.x, 0.0, r.z) + 1e-4), -normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0);
-    vec3 blocks = mix(vec3(0.15, 0.18, 0.23), vec3(0.55, 0.44, 0.33), toSun);
-    blocks *= 0.75 + 0.5 * texture2D(uNoise, vec2(az * 0.6, r.y * 0.4 + seed)).b;
-    return mix(blocks, sky, smoothstep(line - 0.02, line + 0.02, r.y));
+    vec3 blocks = mix(vec3(0.17, 0.20, 0.24), vec3(0.55, 0.46, 0.36), toSun);
+    vec2 back = blockRow(az, r.y, 7.0, 0.05, 0.26, seed);
+    vec2 front = blockRow(az, r.y, 4.0, 0.02, 0.13, seed + 0.37);
+    vec3 c = mix(sky, mix(blocks, sky, 0.35) * back.y, back.x);
+    c = mix(c, blocks * front.y * 0.85, front.x);
+    return mix(vec3(0.13, 0.14, 0.12), c, smoothstep(-0.02, 0.03, r.y));
   }
 `;
 

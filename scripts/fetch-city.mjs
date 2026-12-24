@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Fetches Singapore Marina Bay OSM data from Overpass API once and caches it
- * at .cache/osm-raw.json. Skips download if cache already exists unless --force.
+ * Fetches OSM data for one track (default marina-bay) from the Overpass API once and
+ * caches it in .cache/. Skips the download if the cache exists unless --force.
+ *   node scripts/fetch-city.mjs [track]     tracks are defined in data/tracks.json
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,15 +11,22 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const CACHE_DIR = path.join(ROOT, '.cache');
-const OUT_FILE = path.join(CACHE_DIR, 'osm-raw.json');
+const TRACKS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tracks.json'), 'utf8'));
+const TRACK_ID = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'marina-bay';
+const TRACK = TRACKS[TRACK_ID];
+if (!TRACK) {
+  console.error(`[fetch-city] Unknown track "${TRACK_ID}". Known: ${Object.keys(TRACKS).join(', ')}`);
+  process.exit(1);
+}
+const OUT_FILE = path.join(CACHE_DIR, TRACK.raw);
 
-// Requested city bounds: south, west, north, east
-// Fetch with slight padding so ways/relations crossing the edge keep full geometry.
+// Slight padding so ways/relations crossing the edge keep full geometry.
+const PAD = 0.0016;
 const FETCH_BBOX = {
-  south: 1.2760,
-  west: 103.8460,
-  north: 1.2980,
-  east: 103.8685,
+  south: +(TRACK.bounds.south - PAD).toFixed(4),
+  west: +(TRACK.bounds.west - PAD).toFixed(4),
+  north: +(TRACK.bounds.north + PAD).toFixed(4),
+  east: +(TRACK.bounds.east + PAD).toFixed(4),
 };
 
 const ENDPOINTS = [

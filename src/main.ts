@@ -9,6 +9,7 @@ import { buildSkyAndEnv } from './world/skyAndEnv';
 import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, buildVegetation, createLeafAtlas } from './world/vegetation';
 import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, patchDaylight } from './world/atmosphere';
 import { createCarModel, type CarModelHandle } from './car/carModel';
+import { buildStreet } from './world/street';
 import { SpatialGrid } from './car/spatialGrid';
 import { buildRacingLine } from './game/racingLine';
 import { CAR_SPECS } from './car/specs';
@@ -20,6 +21,7 @@ import { buildBayWater } from './fx/water';
 import { createPostFx } from './fx/postFx';
 import { buildCheckpoints } from './game/checkpoints';
 import { GameFlow } from './game/flow';
+import { trackById } from './tracks';
 import { HudController } from './hud/hud';
 import { SoundEngine } from './audio/engine';
 
@@ -50,7 +52,7 @@ declare global {
  */
 function buildLandBaseMesh(data: CityData): THREE.Mesh {
   const { minX, maxX, minZ, maxZ } = data.bounds;
-  const pad = 450;
+  const pad = 4600; // runs out into the haze, so the land never shows an edge
   const outer = [
     minX - pad, minZ - pad,
     maxX + pad, minZ - pad,
@@ -112,8 +114,19 @@ function buildLandBaseMesh(data: CityData): THREE.Mesh {
       vec2 joint = smoothstep(vec2(0.48) - pw, vec2(0.495), abs(fract(pave) - 0.5)) * (1.0 - smoothstep(0.2, 0.6, max(pw.x, pw.y)));
       diffuseColor.rgb *= 0.72 + 0.40 * gB;
       diffuseColor.rgb *= 1.0 - 0.22 * max(joint.x, joint.y);
-      vec3 lawn = vec3(0.105, 0.165, 0.042) * (0.6 + 0.8 * texture2D(uNoise, vDayPos.xz * 0.4).g);
-      diffuseColor.rgb = mix(diffuseColor.rgb, lawn, smoothstep(0.50, 0.53, gA));`,
+      // Banded paving: darker strips every few metres, the odd slab replaced
+      vec2 bandAt = abs(fract(vDayPos.xz / 10.8) - 0.5);
+      vec2 bw = fwidth(vDayPos.xz / 10.8);
+      vec2 bands = smoothstep(vec2(0.42) - bw, vec2(0.42) + bw, bandAt) * (1.0 - smoothstep(0.1, 0.4, max(bw.x, bw.y)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.66, 0.60, 0.56), max(bands.x, bands.y) * 0.8);
+      diffuseColor.rgb *= 0.93 + 0.14 * fract(sin(dot(floor(pave + 0.5), vec2(12.99, 78.23))) * 43758.5);
+      vec3 lawn = mix(vec3(0.075, 0.135, 0.030), vec3(0.15, 0.185, 0.055), texture2D(uNoise, vDayPos.xz * 0.03).b);
+      lawn *= 0.6 + 0.8 * texture2D(uNoise, vDayPos.xz * 0.4).g;
+      diffuseColor.rgb = mix(diffuseColor.rgb, lawn, smoothstep(0.46, 0.47, gA));
+      // Beyond the mapped square: tree cover and plots
+      float away = smoothstep(-40.0, 70.0, max(max(${minX.toFixed(1)} - vDayPos.x, vDayPos.x - ${maxX.toFixed(1)}), max(${minZ.toFixed(1)} - vDayPos.z, vDayPos.z - ${maxZ.toFixed(1)})));
+      vec3 far = mix(vec3(0.055, 0.095, 0.030), vec3(0.23, 0.22, 0.19), smoothstep(0.45, 0.62, texture2D(uNoise, vDayPos.xz * 0.0045).b));
+      diffuseColor.rgb = mix(diffuseColor.rgb, far, away);`,
     );
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -128,7 +141,7 @@ function getTitleFlyoverPose(
   data: CityData,
   carState: CarState,
 ): { position: [number, number, number]; lookAt: [number, number, number]; fov: number } {
-  // Smooth cinematic loop showcasing both the hero car & Marina Bay skyline landmarks.
+  // Smooth loop showing the car, then the place.
   const cycle = t % 34;
   if (cycle < 9) {
     // Low dramatic orbit behind/around the parked coupe on Esplanade Bridge
@@ -153,6 +166,21 @@ function getTitleFlyoverPose(
       ],
       fov: 54,
     };
+  } else if (!data.landmarks.some((l) => l.key === 'flyer')) {
+    // Two slow drone passes above the lap, looking along the street
+    const pass = cycle < 21 ? 0 : 1;
+    const k = pass ? (cycle - 21) / 13 : (cycle - 9) / 12;
+    const at = (f: number) => {
+      const i = (f * data.route.length + data.route.length) % data.route.length;
+      const a = data.route[Math.floor(i)];
+      const b = data.route[(Math.floor(i) + 1) % data.route.length];
+      return [a.x + (b.x - a.x) * (i % 1), a.z + (b.z - a.z) * (i % 1)];
+    };
+    const f = (pass ? 0.52 : 0.02) + k * 0.1;
+    const [x, z] = at(f);
+    const [lx, lz] = at(f + 0.09);
+    const h = pass ? 62 - k * 24 : 26 + k * 34;
+    return { position: [x, h, z], lookAt: [lx, 6, lz], fov: 58 };
   } else if (cycle < 18) {
     // Sweeping waterfront glide from bay center toward Marina Bay Sands + ArtScience
     const k = (cycle - 9) / 9;
@@ -200,9 +228,11 @@ async function boot(): Promise<void> {
   const motionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
   let reducedMotion = motionMedia.matches;
 
-  // Fetch compact real OSM city payload once (local public/city.json).
-  const res = await fetch('./city.json');
-  if (!res.ok) throw new Error(`Failed to load ./city.json (${res.status})`);
+  const params = new URLSearchParams(window.location.search);
+  const track = trackById(params.get('track'));
+  document.title = `${track.name} | axlr8`;
+  const res = await fetch(`./${track.file}`);
+  if (!res.ok) throw new Error(`Could not load the ${track.name} map (${res.status})`);
   const data = (await res.json()) as CityData;
 
   // WebGL2 Renderer
@@ -229,11 +259,12 @@ async function boot(): Promise<void> {
   const cityMeshes = buildCityMeshes(data);
   const landBase = buildLandBaseMesh(data);
   const leafAtlas = createLeafAtlas();
-  const vegetation = buildVegetation(data, leafAtlas);
   camera.layers.enable(LAYER_MAIN_ONLY);
   const landmarks = buildLandmarks(data.landmarks);
   const props = buildProps(data);
-  scene.add(cityMeshes.group, landBase, vegetation.group, landmarks.group, props.group);
+  const street = buildStreet(data, cityMeshes.fronts, props.lamps, track.banner);
+  const vegetation = buildVegetation(data, leafAtlas, street.keepOut, track.palms);
+  scene.add(cityMeshes.group, landBase, vegetation.group, landmarks.group, props.group, street.group);
 
   const reflection = new PlanarReflection(renderer, { planeY: 0, scale: 0.5, maxDimension: 960 });
   reflection.mirrorCamera.layers.enable(LAYER_SECONDARY_VIEWS);
@@ -243,7 +274,7 @@ async function boot(): Promise<void> {
     const obj = cityMeshes.group.getObjectByName(name);
     if (obj) reflection.addHidden(obj);
   }
-  reflection.addHidden(landBase);
+  reflection.addHidden(landBase, street.group);
 
   const road = buildRoadSystem(data, reflection);
   const bayWater = buildBayWater(data, reflection);
@@ -256,10 +287,10 @@ async function boot(): Promise<void> {
   const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion);
 
   // Phase 2+ Car, spatial grid, physics, chase camera
-  const spatialGrid = new SpatialGrid(data.buildings, data.barriers);
+  const spatialGrid = new SpatialGrid(data.buildings, [...data.barriers, ...street.colliders]);
   const carPhysics = new CarPhysics(data, spatialGrid);
   const racingLine = buildRacingLine(data.route);
-  let car = CAR_SPECS.find((c) => c.id === readStored('axlr8.car')) ?? CAR_SPECS[0];
+  let car = CAR_SPECS.find((c) => c.id === (params.get('car') ?? readStored('axlr8.car'))) ?? CAR_SPECS[0];
   carPhysics.setSpec(car);
   const carModels = new Map<string, CarModelHandle>();
   let carModel = createCarModel(renderer, car.id);
@@ -296,6 +327,7 @@ async function boot(): Promise<void> {
 
   // Frame metrics & adaptive quality fallback
   const carPosVec = new THREE.Vector3();
+  const viewDir = new THREE.Vector3();
   let fpsAvg = 60;
   let lowFpsTimer = 0;
   let totalCalls = 0;
@@ -362,7 +394,7 @@ async function boot(): Promise<void> {
   function startNewRace(): void {
     if (!carPhysics || !checkpoints || !flow) return;
     checkpoints.reset();
-    carPhysics.resetToCheckpoint(data.checkpoints[0], 50);
+    carPhysics.resetToCheckpoint(data.checkpoints[0]);
     const s = carPhysics.getState();
     lastCarX = s.x;
     lastCarZ = s.z;
@@ -372,7 +404,7 @@ async function boot(): Promise<void> {
   }
 
   {
-    flow = new GameFlow({
+    flow = new GameFlow(track.id, {
       onModeChange: (mode, prev) => {
         hud?.setMode(mode, flow?.getBestLapMs() ?? null);
         if (mode === 'countdown' || (mode === 'racing' && prev !== 'paused')) {
@@ -400,7 +432,7 @@ async function boot(): Promise<void> {
       },
     });
 
-    hud = new HudController(uiRoot, data, {
+    hud = new HudController(uiRoot, data, track, {
       onSelectCar: selectCar,
       onRace: () => {
         sound?.unlock();
@@ -417,7 +449,7 @@ async function boot(): Promise<void> {
       onTitle: () => {
         flow?.returnToTitle();
         if (carPhysics && data.checkpoints.length > 0) {
-          carPhysics.resetToCheckpoint(data.checkpoints[0], 50);
+          carPhysics.resetToCheckpoint(data.checkpoints[0]);
         }
       },
       onPause: () => flow?.togglePause(),
@@ -583,7 +615,6 @@ async function boot(): Promise<void> {
       brake: over > 1.2 ? Math.min(1, over * 0.3) : 0,
       steer: Math.max(-1, Math.min(1, err * 5 - s.angularVel * 0.25)),
       handbrake: false,
-      boost: false,
     };
   }
 
@@ -596,24 +627,21 @@ async function boot(): Promise<void> {
     const kbLeft = keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0;
     const kbRight = keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0;
     const kbHandbrake = keys.has('Space');
-    const kbBoost = keys.has('ShiftLeft') || keys.has('ShiftRight');
 
     const touchInput = hud?.getTouchInput();
     let throttle = touchInput ? Math.max(kbThrottle, touchInput.throttle) : kbThrottle;
     let brake = touchInput ? Math.max(kbBrake, touchInput.brake) : kbBrake;
     let steer = touchInput && Math.abs(touchInput.steer) > 0.05 ? touchInput.steer : kbLeft - kbRight;
     let handbrake = kbHandbrake || Boolean(touchInput?.handbrake);
-    let boost = kbBoost || Boolean(touchInput?.boost);
 
     if (inputOverride) {
       if (inputOverride.throttle !== undefined) throttle = inputOverride.throttle;
       if (inputOverride.brake !== undefined) brake = inputOverride.brake;
       if (inputOverride.steer !== undefined) steer = inputOverride.steer;
       if (inputOverride.handbrake !== undefined) handbrake = inputOverride.handbrake;
-      if (inputOverride.boost !== undefined) boost = inputOverride.boost;
     }
 
-    return { throttle, brake, steer, handbrake, boost };
+    return { throttle, brake, steer, handbrake };
   }
 
   function stepFrame(dt: number, input: CarInput): void {
@@ -676,7 +704,8 @@ async function boot(): Promise<void> {
               yaw: Number(s.yaw.toFixed(3)),
               speedKmh: Number(s.speedKmh.toFixed(1)),
               gear: s.gear,
-              boost: Number(s.boost.toFixed(1)),
+              rpm: Number(s.rpm.toFixed(2)),
+              surface: s.surface,
               drifting: s.drifting,
               street: s.streetName,
               cp: s.checkpointIndex,
@@ -708,17 +737,8 @@ async function boot(): Promise<void> {
     selectCar,
     setCarPose: (x, z, yaw, speedKmh = 0) => {
       if (!carPhysics) return;
-      const s = carPhysics.getState();
-      s.x = x;
-      s.z = z;
-      s.yaw = yaw;
-      const spd = speedKmh / 3.6;
-      s.vx = -Math.sin(yaw) * spd;
-      s.vz = -Math.cos(yaw) * spd;
-      s.speed = spd;
-      s.speedAbs = spd;
-      s.speedKmh = speedKmh;
-      chaseCamera.snapToState(s);
+      carPhysics.place(x, z, yaw, speedKmh / 3.6);
+      chaseCamera.snapToState(carPhysics.getState());
     },
     teleportToRouteIndex: (idx, speedKmh = 0) => {
       if (!carPhysics) return;
@@ -755,7 +775,8 @@ async function boot(): Promise<void> {
 
   // Main animation loop (using THREE.Timer or performance timestamp per threejs-core r187)
   renderer.setAnimationLoop((timeMs: number) => {
-    const dt = lastTimeMs === undefined ? 1 / 60 : Math.min(0.05, Math.max(0.001, (timeMs - lastTimeMs) / 1000));
+    // Slow frames are simulated in full: capping them would run the game in slow motion under a lying speedometer
+    const dt = lastTimeMs === undefined ? 1 / 60 : Math.min(0.25, Math.max(0.001, (timeMs - lastTimeMs) / 1000));
     lastTimeMs = timeMs;
     elapsed += dt;
 
@@ -805,7 +826,7 @@ async function boot(): Promise<void> {
     if (carModel && interpState) {
       carModel.group.position.set(interpState.x, interpState.y, interpState.z);
       carModel.group.rotation.y = interpState.yaw;
-      carModel.update(interpState, dt, elapsed);
+      carModel.update(interpState, dt);
     }
 
     // Camera choreography
@@ -826,6 +847,7 @@ async function boot(): Promise<void> {
     skyEnv.skyMesh.position.copy(camera.position);
     skyEnv.skyMesh.updateMatrix();
     vegetation.update(elapsed, camera.position);
+    street.update(mode === 'paused' ? 0 : dt, elapsed, camera.position, camera.getWorldDirection(viewDir), carPosVec.x, carPosVec.z);
     landmarks.update(elapsed);
     checkpoints?.update(elapsed);
 
@@ -835,10 +857,7 @@ async function boot(): Promise<void> {
 
     road.update(interpState ? carPosVec : undefined, interpState?.yaw);
     bayWater.update(elapsed);
-    postFx?.setSpeedFactor(
-      interpState ? Math.min(1, interpState.speedKmh / 230) : 0,
-      interpState?.boosting ?? false,
-    );
+    postFx?.setSpeedFactor(interpState ? Math.min(1, interpState.speedKmh / 230) : 0);
 
     if (sound && interpState && flow) {
       sound.update(interpState, input.throttle, flow.getMode(), dt);
@@ -877,6 +896,7 @@ async function boot(): Promise<void> {
     road.dispose();
     bayWater?.dispose();
     vegetation.dispose();
+    street.dispose();
     leafAtlas.dispose();
     sunShadows.dispose();
     reflection?.dispose();

@@ -25,6 +25,19 @@ export interface CarSpec {
   /** Downforce in g per (m/s)^2. */
   aero: number;
   drag: number;
+  /** Relative engine torque at 0, 1/8 ... 8/8 of the redline. */
+  torque: readonly number[];
+  /** 0 = instant response, 1 = most of the torque waits for the turbo to spin up. */
+  lag: number;
+  /** Seconds without drive during a gear change. */
+  shift: number;
+  /** How much wheel slip traction control allows, normally and once a slide is being held. */
+  tcSlip: number;
+  tcSlide: number;
+  /** Spring stiffness (1/s^2 per corner) and anti-roll bars, front and rear. */
+  spring: number;
+  barFront: number;
+  barRear: number;
   /** Speed at redline in each forward gear (m/s). */
   gears: readonly number[];
   redline: number;
@@ -43,6 +56,14 @@ export const CAR_SPECS: readonly CarSpec[] = [
     gripRear: 1.58,
     aero: 0.00013,
     drag: 0.00058,
+    torque: [0.6, 0.76, 0.88, 0.96, 1, 1, 0.97, 0.92, 0.82],
+    lag: 0,
+    shift: 0.17,
+    tcSlip: 0.17,
+    tcSlide: 0.21,
+    spring: 24,
+    barFront: 9,
+    barRear: 15,
     gears: [21, 32, 43.5, 55, 66.5, 79],
     redline: 7400,
     idle: 950,
@@ -66,6 +87,14 @@ export const CAR_SPECS: readonly CarSpec[] = [
     gripRear: 1.72,
     aero: 0.00018,
     drag: 0.0006,
+    torque: [0.42, 0.55, 0.78, 0.97, 1, 1, 0.98, 0.94, 0.86],
+    lag: 0.32,
+    shift: 0.08,
+    tcSlip: 0.075,
+    tcSlide: 0.12,
+    spring: 30,
+    barFront: 15,
+    barRear: 14,
     gears: [20, 30.5, 41.5, 53, 65.5, 80],
     redline: 8400,
     idle: 1050,

@@ -188,9 +188,9 @@ class CardBuilder {
   }
 }
 
-function limb(points: THREE.Vector3[], r0: number, r1: number, sides: number): THREE.BufferGeometry {
+function limb(points: THREE.Vector3[], r0: number, r1: number, sides: number, segments = 5): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(points);
-  const g = new THREE.TubeGeometry(curve, 5, 1, sides, false);
+  const g = new THREE.TubeGeometry(curve, segments, 1, sides, false);
   const p = g.attributes.position as THREE.BufferAttribute;
   const uv = g.attributes.uv as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
@@ -239,6 +239,7 @@ interface TreeGeo {
   leaves: THREE.BufferGeometry;
   /** Same crown from fewer, larger cards, for trees in the distance. */
   farLeaves: THREE.BufferGeometry;
+  farWood: THREE.BufferGeometry;
 }
 
 /** Grows a broadleaf tree: limbs fork twice, and leaf masses gather where the twigs end. */
@@ -251,6 +252,7 @@ function shadeTree(seed: number, form: TreeForm): TreeGeo {
     limb([V(0, -0.3, 0), V(lean.x * 0.1, 0.5, lean.z * 0.1), V(lean.x * 0.5, form.fork * 0.5, lean.z * 0.4), fork], form.trunk, form.trunk * 0.68, 10),
     limb([V(0, -0.3, 0), V(0, 0.12, 0), V(0, 0.6, 0)], form.trunk * 1.5, form.trunk * 0.92, 10), // root flare
   ];
+  const farWood = [limb([V(0, -0.3, 0), V(lean.x * 0.5, form.fork * 0.5, lean.z * 0.4), fork], form.trunk * 1.1, form.trunk * 0.68, 6, 2)];
   const tips: Array<{ at: THREE.Vector3; size: number }> = [];
   const crownY = (r: number) => {
     const k = Math.min(1, r / form.reach);
@@ -262,6 +264,7 @@ function shadeTree(seed: number, form: TreeForm): TreeGeo {
     const knee = V(fork.x + Math.cos(a) * r1, form.fork + (crownY(r1) - form.fork) * (0.50 + rand() * 0.14), fork.z + Math.sin(a) * r1);
     const mid = fork.clone().lerp(knee, 0.5).add(V((rand() - 0.5) * 0.5, 0.25 + rand() * 0.35, (rand() - 0.5) * 0.5));
     wood.push(limb([fork.clone().add(V(0, -0.35, 0)), mid, knee], form.trunk * 0.46, form.trunk * 0.24, 7));
+    farWood.push(limb([fork, mid, knee], form.trunk * 0.46, form.trunk * 0.24, 4, 2));
     const forks = 3;
     for (let k = 0; k < forks; k++) {
       const a2 = a + (k - 1) * (0.52 + rand() * 0.25);
@@ -269,6 +272,7 @@ function shadeTree(seed: number, form: TreeForm): TreeGeo {
       const tip = V(fork.x + Math.cos(a2) * r2, crownY(r2) - 0.7 - rand() * 0.9, fork.z + Math.sin(a2) * r2);
       const bend = knee.clone().lerp(tip, 0.55).add(V((rand() - 0.5) * 0.7, 0.15 + rand() * 0.3, (rand() - 0.5) * 0.7));
       wood.push(limb([knee, bend, tip], form.trunk * 0.22, 0.025, 5));
+      farWood.push(limb([knee, bend, tip], form.trunk * 0.22, 0.04, 3, 1));
       tips.push({ at: tip, size: 1.15 + rand() * 0.6 });
       tips.push({ at: bend.clone().add(V((rand() - 0.5) * 1.2, 0.5 + rand() * 0.6, (rand() - 0.5) * 1.2)), size: 0.9 + rand() * 0.5 });
     }
@@ -304,7 +308,7 @@ function shadeTree(seed: number, form: TreeForm): TreeGeo {
     }
     return cards.build();
   };
-  return { wood: mergeWood(wood), leaves: grow(14, 0.58), farLeaves: grow(4, 1.0) };
+  return { wood: mergeWood(wood), leaves: grow(14, 0.58), farLeaves: grow(4, 1.0), farWood: mergeWood(farWood) };
 }
 
 /** Royal palm: pale ringed trunk, smooth green crownshaft and arching fronds with hanging leaflets. */
@@ -348,7 +352,8 @@ function palmTree(seed: number): TreeGeo {
     return cards.build();
   };
   const bark = (y: number): [number, number, number] => (y > height ? [0.62, 0.95, 0.42] : [1.25, 1.38, 1.5]);
-  return { wood: mergeWood(wood, bark), leaves: grow(20, 6), farLeaves: grow(13, 3) };
+  const farWood = [limb([V(0, -0.3, 0), V(0.05, height * 0.55, 0), top], 0.25, 0.09, 6, 4)];
+  return { wood: mergeWood(wood, bark), leaves: grow(20, 6), farLeaves: grow(13, 3), farWood: mergeWood(farWood, bark) };
 }
 
 function shrub(seed: number, tile: number): THREE.BufferGeometry {
@@ -371,7 +376,7 @@ function shrub(seed: number, tile: number): THREE.BufferGeometry {
   return cards.build();
 }
 
-export function buildVegetation(data: CityData, atlas: THREE.Texture): VegetationHandle {
+export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (x: number, z: number) => boolean, palmShare = 0): VegetationHandle {
   const group = new THREE.Group();
   group.name = 'vegetation';
   const disposables: Array<{ dispose: () => void }> = [];
@@ -434,7 +439,7 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture): Vegetatio
           const z = p.z + rz * side * off + p.tz * along;
           if (!p.bridge && (inWater(x, z) || nearBuilding(x, z, 0.8) || minDistToDrivableRoads(x, z, data.roads.filter((r) => !r.isRoute)) < 4.5)) continue;
           if (minDistToRoute(x, z, data.route) < p.halfWidth + 1.4) continue;
-          if (rand() < 0.07) continue;
+          if (rand() < 0.07 || keepOut(x, z)) continue;
           const block = Math.floor(p.s / 48) % 3;
           if (!p.bridge && block === 2) continue;
           shrubs[p.bridge || block === 0 ? 0 : 1].push(place(x, p.bridge ? 0.36 : 0.02, z, yaw, 0.8 + rand() * 0.5));
@@ -447,9 +452,9 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture): Vegetatio
       const off = p.halfWidth + 4.2 + rand() * 0.6;
       const x = p.x + rx * (side ? 1 : -1) * off;
       const z = p.z + rz * (side ? 1 : -1) * off;
-      if (inWater(x, z) || nearBuilding(x, z, 3.4) || minDistToRoute(x, z, data.route) < p.halfWidth + 3.4) continue;
+      if (keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 3.4) || minDistToRoute(x, z, data.route) < p.halfWidth + 3.4) continue;
       if (minDistToDrivableRoads(x, z, data.roads.filter((r) => !r.isRoute)) < 4.6) continue;
-      const palms = /raffles|marina boulevard/i.test(p.street);
+      const palms = /raffles|marina boulevard/i.test(p.street) || (palmShare > 0 && rand() < palmShare);
       nextTree[side] = p.s + (palms ? 10 : 14) + rand() * 6;
       const s = 0.84 + rand() * 0.34;
       if (palms) trees[3].push(place(x, 0, z, rand() * 6.28, s, s * (0.92 + rand() * 0.2)));
@@ -482,8 +487,28 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture): Vegetatio
     }
   }
 
+  // Courtyard and plaza trees on the open paving around the circuit
+  const sideRoads = data.roads.filter((r) => !r.isRoute);
+  for (const p of data.route) {
+    if (p.bridge) continue;
+    for (const side of [-1, 1]) {
+      if (rand() < 0.42) continue;
+      const off = p.halfWidth + 13 + rand() * 48;
+      const x = p.x - p.tz * side * off + (rand() - 0.5) * 6;
+      const z = p.z + p.tx * side * off + (rand() - 0.5) * 6;
+      if (keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 4) || minDistToRoute(x, z, data.route) < p.halfWidth + 9 || minDistToDrivableRoads(x, z, sideRoads) < 7) continue;
+      const s = 0.66 + rand() * 0.4;
+      trees[rand() < 0.8 ? pick() : 3].push(place(x, -0.08, z, rand() * 6.28, s, s * (0.9 + rand() * 0.25)));
+      for (let k = 0; k < 3; k++) {
+        const a = rand() * 6.28;
+        shrubs[1].push(place(x + Math.cos(a) * 1.6, -0.06, z + Math.sin(a) * 1.6, a, 0.6 + rand() * 0.3));
+      }
+    }
+  }
+
   // One InstancedMesh per kind and map cell, so off-screen planting is culled
-  const lods: Array<{ near: THREE.Object3D; far: THREE.Object3D; centre: THREE.Vector3; radius: number }> = [];
+  const lods: Array<{ near: THREE.Object3D; wood: THREE.Object3D; far: THREE.Object3D; farWood: THREE.Object3D; centre: THREE.Vector3; radius: number }> = [];
+  const hedges: THREE.InstancedMesh[] = [];
   const addCells = (matrices: THREE.Matrix4[], cell: number, build: (list: THREE.Matrix4[]) => void) => {
     const cells = new Map<string, THREE.Matrix4[]>();
     for (const m of matrices) {
@@ -508,27 +533,32 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture): Vegetatio
     palmTree(29),
   ];
   kinds.forEach((k, i) => {
-    addCells(trees[i], 130, (list) => {
-      plant(k.wood, barkMat, list, LAYER_NEAR_CASTER);
+    addCells(trees[i], 160, (list) => {
+      const wood = plant(k.wood, barkMat, list, LAYER_NEAR_CASTER);
+      const farWood = plant(k.farWood, barkMat, list, LAYER_NEAR_CASTER);
       const near = plant(k.leaves, leafMat, list, LAYER_MAIN_ONLY);
       near.layers.disable(0);
       const far = plant(k.farLeaves, leafMat, list, LAYER_LEAF_CASTER);
       far.layers.enable(LAYER_SECONDARY_VIEWS);
-      lods.push({ near, far, centre: near.boundingSphere!.center, radius: near.boundingSphere!.radius });
+      lods.push({ near, wood, far, farWood, centre: near.boundingSphere!.center, radius: near.boundingSphere!.radius });
     });
-    disposables.push(k.wood, k.leaves, k.farLeaves);
+    disposables.push(k.wood, k.leaves, k.farLeaves, k.farWood);
   });
   [shrub(5, 2), shrub(9, 3)].forEach((g, i) => {
     addCells(shrubs[i], 230, (list) => {
       const mesh = plant(g, leafMat, list, LAYER_LEAF_CASTER);
       mesh.layers.disable(0);
       mesh.layers.enable(LAYER_MAIN_ONLY);
+      hedges.push(mesh);
     });
     disposables.push(g);
   });
   const updateLod = (eye: THREE.Vector3) => {
+    for (const h of hedges) h.visible = h.boundingSphere!.center.distanceTo(eye) - h.boundingSphere!.radius < 380;
     for (const l of lods) {
-      l.near.visible = l.centre.distanceTo(eye) - l.radius < 55;
+      l.near.visible = l.centre.distanceTo(eye) - l.radius < 45;
+      l.wood.visible = l.near.visible;
+      l.farWood.visible = !l.near.visible;
       if (l.near.visible) l.far.layers.disable(0);
       else l.far.layers.enable(0);
     }

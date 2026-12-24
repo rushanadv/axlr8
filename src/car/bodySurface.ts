@@ -1,225 +1,318 @@
 import * as THREE from 'three';
 
-/** Smooth keyframed curve along the car (nose at -z, tail at +z). */
-type Curve = ReadonlyArray<readonly [number, number]>;
-
-function at(curve: Curve, z: number): number {
-  if (z <= curve[0][0]) return curve[0][1];
-  for (let i = 0; i < curve.length - 1; i++) {
-    const [z0, a] = curve[i];
-    const [z1, b] = curve[i + 1];
-    if (z > z1) continue;
-    // Catmull-Rom through the neighbours keeps highlights flowing across keyframes
-    const p = curve[Math.max(0, i - 1)][1];
-    const n = curve[Math.min(curve.length - 1, i + 2)][1];
-    const t = (z - z0) / (z1 - z0);
-    return 0.5 * (2 * a + (b - p) * t + (2 * p - 5 * a + 4 * b - n) * t * t + (3 * a - p - 3 * b + n) * t * t * t);
-  }
-  return curve[curve.length - 1][1];
-}
-
 export interface Axle {
   z: number;
   y: number;
   arch: number;
 }
 
-/** The curves that define one car's skin. Heights and half-widths in metres. */
+/**
+ * A skin stretched over feature lines that run nose (-z) to tail (+z), like the tape lines on a clay model.
+ * Every line has a half-width x and a height y at each station; crease 1 is a sharp fold, 0 flows through.
+ */
+interface Loft {
+  z: readonly number[];
+  lines: ReadonlyArray<{ x: readonly number[]; y: readonly number[]; crease?: number }>;
+}
+
+/** The surfaces that define one car. Metres throughout. */
 export interface BodyShape {
   front: Axle;
   rear: Axle;
-  z0: number;
-  z1: number;
-  hullW: Curve;
-  hullTop: Curve;
-  hullMid: Curve;
-  cabinW: Curve;
-  cabinTop: Curve;
-  /** Squareness of the deck and roof edges: lower is crisper. */
-  deckEdge: number;
-  roofEdge: number;
-  haunchFront: number;
-  haunchRear: number;
-  scoop: number;
-  /** How far nose and tail tuck in toward the centreline (0..1). */
-  tuck: number;
+  /** Sill, rocker, flank, shoulder, wing top, bonnet edge, centreline. */
+  hull: Loft;
+  /** Base, belt, cant rail, roof, centreline. */
+  cabin: Loft;
+  /** How far the corners of nose, tail and windscreen sweep back from the centreline. */
+  noseSweep: number;
+  tailSweep: number;
+  screenSweep: number;
+  /** Radius of the nose and tail edges, and how much of their height is left as a flat face. */
+  noseRound: number;
+  noseFace: number;
+  tailRound: number;
+  tailFace: number;
+  /** How far the wheel-arch lips stand out from the flank. */
+  flare: number;
 }
 
 export const WEDGE_SHAPE: BodyShape = {
-  front: { z: -1.32, y: 0.33, arch: 0.368 },
-  rear: { z: 1.3, y: 0.35, arch: 0.392 },
-  z0: -2.27,
-  z1: 2.28,
-  hullW: [[-2.27, 0.8], [-2.05, 0.9], [-1.32, 0.985], [-0.45, 0.925], [0.35, 0.94], [1.3, 1.02], [2.05, 0.99], [2.28, 0.94]],
-  hullTop: [[-2.27, 0.47], [-2.0, 0.545], [-1.35, 0.69], [-0.8, 0.735], [0.1, 0.775], [1.2, 0.825], [2.0, 0.85], [2.28, 0.83]],
-  hullMid: [[-2.27, 0.34], [-1.32, 0.555], [-0.4, 0.53], [0.8, 0.56], [2.28, 0.6]],
-  cabinW: [[-0.98, 0.66], [-0.4, 0.76], [0.4, 0.78], [1.1, 0.74], [1.82, 0.6]],
-  cabinTop: [[-0.98, 0.7], [-0.55, 0.925], [-0.16, 1.09], [0.25, 1.155], [0.7, 1.135], [1.25, 0.985], [1.82, 0.8]],
-  deckEdge: 0.5,
-  roofEdge: 0.56,
-  haunchFront: 0.125,
-  haunchRear: 0.095,
-  scoop: 0.05,
-  tuck: 0.12,
+  front: { z: -1.32, y: 0.34, arch: 0.378 },
+  rear: { z: 1.3, y: 0.355, arch: 0.398 },
+  hull: {
+    z: [-2.27, -2.0, -1.32, -0.8, 0, 0.7, 1.3, 2.0, 2.28],
+    lines: [
+      { x: [0.8, 0.88, 0.9, 0.86, 0.86, 0.87, 0.92, 0.92, 0.88], y: [0.17, 0.16, 0.17, 0.165, 0.165, 0.165, 0.175, 0.2, 0.26] },
+      { x: [0.83, 0.92, 0.95, 0.92, 0.915, 0.93, 0.99, 0.985, 0.94], y: [0.25, 0.26, 0.3, 0.28, 0.28, 0.28, 0.32, 0.34, 0.38], crease: 0.5 },
+      { x: [0.83, 0.925, 0.965, 0.9, 0.885, 0.9, 1.0, 1.0, 0.95], y: [0.36, 0.42, 0.52, 0.5, 0.48, 0.5, 0.55, 0.58, 0.6] },
+      { x: [0.8, 0.9, 0.955, 0.94, 0.935, 0.955, 1.01, 0.995, 0.945], y: [0.42, 0.5, 0.65, 0.655, 0.66, 0.68, 0.72, 0.735, 0.73], crease: 0.9 },
+      { x: [0.74, 0.83, 0.87, 0.86, 0.85, 0.87, 0.92, 0.9, 0.86], y: [0.455, 0.55, 0.755, 0.745, 0.755, 0.785, 0.865, 0.86, 0.835], crease: 0.55 },
+      { x: [0.5, 0.56, 0.6, 0.62, 0.62, 0.62, 0.64, 0.6, 0.6], y: [0.465, 0.555, 0.695, 0.735, 0.77, 0.8, 0.83, 0.85, 0.835], crease: 0.35 },
+      { x: [0, 0, 0, 0, 0, 0, 0, 0, 0], y: [0.47, 0.56, 0.69, 0.74, 0.78, 0.81, 0.83, 0.85, 0.835] },
+    ],
+  },
+  cabin: {
+    z: [-0.98, -0.55, -0.16, 0.25, 0.7, 1.25, 1.82],
+    lines: [
+      { x: [0.7, 0.76, 0.785, 0.79, 0.78, 0.74, 0.62], y: [0.68, 0.68, 0.68, 0.68, 0.68, 0.7, 0.74] },
+      { x: [0.69, 0.75, 0.775, 0.78, 0.77, 0.73, 0.61], y: [0.705, 0.79, 0.8, 0.81, 0.82, 0.83, 0.8] },
+      { x: [0.64, 0.61, 0.565, 0.56, 0.55, 0.56, 0.57], y: [0.715, 0.9, 1.045, 1.09, 1.07, 0.955, 0.812], crease: 0.55 },
+      { x: [0.35, 0.34, 0.33, 0.33, 0.33, 0.32, 0.32], y: [0.725, 0.925, 1.088, 1.14, 1.12, 0.98, 0.82] },
+      { x: [0, 0, 0, 0, 0, 0, 0], y: [0.725, 0.93, 1.095, 1.15, 1.13, 0.985, 0.82] },
+    ],
+  },
+  noseSweep: 0.14,
+  tailSweep: 0,
+  screenSweep: 0.16,
+  noseRound: 0.09,
+  noseFace: 0.8,
+  tailRound: 0.06,
+  tailFace: 0.94,
+  flare: 0.022,
 };
 
-/** Rounded fastback: soft nose, raised front wings, a roofline that falls all the way to the tail. */
+/** Rear-engined GT: low nose between raised wings, pinched waist, wide haunches and a fastback into a ducktail. */
 export const GT_SHAPE: BodyShape = {
-  front: { z: -1.36, y: 0.34, arch: 0.378 },
-  rear: { z: 1.26, y: 0.355, arch: 0.396 },
-  z0: -2.24,
-  z1: 2.25,
-  hullW: [[-2.24, 0.74], [-2.02, 0.86], [-1.36, 0.95], [-0.5, 0.905], [0.3, 0.92], [1.26, 1.01], [1.85, 0.965], [2.25, 0.84]],
-  hullTop: [[-2.24, 0.54], [-2.0, 0.65], [-1.36, 0.765], [-0.8, 0.815], [0.1, 0.845], [1.2, 0.885], [1.85, 0.872], [2.06, 0.9], [2.18, 0.95], [2.25, 0.955]],
-  hullMid: [[-2.24, 0.4], [-1.36, 0.6], [-0.4, 0.57], [0.8, 0.6], [2.25, 0.58]],
-  cabinW: [[-0.95, 0.64], [-0.4, 0.735], [0.35, 0.755], [1.0, 0.72], [1.6, 0.64], [2.02, 0.54]],
-  cabinTop: [[-0.95, 0.77], [-0.55, 1.0], [-0.15, 1.18], [0.28, 1.252], [0.75, 1.22], [1.35, 1.065], [2.02, 0.86]],
-  deckEdge: 0.72,
-  roofEdge: 0.7,
-  haunchFront: 0.085,
-  haunchRear: 0.07,
-  scoop: 0.028,
-  tuck: 0.2,
+  front: { z: -1.36, y: 0.345, arch: 0.386 },
+  rear: { z: 1.26, y: 0.36, arch: 0.404 },
+  hull: {
+    z: [-2.24, -1.9, -1.36, -0.8, 0, 0.65, 1.26, 1.8, 2.12, 2.25],
+    lines: [
+      { x: [0.8, 0.87, 0.86, 0.84, 0.83, 0.85, 0.89, 0.86, 0.83, 0.8], y: [0.17, 0.15, 0.17, 0.17, 0.17, 0.17, 0.18, 0.22, 0.27, 0.3] },
+      { x: [0.85, 0.93, 0.945, 0.915, 0.905, 0.935, 0.985, 0.955, 0.915, 0.885], y: [0.28, 0.28, 0.32, 0.3, 0.3, 0.31, 0.34, 0.37, 0.4, 0.42], crease: 0.3 },
+      { x: [0.84, 0.94, 0.96, 0.9, 0.88, 0.92, 1.0, 0.98, 0.94, 0.9], y: [0.41, 0.46, 0.53, 0.5, 0.49, 0.52, 0.56, 0.58, 0.59, 0.6] },
+      { x: [0.78, 0.9, 0.945, 0.92, 0.915, 0.95, 1.005, 0.975, 0.925, 0.88], y: [0.5, 0.6, 0.71, 0.705, 0.715, 0.745, 0.79, 0.775, 0.755, 0.745], crease: 0.45 },
+      { x: [0.64, 0.75, 0.8, 0.81, 0.81, 0.83, 0.87, 0.82, 0.79, 0.76], y: [0.545, 0.695, 0.825, 0.8, 0.805, 0.835, 0.895, 0.88, 0.9, 0.925], crease: 0.2 },
+      { x: [0.42, 0.5, 0.54, 0.58, 0.6, 0.61, 0.62, 0.58, 0.55, 0.53], y: [0.56, 0.665, 0.74, 0.79, 0.83, 0.86, 0.875, 0.885, 0.925, 0.96], crease: 0.3 },
+      { x: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], y: [0.565, 0.66, 0.73, 0.795, 0.86, 0.88, 0.88, 0.89, 0.93, 0.968] },
+    ],
+  },
+  cabin: {
+    z: [-0.98, -0.55, -0.12, 0.3, 0.8, 1.35, 1.95],
+    lines: [
+      { x: [0.68, 0.735, 0.755, 0.765, 0.76, 0.71, 0.58], y: [0.72, 0.72, 0.72, 0.72, 0.72, 0.74, 0.8] },
+      { x: [0.67, 0.73, 0.75, 0.76, 0.755, 0.7, 0.57], y: [0.765, 0.835, 0.845, 0.855, 0.87, 0.89, 0.875] },
+      { x: [0.6, 0.6, 0.565, 0.56, 0.55, 0.53, 0.5], y: [0.775, 0.975, 1.135, 1.19, 1.15, 1.035, 0.888], crease: 0.3 },
+      { x: [0.33, 0.33, 0.33, 0.33, 0.33, 0.31, 0.28], y: [0.785, 1.005, 1.185, 1.248, 1.212, 1.08, 0.9] },
+      { x: [0, 0, 0, 0, 0, 0, 0], y: [0.785, 1.012, 1.195, 1.26, 1.225, 1.092, 0.905] },
+    ],
+  },
+  noseSweep: 0.3,
+  tailSweep: 0.2,
+  screenSweep: 0.24,
+  noseRound: 0.17,
+  noseFace: 0.62,
+  tailRound: 0.1,
+  tailFace: 0.88,
+  flare: 0.02,
 };
+
+const smooth = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Smooth value of a line at station z. Tangents are limited so that uneven stations never overshoot. */
+function along(zs: readonly number[], vs: readonly number[], z: number): number {
+  const n = zs.length;
+  if (z <= zs[0]) return vs[0];
+  if (z >= zs[n - 1]) return vs[n - 1];
+  let i = 0;
+  while (z > zs[i + 1]) i++;
+  const slope = (k: number) => (vs[k + 1] - vs[k]) / (zs[k + 1] - zs[k]);
+  const tangent = (k: number) => {
+    if (k === 0) return slope(0);
+    if (k === n - 1) return slope(n - 2);
+    const a = zs[k] - zs[k - 1];
+    const b = zs[k + 1] - zs[k];
+    return (slope(k - 1) * b + slope(k) * a) / (a + b);
+  };
+  const h = zs[i + 1] - zs[i];
+  const t = (z - zs[i]) / h;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    vs[i] * (2 * t3 - 3 * t2 + 1) + tangent(i) * h * (t3 - 2 * t2 + t) + vs[i + 1] * (3 * t2 - 2 * t3) + tangent(i + 1) * h * (t3 - t2)
+  );
+}
+
+/** Point on a loft: v runs 0 (first line) to 1 (centreline). */
+function loftPoint(loft: Loft, z: number, v: number): [number, number] {
+  const n = loft.lines.length;
+  const f = Math.max(0, Math.min(1, v)) * (n - 1);
+  const i = Math.min(n - 2, Math.floor(f));
+  const t = f - i;
+  const xs = loft.lines.map((l) => along(loft.z, l.x, z));
+  const ys = loft.lines.map((l) => along(loft.z, l.y, z));
+  const out: [number, number] = [0, 0];
+  for (const [axis, p] of [[0, xs], [1, ys]] as const) {
+    const d = p[i + 1] - p[i];
+    // Mirror past the centreline so the surface crosses it level
+    const before = i > 0 ? p[i - 1] : p[i] - d;
+    const after = i + 2 < n ? p[i + 2] : axis === 0 ? -p[i] : p[i];
+    const cA = loft.lines[i].crease ?? 0;
+    const cB = loft.lines[i + 1].crease ?? 0;
+    const mA = ((p[i + 1] - before) / 2) * (1 - cA) + d * cA;
+    const mB = ((after - p[i]) / 2) * (1 - cB) + d * cB;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    out[axis] = p[i] * (2 * t3 - 3 * t2 + 1) + mA * (t3 - 2 * t2 + t) + p[i + 1] * (3 * t2 - 2 * t3) + mB * (t3 - t2);
+  }
+  return out;
+}
 
 /** Builds the skin panels of one car from its shape. */
 export function bodyPanels(shape: BodyShape) {
-const bump = (d: number, w: number) => Math.exp(-(d * d) / (w * w));
-const spow = (v: number, e: number) => Math.sign(v) * Math.pow(Math.abs(v), e);
+  const { hull, cabin } = shape;
+  const z0 = hull.z[0];
+  const z1 = hull.z[hull.z.length - 1];
 
-/** Lower body: v = 0 at the sill, 1 on the centreline of the deck. */
-function hullPoint(z: number, v: number, side: number): THREE.Vector3 {
-  const w = at(shape.hullW, z);
-  const top = at(shape.hullTop, z);
-  const mid = at(shape.hullMid, z);
-  const bottom = 0.165 + 0.05 * bump(z + 2.3, 0.3) + 0.09 * bump(z - 2.35, 0.35);
-  const haunch = shape.haunchFront * bump(z - shape.front.z, 0.46) + shape.haunchRear * bump(z - shape.rear.z, 0.5);
-  let x: number;
-  let y: number;
-  if (v < 0.34) {
-    const t = v / 0.34;
-    // Side: tucked sill, then a scooped flank between the wheels
-    const scoop = shape.scoop * Math.sin(Math.PI * t) * bump(z - 0.05, 0.62);
-    x = w * (0.925 + 0.075 * Math.sin((t * Math.PI) / 2)) - scoop;
-    y = bottom + (mid - bottom) * t;
-  } else {
-    const f = ((v - 0.34) / 0.66) * (Math.PI / 2);
-    const cx = spow(Math.cos(f), shape.deckEdge);
-    x = w * cx;
-    y = mid + (top - mid) * spow(Math.sin(f), 0.62) + haunch * bump(cx - 0.84, 0.2);
-  }
-  return new THREE.Vector3(x * side, y, z);
-}
-
-function cabinPoint(z: number, v: number, side: number, inflate: number): THREE.Vector3 {
-  const f = v * (Math.PI / 2);
-  const w = at(shape.cabinW, z) + inflate;
-  const top = at(shape.cabinTop, z) + inflate;
-  const tumble = 1 - 0.17 * Math.sin(f);
-  return new THREE.Vector3(w * spow(Math.cos(f), shape.roofEdge) * tumble * side, 0.66 + (top - 0.66) * spow(Math.sin(f), 0.74), z);
-}
-
-function patch(nz: number, nv: number, point: (i: number, j: number) => THREE.Vector3, flip: boolean): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const idx: number[] = [];
-  for (let i = 0; i <= nz; i++) for (let j = 0; j <= nv; j++) pos.push(...point(i / nz, j / nv).toArray());
-  for (let i = 0; i < nz; i++) {
-    for (let j = 0; j < nv; j++) {
-      const a = i * (nv + 1) + j;
-      const b = a + nv + 1;
-      if (flip) idx.push(a, a + 1, b, a + 1, b + 1, b);
-      else idx.push(a, b, a + 1, a + 1, b, b + 1);
+  function hullPoint(z: number, v: number, side: number): THREE.Vector3 {
+    let [x, y] = loftPoint(hull, z, v);
+    for (const a of [shape.front, shape.rear]) {
+      const d = Math.hypot(z - a.z, y - a.y) - a.arch;
+      if (y < 0.8 && v < 0.62) x += shape.flare * Math.exp(-(d * d) / 0.0045) * smooth(0.62, 0.45, v);
     }
+    const w = x / 0.9;
+    const sweep = Math.pow(Math.abs(w), 2.4);
+    const dz = shape.noseSweep * sweep * smooth(-1.0, z0, z) - shape.tailSweep * sweep * smooth(1.3, z1, z);
+    return new THREE.Vector3(x * side, y, z + dz);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
 
-/** Whole lower body as one continuous skin, with rounded nose and tail. */
-function buildHull(): THREE.BufferGeometry {
-  const { z0, z1 } = shape;
-  const cap = 0.1; // share of the length parameter spent rounding each end
-  return patch(
-    96,
-    56,
-    (u, q) => {
-      const side = q < 0.5 ? -1 : 1;
-      const v = 1 - Math.abs(q * 2 - 1);
-      const shaped = side < 0 ? q * 2 : 2 - q * 2;
-      let z: number;
-      let shrink = 0;
-      if (u < cap) {
-        const a = (1 - u / cap) * (Math.PI / 2);
-        z = z0 + 0.1 - Math.sin(a) * 0.1;
-        shrink = 1 - Math.cos(a);
-      } else if (u > 1 - cap) {
-        const a = ((u - 1 + cap) / cap) * (Math.PI / 2);
-        z = z1 - 0.07 + Math.sin(a) * 0.07;
-        shrink = 1 - Math.cos(a);
-      } else {
-        z = z0 + 0.1 + ((u - cap) / (1 - 2 * cap)) * (z1 - z0 - 0.17);
+  function cabinPoint(z: number, v: number, side: number, inflate: number): THREE.Vector3 {
+    const [x, y] = loftPoint(cabin, z, v);
+    const [xa, ya] = loftPoint(cabin, z, v - 0.02);
+    const [xb, yb] = loftPoint(cabin, z, v + 0.02);
+    const len = Math.hypot(xb - xa, yb - ya) || 1;
+    const px = x + ((yb - ya) / len) * inflate;
+    const dz = shape.screenSweep * Math.pow(Math.abs(x) / 0.65, 2) * smooth(0.1, -0.7, z);
+    return new THREE.Vector3(px * side, y - ((xb - xa) / len) * inflate, z + dz);
+  }
+
+  function patch(nz: number, nv: number, point: (i: number, j: number) => THREE.Vector3, flip: boolean): THREE.BufferGeometry {
+    const pos: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i <= nz; i++) for (let j = 0; j <= nv; j++) pos.push(...point(i / nz, j / nv).toArray());
+    for (let i = 0; i < nz; i++) {
+      for (let j = 0; j < nv; j++) {
+        const a = i * (nv + 1) + j;
+        const b = a + nv + 1;
+        if (flip) idx.push(a, a + 1, b, a + 1, b + 1, b);
+        else idx.push(a, b, a + 1, a + 1, b, b + 1);
       }
-      const p = hullPoint(z, Math.min(v, shaped), side);
-      const cy = at(shape.hullMid, z);
-      // Ends curl in by a hand's width, then close flat
-      const k = shrink > 0.999 ? 1 : shrink * shape.tuck;
-      p.x *= 1 - k;
-      p.y = cy + (p.y - cy) * (1 - (shrink > 0.999 ? 1 : shrink * 0.3));
-      return p;
-    },
-    false,
-  );
-}
-
-/** A piece of the greenhouse surface between two stations and two heights on one or both sides. */
-function buildCabinPatch(z0: number, z1: number, v0: number, v1: number, inflate: number, side?: number): THREE.BufferGeometry {
-  if (side !== undefined) {
-    return patch(24, 8, (u, q) => cabinPoint(z0 + (z1 - z0) * u, v0 + (v1 - v0) * q, side, inflate), side > 0);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
   }
-  return patch(
-    40,
-    40,
-    (u, q) => {
-      const s = q < 0.5 ? -1 : 1;
-      const v = q < 0.5 ? q * 2 : 2 - q * 2;
-      return cabinPoint(z0 + (z1 - z0) * u, v0 + (1 - v0) * v, s, inflate);
-    },
-    false,
-  );
-}
 
-/** Outermost x of the body skin at a given station and height. */
-function flankX(z: number, y: number): number {
-  let best = 0;
-  for (let v = 0; v <= 0.9; v += 0.01) {
-    const p = hullPoint(z, v, 1);
-    const q = hullPoint(z, v + 0.01, 1);
-    if (y >= Math.min(p.y, q.y) && y <= Math.max(p.y, q.y)) best = Math.max(best, p.x);
+  const cap = 0.1; // share of the length parameter spent rounding each end
+
+  /** The finished skin: u runs nose to tail including the rounded ends, v from sill to centreline. */
+  function skinPoint(u: number, v: number, side: number): THREE.Vector3 {
+    const nose = u < 0.5;
+    const end = nose ? (cap - u) / cap : (u - 1 + cap) / cap; // 0..1 across the rounded end
+    const round = nose ? shape.noseRound : shape.tailRound;
+    const z = nose ? Math.max(z0, z0 + ((u - cap) / (1 - 2 * cap)) * (z1 - z0)) : Math.min(z1, z0 + ((u - cap) / (1 - 2 * cap)) * (z1 - z0));
+    const p = hullPoint(z, v, side);
+    // Shift the whole end so the rounded edge stays inside the stated length
+    p.z += (nose ? round : -round) * smooth(0.5, 1, Math.abs(u * 2 - 1));
+    if (end <= 0) return p;
+    const a = Math.min(1, end * 1.15) * (Math.PI / 2);
+    const fold = 1 - Math.cos(a);
+    const low = loftPoint(hull, z, 0)[1];
+    p.z += (nose ? -1 : 1) * Math.sin(a) * round;
+    p.x *= 1 - (fold * round) / 0.9;
+    // Tops round over more than bottoms, then the face drops straight down to the sill
+    p.y -= (p.y - low) * fold * (1 - (nose ? shape.noseFace : shape.tailFace));
+    if (u === 0 || u === 1) p.y = low;
+    return p;
   }
-  return best || at(shape.hullW, z) * 0.925;
-}
 
-/** Rolled wheel-arch lip that follows the flank it sits on. */
-function buildArchLip(axle: Axle, side: number): THREE.BufferGeometry {
-  return patch(
-    30,
-    8,
-    (u, q) => {
-      const a = -0.36 + u * (Math.PI + 0.72);
-      const ring = q * Math.PI * 2;
-      const r = axle.arch + Math.cos(ring) * 0.014;
-      const z = axle.z - Math.cos(a) * r;
-      const y = axle.y + Math.sin(a) * r;
-      const flank = flankX(axle.z - Math.cos(a) * axle.arch, axle.y + Math.sin(a) * axle.arch);
-      return new THREE.Vector3(side * (flank + Math.sin(ring) * 0.016), y, z);
-    },
-    side < 0,
-  );
-}
+  /** Whole lower body as one continuous skin, with rounded nose and tail edges closing onto flat faces. */
+  function buildHull(): THREE.BufferGeometry {
+    return patch(132, 96, (u, q) => skinPoint(u, q < 0.5 ? q * 2 : 2 - q * 2, q < 0.5 ? -1 : 1), false);
+  }
 
-return { buildHull, buildCabinPatch, buildArchLip };
+  /** A piece of the greenhouse between two stations and two heights, on one side or across both. */
+  function buildCabinPatch(a: number, b: number, v0: number, v1: number, inflate: number, side?: number): THREE.BufferGeometry {
+    if (side !== undefined) {
+      return patch(24, 8, (u, q) => cabinPoint(a + (b - a) * u, v0 + (v1 - v0) * q, side, inflate), side > 0);
+    }
+    return patch(
+      44,
+      48,
+      (u, q) => cabinPoint(a + (b - a) * u, v0 + (1 - v0) * (q < 0.5 ? q * 2 : 2 - q * 2), q < 0.5 ? -1 : 1, inflate),
+      false,
+    );
+  }
+
+  // Samples of the finished flank, for parts that have to sit on it
+  const flank: THREE.Vector3[] = [];
+  for (let u = 0.08; u <= 0.92; u += 0.004) for (let v = 0; v <= 0.66; v += 0.012) flank.push(skinPoint(u, v, 1));
+
+  /** x of the body skin at a given station and height. */
+  function flankX(z: number, y: number): number {
+    let sum = 0;
+    let weight = 0;
+    for (const p of flank) {
+      const d2 = (p.z - z) ** 2 + (p.y - y) ** 2;
+      if (d2 > 0.0036) continue;
+      const w = 1 / (d2 * d2 + 1e-9);
+      sum += p.x * w;
+      weight += w;
+    }
+    return weight > 0 ? sum / weight : 0.86;
+  }
+
+  /** Flat blade under the nose that follows its curve in plan. */
+  function buildSplitter(reach: number, y: number): THREE.BufferGeometry {
+    const outline: THREE.Vector2[] = [];
+    for (let i = -20; i <= 20; i++) {
+      const t = i / 20;
+      const p = skinPoint(0.02, 1 - Math.abs(t), t < 0 ? -1 : 1);
+      outline.push(new THREE.Vector2(p.x * 1.02, p.z - reach * (1 - 0.6 * t * t)));
+    }
+    outline.push(new THREE.Vector2(0.86, -1.72), new THREE.Vector2(-0.86, -1.72));
+    return new THREE.ExtrudeGeometry(new THREE.Shape(outline), { depth: 0.018, bevelEnabled: false }).rotateX(Math.PI / 2).translate(0, y, 0);
+  }
+
+  /** Rolled wheel-arch lip that follows the flank it sits on. */
+  function buildArchLip(axle: Axle, side: number): THREE.BufferGeometry {
+    return patch(
+      40,
+      8,
+      (u, q) => {
+        const a = -0.42 + u * (Math.PI + 0.84);
+        const ring = q * Math.PI * 2;
+        const r = axle.arch + Math.cos(ring) * 0.012;
+        const skin = flankX(axle.z - Math.cos(a) * axle.arch, axle.y + Math.sin(a) * axle.arch);
+        return new THREE.Vector3(side * (skin - 0.004 + Math.sin(ring) * 0.014), axle.y + Math.sin(a) * r, axle.z - Math.cos(a) * r);
+      },
+      side < 0,
+    );
+  }
+
+  /** Inside of a wheel arch: a half tunnel closed on the inboard side. */
+  function buildWheelWell(axle: Axle, side: number): THREE.BufferGeometry {
+    return patch(
+      20,
+      3,
+      (u, q) => {
+        const a = -0.45 + u * (Math.PI + 0.9);
+        const r = q > 0.7 ? 0.02 : axle.arch + 0.012;
+        const z = axle.z - Math.cos(a) * r;
+        const roof = along(hull.z, hull.lines[5].y, z) - 0.05;
+        const y = axle.y + Math.sin(a) * r;
+        const x = q < 0.2 ? flankX(axle.z - Math.cos(a) * axle.arch, axle.y + Math.sin(a) * axle.arch) - 0.03 : q < 0.5 ? 0.66 : 0.46;
+        return new THREE.Vector3(side * x, q < 0.2 ? y : Math.min(roof, y), z);
+      },
+      side > 0,
+    );
+  }
+
+  return { buildHull, buildSplitter, buildCabinPatch, buildArchLip, buildWheelWell };
 }

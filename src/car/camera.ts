@@ -171,7 +171,7 @@ export class ChaseCamera {
   }
 
   public update(state: CarState, dt: number, elapsed = 0): void {
-    const safeDt = clamp(dt, 0, 0.05);
+    const safeDt = clamp(dt, 0, 0.25);
 
     if (this.mode !== 'chase') {
       this.beginBlendToChase(0.85);

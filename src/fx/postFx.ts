@@ -30,9 +30,8 @@ export interface PostFxSystem {
   setQuality: (tier: QualityTier) => void;
   /**
    * @param speedT Normalized speed where ~0.565 = 130 km/h and 1.0 = 230 km/h.
-   * @param boosting True while boost flame is firing.
    */
-  setSpeedFactor: (speedT: number, boosting?: boolean) => void;
+  setSpeedFactor: (speedT: number) => void;
   setReducedMotion: (reduced: boolean) => void;
   dispose: () => void;
 }
@@ -211,7 +210,7 @@ export function createPostFx(
     }
   };
 
-  const setSpeedFactor = (speedT: number, boosting = false) => {
+  const setSpeedFactor = (speedT: number) => {
     if (isReducedMotion || currentQuality === 'low') {
       if (chromaticPass.enabled) {
         currentOffsetX = 0;
@@ -221,9 +220,9 @@ export function createPostFx(
       return;
     }
 
-    // Ramp radial chromatic split ONLY above ~130 km/h (speedT ~ 0.565) or during boost.
+    // Ramp radial chromatic split ONLY above ~130 km/h (speedT ~ 0.565).
     const t = Math.min(Math.max((speedT - 0.56) / 0.44, 0), 1.25);
-    const target = t * t * 0.0006 + (boosting ? 0.0005 : 0);
+    const target = t * t * 0.0006;
     currentOffsetX += (target - currentOffsetX) * 0.16;
 
     if (currentOffsetX < 0.00005) {

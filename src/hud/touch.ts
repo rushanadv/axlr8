@@ -1,6 +1,6 @@
 import type { CarInput } from '../types';
 
-type ControlAction = 'left' | 'right' | 'gas' | 'brake' | 'drift' | 'boost';
+type ControlAction = 'left' | 'right' | 'gas' | 'brake' | 'drift';
 
 function detectTouchCapable(): boolean {
   try {
@@ -54,15 +54,14 @@ export class TouchControls {
     );
     this.steerCluster.append(leftPad, rightPad);
 
-    // Right cluster: Boost + Drift (upper row), Brake + Gas (primary thumb row)
+    // Right cluster: Drift (upper row), Brake + Gas (primary thumb row)
     const actionCluster = document.createElement('div');
     actionCluster.className = 'touch-cluster touch-right';
 
     const auxRow = document.createElement('div');
     auxRow.className = 'touch-row';
     const driftPad = this.createPad('drift', 'Drift', '<span>DRIFT</span>', 'touch-pad touch-aux touch-drift');
-    const boostPad = this.createPad('boost', 'Boost', '<span>BOOST</span>', 'touch-pad touch-aux touch-boost');
-    auxRow.append(driftPad, boostPad);
+    auxRow.append(driftPad);
 
     const driveRow = document.createElement('div');
     driveRow.className = 'touch-row';
@@ -211,7 +210,6 @@ export class TouchControls {
     let gas = false;
     let brake = false;
     let drift = false;
-    let boost = false;
 
     for (const action of this.activePointers.values()) {
       switch (action) {
@@ -220,7 +218,6 @@ export class TouchControls {
         case 'gas': gas = true; break;
         case 'brake': brake = true; break;
         case 'drift': drift = true; break;
-        case 'boost': boost = true; break;
       }
     }
 
@@ -232,7 +229,6 @@ export class TouchControls {
       brake: brake ? 1 : 0,
       steer,
       handbrake: drift,
-      boost,
     };
   }
 

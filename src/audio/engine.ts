@@ -1,3 +1,4 @@
+import { GRASS } from '../car/surface';
 import type { CarState, GameMode } from '../types';
 import type { CarSpec } from '../car/specs';
 
@@ -114,18 +115,18 @@ export class SoundEngine {
     }
     this.cutTimer = Math.max(0, this.cutTimer - dt);
     const moving = mode === 'racing';
-    const slip = moving ? clamp01((Math.abs(car.slipAngle) - 0.09) / 0.4) * clamp01(car.speedAbs / 9) : 0;
-    const lock = moving && car.braking && car.speedAbs > 6 ? 0.25 : 0;
+    const tyres = Math.max(...car.wheelSlip);
+    const slip = moving ? clamp01((tyres - 1.05) / 1.8) * clamp01(car.speedAbs / 7) * (car.surface === GRASS ? 0.1 : 1) : 0;
+    const lock = moving && car.braking && tyres > 1.1 && car.speedAbs > 4 ? 0.25 : 0;
     this.car.port.postMessage({
       state: {
         rpm: Math.max(this.spec.idle, car.rpm * this.spec.redline),
-        load: moving && car.boosting ? 1 : throttle,
+        load: throttle,
         engine: live ? 1 : mode === 'title' ? 0.35 : 0,
         slip: Math.max(slip, lock),
         lock: lock > 0 ? 1 : 0,
         speed: moving ? car.speedAbs : 0,
         air: mode === 'paused' ? 0.3 : 1,
-        boost: moving && car.boosting ? 1 : 0,
         cut: this.cutTimer > 0 ? 1 : 0,
       },
     });

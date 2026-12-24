@@ -183,7 +183,7 @@ export function buildBayWater(
   let waterMesh: THREE.Mesh | null = null;
   if (waterGeo) {
     waterMesh = new THREE.Mesh(waterGeo, material);
-    waterMesh.name = 'MarinaBayWater';
+    waterMesh.name = 'water';
     waterMesh.matrixAutoUpdate = false;
     waterMesh.updateMatrix();
     waterMesh.renderOrder = 0;

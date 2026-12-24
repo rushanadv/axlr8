@@ -1,7 +1,7 @@
 import type { GameMode, LapResult } from '../types';
 
-export const BEST_LAP_STORAGE_KEY = 'axlr8_best_lap_ms_v2';
-export const BEST_SPLITS_STORAGE_KEY = 'axlr8_best_splits_v2';
+import { bestLapKey, bestSplitsKey } from '../tracks';
+
 const INTRO_SEEN_SESSION_KEY = 'axlr8_intro_seen';
 
 export const INTRO_DURATION_MS = 2000;
@@ -48,15 +48,15 @@ function writeStorage(storage: 'local' | 'session', key: string, value: string):
   }
 }
 
-function parseBestLap(): number | null {
-  const raw = readStorage('local', BEST_LAP_STORAGE_KEY);
+function parseBestLap(trackId: string): number | null {
+  const raw = readStorage('local', bestLapKey(trackId));
   if (!raw) return null;
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function parseBestSplits(): number[] | null {
-  const raw = readStorage('local', BEST_SPLITS_STORAGE_KEY);
+function parseBestSplits(trackId: string): number[] | null {
+  const raw = readStorage('local', bestSplitsKey(trackId));
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
@@ -80,13 +80,15 @@ export class GameFlow {
   private splitsMs: number[] = [];
   private topSpeedKmh = 0;
   private splitDeltaMs: number | null = null;
-  private bestLapMs: number | null = parseBestLap();
-  private bestSplitsMs: number[] | null = parseBestSplits();
+  private bestLapMs: number | null = null;
+  private bestSplitsMs: number[] | null = null;
   private lastResult: LapResult | null = null;
   private readonly callbacks: FlowCallbacks;
 
-  constructor(callbacks: FlowCallbacks = {}) {
+  constructor(private readonly trackId: string, callbacks: FlowCallbacks = {}) {
     this.callbacks = callbacks;
+    this.bestLapMs = parseBestLap(trackId);
+    this.bestSplitsMs = parseBestSplits(trackId);
   }
 
   /** Should be called once at startup after UI/scene are wired. */
@@ -223,8 +225,8 @@ export class GameFlow {
     if (isNewBest) {
       this.bestLapMs = lapTimeMs;
       this.bestSplitsMs = this.splitsMs.slice();
-      writeStorage('local', BEST_LAP_STORAGE_KEY, String(lapTimeMs));
-      writeStorage('local', BEST_SPLITS_STORAGE_KEY, JSON.stringify(this.bestSplitsMs));
+      writeStorage('local', bestLapKey(this.trackId), String(lapTimeMs));
+      writeStorage('local', bestSplitsKey(this.trackId), JSON.stringify(this.bestSplitsMs));
     }
 
     const result: LapResult = {

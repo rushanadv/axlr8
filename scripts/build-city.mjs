@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Converts .cache/osm-raw.json + data/landmark-overrides.json into compact
- * public/city.json matching CityData in src/types.ts.
+ * Converts one track's cached OSM data into the compact CityData file the game loads.
+ *   node scripts/build-city.mjs [track]     tracks are defined in data/tracks.json
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,26 +11,27 @@ import earcut from 'earcut';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const RAW_FILE = path.join(ROOT, '.cache', 'osm-raw.json');
+const TRACKS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tracks.json'), 'utf8'));
+const TRACK_ID = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'marina-bay';
+const TRACK = TRACKS[TRACK_ID];
+if (!TRACK) {
+  console.error(`[build-city] Unknown track "${TRACK_ID}". Known: ${Object.keys(TRACKS).join(', ')}`);
+  process.exit(1);
+}
+const IS_BAY = TRACK_ID === 'marina-bay';
+const RAW_FILE = path.join(ROOT, '.cache', TRACK.raw);
 const OVERRIDES_FILE = path.join(ROOT, 'data', 'landmark-overrides.json');
 const OUT_DIR = path.join(ROOT, 'public');
-const OUT_FILE = path.join(OUT_DIR, 'city.json');
+const OUT_FILE = path.join(OUT_DIR, TRACK.out);
 
-// Exact requested bounds (south, west, north, east)
-const BOUNDS_GEO = {
-  south: 1.2775,
-  west: 103.8475,
-  north: 1.2965,
-  east: 103.8665,
-  centerLat: 1.2870,
-  centerLon: 103.8570,
-};
+// Exact bounds (south, west, north, east) and the point that becomes x = 0, z = 0
+const BOUNDS_GEO = TRACK.bounds;
 
 const WATER_Y = -2.2;
-const ROUTE_MIN_HALF_WIDTH = 8.0;
+const ROUTE_MIN_HALF_WIDTH = TRACK.halfWidth ?? 8.0;
 const ROUTE_BUILDING_CLEARANCE = 9.0; // >= 8.5 m guarantee after rounding
 const ELEVATED_HEIGHT = 14.0;
-const CHECKPOINT_COUNT = 11;
+const CHECKPOINT_COUNT = TRACK.checkpoints ?? 11;
 
 const EARTH_RADIUS = 6378137;
 const DEG2RAD = Math.PI / 180;
@@ -525,6 +526,48 @@ function estimateHeight(tags, area) {
   return 22;
 }
 
+const CSS_COLORS = {
+  white: 0xffffff, beige: 0xe6dcc0, lightgrey: 0xd3d3d3, lightgray: 0xd3d3d3, grey: 0x8c8c8c, gray: 0x8c8c8c,
+  black: 0x2a2a2a, brown: 0x7a4f35, red: 0xa53c30, orange: 0xd08040, yellow: 0xe6cc6a, blue: 0x5f7fa8, green: 0x6b8f6b,
+  pink: 0xe0b0a8, maroon: 0x6d2f2a, silver: 0xc0c0c0, cream: 0xf5ecd0, tan: 0xd2b48c, ivory: 0xfffff0, lightblue: 0xadd8e6,
+};
+function parseColor(value) {
+  if (!value) return undefined;
+  const v = value.trim().toLowerCase().split(';')[0];
+  if (v in CSS_COLORS) return CSS_COLORS[v];
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/.exec(v);
+  if (!m) return undefined;
+  const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1];
+  return parseInt(h, 16);
+}
+
+/** What OSM knows about a building beyond its outline: type of place, colours, roof and block number. */
+function describeBuilding(c, area) {
+  const t = c.tags;
+  const out = {};
+  const b = (t.building || '').toLowerCase();
+  const year = parseInt(t.start_date, 10);
+  const number = t['addr:housenumber'];
+  const hdb = /hdb/i.test(`${t.residential || ''} ${t.operator || ''} ${t.owner || ''}`) || /^blk /i.test(t.name || '');
+  if (hdb || (TRACK.hdb && !c.isPart && c.height > 11 && area > 220 && (/^(apartments|residential)$/.test(b) || (b === 'yes' && c.height > 27 && /^\d+[a-z]?$/i.test(number || '') && !t.name)) && !t.condo && !/condo/i.test(t.residential || ''))) {
+    out.use = 'hdb';
+    const block = /^(?:blk )?(\d+[a-z]?)$/i.exec(number || '') ?? /^blk (\d+[a-z]?)/i.exec(t.name || '');
+    if (block) out.block = block[1].toUpperCase();
+  } else if (!c.isPart && area < 420 && area > 30 && c.height <= 17 && c.minHeight === 0 && !/^(roof|school|church|temple|mosque|house|semidetached_house|train_station|service)$/.test(b)
+    // OSM dates many shophouses by their restoration, so on a shophouse track only a clearly newer year rules one out
+    && ((year && year < 1965) || b === 'terrace' || (TRACK.shophouses && !(year > 1992) && area < 300))) {
+    out.use = 'shophouse';
+  } else if (b === 'retail' || b === 'mall' || t.shop === 'mall' || t.shop === 'department_store' || (TRACK.malls && TRACK.malls.some((m) => (t.name || '').includes(m)))) {
+    out.use = 'mall';
+  }
+  const wall = parseColor(t['building:colour']);
+  if (wall !== undefined) out.color = wall;
+  const roof = parseColor(t['roof:colour']);
+  if (roof !== undefined && (out.use === 'shophouse' || /gabled|hipped/.test(t['roof:shape'] || ''))) out.roofColor = roof;
+  if (/gabled|hipped|mansard/.test(t['roof:shape'] || '') || out.use === 'shophouse') out.pitched = true;
+  return out;
+}
+
 // Hand-traced fallback Marina Bay + Singapore River + Marina Channel (only merged if OSM misses checks)
 function fallbackMarinaBayPoly() {
   const geo = [
@@ -700,7 +743,7 @@ function main() {
   }
 
   // Verify Marina Bay, Singapore River, and Marina Channel are covered by water!
-  const waterCheckPts = [
+  const waterCheckPts = !IS_BAY ? [] : [
     { name: 'Marina Bay center', ll: [1.2850, 103.8568] },
     { name: 'Singapore River (Esplanade Bridge)', ll: [1.2875, 103.8538] },
     { name: 'Marina Channel (Bayfront Bridge)', ll: [1.2865, 103.8606] },
@@ -783,6 +826,7 @@ function main() {
   const hero = overrides.heroLandmarks;
   const landmarks = [];
 
+  if (IS_BAY) {
   // MBS: 3 real towers + SkyPark axis yaw
   const mbsTowerPts = [];
   for (const tid of hero.mbs.towerWayIds) {
@@ -894,6 +938,9 @@ function main() {
     points: stPts,
   });
 
+  }
+  for (const l of TRACK.landmarks ?? []) landmarks.push(l);
+
   // ---------- 4. Roads & Route Graph ----------
   const DRIVABLE_HW = new Set([
     'motorway', 'motorway_link', 'trunk', 'trunk_link',
@@ -904,10 +951,7 @@ function main() {
     'trunk', 'trunk_link', 'primary', 'primary_link',
     'secondary', 'secondary_link', 'tertiary', 'tertiary_link',
   ]);
-  const TARGET_STREETS = new Set([
-    'Esplanade Drive', 'Fullerton Road', 'Collyer Quay',
-    'Marina Boulevard', 'Bayfront Avenue', 'Raffles Avenue',
-  ]);
+  const TARGET_STREETS = new Set(TRACK.streets);
 
   function estimateRoadWidth(tags) {
     const hw = tags.highway || '';
@@ -1051,16 +1095,8 @@ function main() {
     return null;
   }
 
-  // Reference waypoints around Marina Bay anticlockwise:
-  // Esplanade Dr -> Fullerton Rd -> Collyer Quay -> Marina Blvd -> Bayfront Ave -> Raffles Ave -> Esplanade Dr
-  const routeRefs = [
-    { name: 'Esplanade Drive', lat: 1.28893, lon: 103.85437 },
-    { name: 'Fullerton Road',  lat: 1.28388, lon: 103.85293 },
-    { name: 'Collyer Quay',    lat: 1.28078, lon: 103.85417 },
-    { name: 'Marina Boulevard',lat: 1.28256, lon: 103.85942 },
-    { name: 'Bayfront Avenue', lat: 1.28586, lon: 103.86090 },
-    { name: 'Raffles Avenue',  lat: 1.28971, lon: 103.85808 },
-  ];
+  // Places the lap passes through, in order. The lap follows the real one-way directions between them.
+  const routeRefs = TRACK.via;
 
   // Try matching exact carriageway nodes cleanly so the whole loop connects one-way!
   function findCandidateNodes(ref, maxDist = 75) {
@@ -1079,7 +1115,7 @@ function main() {
     return out.slice(0, 8).map((c) => c.nid);
   }
 
-  const startCandidates = findCandidateNodes(routeRefs[0], 60);
+  const startCandidates = IS_BAY ? findCandidateNodes(routeRefs[0], 60) : [];
   const fullLoopLegs = [...routeRefs];
   let bestLoop = null;
   let bestLoopLen = Infinity;
@@ -1127,7 +1163,7 @@ function main() {
   }
 
   if (!bestLoop) {
-    console.warn('[build-city] Strict southbound search failed; trying relaxed loop search.');
+    if (IS_BAY) console.warn('[build-city] Strict southbound search failed; trying relaxed loop search.');
     const anchors = routeRefs.map((r) => findNearestGraphNode(r.lat, r.lon, r.name));
     const legs = [];
     for (let i = 0; i < anchors.length; i++) {
@@ -1136,6 +1172,10 @@ function main() {
         throw new Error(`Failed to route leg ${routeRefs[i].name} -> ${routeRefs[(i + 1) % anchors.length].name}`);
       }
       legs.push(...seg);
+      if (process.argv.includes('--legs')) {
+        const at = nodePos(anchors[i]).map(Math.round);
+        console.log(`[leg] ${routeRefs[i].name} @${at}: ${[...new Set(seg.map((e) => e.street))].join(' > ')} ${Math.round(seg.reduce((s, e) => s + e.dist, 0))} m`);
+      }
     }
     bestLoop = { startNode: anchors[0], edges: legs };
   }
@@ -1153,7 +1193,7 @@ function main() {
   rawPts.pop();
 
   // Fill blank street names from previous non-blank segment
-  let lastStreet = rawPts.find((p) => p.street)?.street || 'Esplanade Drive';
+  let lastStreet = rawPts.find((p) => p.street)?.street || routeRefs[0].name;
   for (const p of rawPts) {
     if (p.street) lastStreet = p.street;
     else p.street = lastStreet;
@@ -1162,7 +1202,7 @@ function main() {
   // Ensure anticlockwise winding in (x, z): negative signed area = CCW from above!
   const rawFlat = [];
   for (const p of rawPts) rawFlat.push(p.x, p.z);
-  if (signedArea(rawFlat) > 0) {
+  if (IS_BAY && signedArea(rawFlat) > 0) {
     rawPts.reverse();
   }
 
@@ -1228,6 +1268,22 @@ function main() {
     resampled.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
   }
 
+  // OSM draws a junction turn as one sharp point. Relax those points until a car can follow them.
+  if (!IS_BAY) {
+    for (let it = 0; it < 60; it++) {
+      const n = resampled.length;
+      const next = resampled.map((p) => p.slice());
+      for (let i = 0; i < n; i++) {
+        const a = resampled[(i - 1 + n) % n], p = resampled[i], b = resampled[(i + 1) % n];
+        let turn = Math.atan2(b[1] - p[1], b[0] - p[0]) - Math.atan2(p[1] - a[1], p[0] - a[0]);
+        turn = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
+        if (turn < 0.42) continue;
+        next[i] = [p[0] * 0.5 + (a[0] + b[0]) * 0.25, p[1] * 0.5 + (a[1] + b[1]) * 0.25];
+      }
+      for (let i = 0; i < n; i++) resampled[i] = next[i];
+    }
+  }
+
   // Rotate resampled loop so index 0 sits right on Esplanade Drive facing south near 1.28893, 103.85437
   const [startTargetX, startTargetZ] = project(routeRefs[0].lat, routeRefs[0].lon);
   let startIdx = 0, bestStartD = Infinity;
@@ -1235,7 +1291,7 @@ function main() {
     const [rx, rz] = resampled[i];
     const next = resampled[(i + 1) % resampled.length];
     const dz = next[1] - rz;
-    if (dz <= 0.1) continue; // must be heading south (+Z)
+    if (IS_BAY && dz <= 0.1) continue; // must be heading south (+Z)
     const d = Math.hypot(rx - startTargetX, rz - startTargetZ);
     if (d < bestStartD) { bestStartD = d; startIdx = i; }
   }
@@ -1263,7 +1319,7 @@ function main() {
       tz: round4(tz),
       halfWidth,
       curvature: 0,
-      street: meta.street || 'Marina Bay',
+      street: meta.street || routeRefs[0].name,
       bridge,
     });
   }
@@ -1303,7 +1359,7 @@ function main() {
         id: `rd_${m.wid}${chains.length > 1 ? `_${i}` : ''}`,
         highway: m.hw,
         points: flat,
-        width: round1(isRoute ? Math.max(16.0, m.width) : m.width),
+        width: round1(isRoute ? Math.max(ROUTE_MIN_HALF_WIDTH * 2, m.width) : m.width),
         drivable: !m.elevated,
       };
       if (m.tags.name) rObj.name = m.tags.name;
@@ -1319,13 +1375,13 @@ function main() {
   }
 
   // ---------- 5. Buildings & building:part ----------
-  const skyOverrides = overrides.skyscrapers;
+  const skyOverrides = IS_BAY ? overrides.skyscrapers : (TRACK.heights ?? []);
   const landmarkHeights = {};
 
   // Build suppression sets from heroLandmarks
   const suppressWayIds = new Set();
   const suppressRelIds = new Set();
-  for (const h of Object.values(hero)) {
+  for (const h of IS_BAY ? Object.values(hero) : [TRACK]) {
     for (const id of h.suppressWayIds || []) suppressWayIds.add(id);
     for (const id of h.suppressRelIds || []) suppressRelIds.add(id);
   }
@@ -1456,9 +1512,11 @@ function main() {
 
     const name = cand.tags.name || '';
     const [cx, cz] = cand.centroid;
+    // Mapped parts of a building that the game models by hand
+    if (cand.isPart && TRACK.clear?.some((c) => Math.hypot(cx - c.x, cz - c.z) < c.r)) return true;
 
     // Supertree Grove grass boxes/towers
-    if (Math.hypot(cx - stZoneX, cz - stZoneZ) < stZone.radiusM) {
+    if (IS_BAY && Math.hypot(cx - stZoneX, cz - stZoneZ) < stZone.radiusM) {
       if (cand.tags['building:material'] === 'grass' || cand.tags.man_made === 'tower') {
         return true;
       }
@@ -1519,6 +1577,7 @@ function main() {
         height = levels * 3.5;
       }
     }
+    if (height === null && TRACK.shophouses && !cand.isPart && cand.area < 300) height = 10.5;
     if (height === null) {
       height = estimateHeight(t, cand.area);
     }
@@ -1537,7 +1596,7 @@ function main() {
   }
 
   // Track MBS override height explicitly since its 3 towers are suppressed from buildings[]
-  landmarkHeights['Marina Bay Sands'] = 200;
+  if (IS_BAY) landmarkHeights['Marina Bay Sands'] = 200;
 
   // Pre-filter hero-suppressed and compute valid heights
   const liveCandidates = [];
@@ -1729,6 +1788,7 @@ function main() {
     };
     if (holes && holes.length > 0) bObj.holes = holes;
     if (c.tags.name) bObj.name = c.tags.name;
+    Object.assign(bObj, describeBuilding(c, areaFinal));
     buildings.push(bObj);
   }
 

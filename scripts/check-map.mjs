@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Generates .cache/map-check.svg and runs comprehensive geometry/contract checks
- * on public/city.json.
+ * on one track's map file.
+ *   node scripts/check-map.mjs [track]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,8 +11,15 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const CITY_FILE = path.join(ROOT, 'public', 'city.json');
-const SVG_FILE = path.join(ROOT, '.cache', 'map-check.svg');
+const TRACKS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tracks.json'), 'utf8'));
+const TRACK_ID = process.argv[2] ?? 'marina-bay';
+const TRACK = TRACKS[TRACK_ID];
+if (!TRACK) throw new Error(`Unknown track "${TRACK_ID}"`);
+const IS_BAY = TRACK_ID === 'marina-bay';
+const MAX_TURN = IS_BAY ? 0.95 : 0.62; // the Bay keeps one tight real corner
+const MIN_WIDTH = (TRACK.halfWidth ?? 8) * 2;
+const CITY_FILE = path.join(ROOT, 'public', TRACK.out);
+const SVG_FILE = path.join(ROOT, '.cache', `map-check-${TRACK_ID}.svg`);
 
 function signedArea(ring) {
   let s = 0;
@@ -153,7 +161,7 @@ ${barrierPaths}
 <line x1="${city.route[0].x}" y1="${city.route[0].z}" x2="${city.route[0].x + city.route[0].tx * 90}" y2="${city.route[0].z + city.route[0].tz * 90}" stroke="#fff" stroke-width="6"/>
 ${cpMarkers}
 ${lmMarkers}
-<text x="${b.minX + 20}" y="${b.minZ + 40}" fill="#e6f7ff" font-size="28" font-family="monospace">axlr8 Marina Bay | route ${(city.routeLength / 1000).toFixed(2)} km | bld=${city.buildings.length}</text>
+<text x="${b.minX + 20}" y="${b.minZ + 40}" fill="#e6f7ff" font-size="28" font-family="monospace">axlr8 ${TRACK.name} | route ${(city.routeLength / 1000).toFixed(2)} km | bld=${city.buildings.length}</text>
 </svg>`;
 
   fs.mkdirSync(path.dirname(SVG_FILE), { recursive: true });
@@ -246,7 +254,7 @@ ${lmMarkers}
   }
 
   // Water coverage check
-  const bayPts = [
+  const bayPts = !IS_BAY ? [] : [
     ['Marina Bay center', 0, 220],
     ['Singapore River (Esplanade Br)', -350, -55],
     ['Marina Channel (Bayfront Br)', 400, 55],
@@ -259,11 +267,11 @@ ${lmMarkers}
   // Quadrant check for landmarks
   console.log('=== MAP CHECK REPORT ===');
   console.log(`SVG written: ${SVG_FILE}`);
-  console.log(`city.json size: ${(raw.length / 1024).toFixed(1)} KB raw (${(raw.length / 1024 / 1024).toFixed(2)} MB) | ${(gz.length / 1024).toFixed(1)} KB gzip`);
+  console.log(`${TRACK.out} size: ${(raw.length / 1024).toFixed(1)} KB raw (${(raw.length / 1024 / 1024).toFixed(2)} MB) | ${(gz.length / 1024).toFixed(1)} KB gzip`);
   console.log('Stats:', city.stats);
   console.log(`Route length: ${city.routeLength} m (${(city.routeLength / 1000).toFixed(2)} km), samples: ${city.route.length}`);
-  console.log(`Route winding signed area: ${routeArea.toFixed(0)} -> ${routeCCW ? 'ANTICLOCKWISE (OK)' : 'CLOCKWISE (FAIL)'}`);
-  console.log(`Route min width: ${minW.toFixed(1)} m (${minW >= 16 ? 'OK' : 'FAIL'})`);
+  console.log(`Route winding signed area: ${routeArea.toFixed(0)} -> ${routeCCW ? 'anticlockwise' : 'clockwise'}`);
+  console.log(`Route min width: ${minW.toFixed(1)} m (${minW >= MIN_WIDTH ? 'OK' : 'FAIL'})`);
   console.log(`Route bridge points: ${bridgePts} | Elevated viaduct road segments: ${elevatedRoads}`);
   console.log(`Route start pt[0]: x=${city.route[0].x}, z=${city.route[0].z}, tx=${city.route[0].tx}, tz=${city.route[0].tz}, street=${city.route[0].street}`);
   console.log(`Closest building to route: ${minBuildingClearance.toFixed(2)} m (${closestBld}) | overlaps < 8m: ${overlaps8m}`);
@@ -292,7 +300,14 @@ ${lmMarkers}
     console.log(`  ${bl.id} ${bl.name || '(part)'} h=${bl.height}m minH=${bl.minHeight}m [${bl.bbox[0]},${bl.bbox[1]}]`);
   }
 
-  if (!routeCCW || minW < 16 || overlaps8m > 0 || barrierViolations > 0 || city.routeLength < 3500 || city.routeLength > 4500) {
+  // Sharpest turn between neighbouring points: a doubled-back or kinked route shows up here
+  const worstTurn = Math.max(...city.route.map((p, i) => {
+    const q = city.route[(i + 1) % city.route.length];
+    return Math.abs(Math.atan2(p.tx * q.tz - p.tz * q.tx, p.tx * q.tx + p.tz * q.tz));
+  }));
+  console.log(`Sharpest turn between samples: ${((worstTurn * 180) / Math.PI).toFixed(0)} deg (${worstTurn < MAX_TURN ? 'OK' : 'FAIL'})`);
+
+  if (worstTurn >= MAX_TURN || (IS_BAY && !routeCCW) || minW < MIN_WIDTH || overlaps8m > 0 || barrierViolations > 0 || city.routeLength < 2500 || city.routeLength > 4500) {
     process.exitCode = 1;
   }
 }

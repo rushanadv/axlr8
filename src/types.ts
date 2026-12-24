@@ -1,7 +1,7 @@
 /**
- * Shared contracts for axlr8 (Marina Bay, Singapore).
+ * Shared contracts for axlr8.
  *
- * Coordinate system (right-handed, metres around bbox centre 1.2870 N, 103.8570 E):
+ * Coordinate system (right-handed, metres around the centre of the track's map):
  *   +X = East, -X = West
  *   +Z = South, -Z = North
  *   +Y = Up (drivable road plane is y = 0; bay water is y = -2.2)
@@ -46,6 +46,15 @@ export interface CityBuilding {
   kind: 'tower' | 'commercial' | 'civic' | 'residential' | 'heritage' | 'other';
   /** Optional name from OSM (never used to draw real brand logos). */
   name?: string;
+  /** What OSM says the place is, where it changes how the building should look. */
+  use?: 'shophouse' | 'hdb' | 'mall';
+  /** Wall and roof colours from OSM, 0xrrggbb. */
+  color?: number;
+  roofColor?: number;
+  /** Tiled, sloping roof. */
+  pitched?: boolean;
+  /** Housing block number, painted on its end walls. */
+  block?: string;
   /** Deterministic seed derived from id for procedural facades. */
   seed: number;
   /** Axis-aligned bounding box [minX, minZ, maxX, maxZ]. */
@@ -118,7 +127,7 @@ export interface CheckpointDef {
 }
 
 export interface LandmarkAnchor {
-  key: 'mbs' | 'artscience' | 'flyer' | 'esplanade' | 'merlion' | 'supertrees';
+  key: 'mbs' | 'artscience' | 'flyer' | 'esplanade' | 'merlion' | 'supertrees' | 'gopuram' | 'relic-temple';
   x: number;
   z: number;
   yaw: number;
@@ -175,7 +184,6 @@ export interface CarInput {
   brake: number;      // 0..1
   steer: number;      // -1 (right) .. +1 (left)  [matches +yaw CCW]
   handbrake: boolean;
-  boost: boolean;
 }
 
 export interface CarState {
@@ -188,17 +196,19 @@ export interface CarState {
   angularVel: number;
   speed: number;       // signed forward speed (m/s)
   speedAbs: number;    // magnitude (m/s)
-  speedKmh: number;
+  speedKmh: number;    // true speed over the ground, which is what the dial shows
   lateralSpeed: number;
   slipAngle: number;   // radians
   steerAngle: number;  // front wheel visual steer (radians)
-  wheelSpin: number;   // cumulative wheel rotation (radians)
+  /** Per wheel, in the order front-left, front-right, rear-left, rear-right. */
+  wheelSpin: number[];  // cumulative rotation (radians)
+  wheelSlip: number[];  // how far past its grip each tyre is: 1 = at the limit
+  wheelLift: number[];  // height above its resting place (m)
+  heave: number;        // body height above its resting place (m)
+  surface: number;      // roughest surface under the car (see car/surface.ts)
   gear: number;        // 1..6 (or -1 reverse)
   rpm: number;         // 0..1 normalised within gear band
   drifting: boolean;
-  driftCharge: number; // instantaneous charge rate
-  boost: number;       // 0..100
-  boosting: boolean;
   braking: boolean;
   reversing: boolean;
   pitch: number;       // body dive/squat (radians)

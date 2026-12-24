@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { LAYER_NEAR_CASTER, castsShadow, patchDaylight } from './atmosphere';
 import type { CityData, RoutePoint } from '../types';
+import type { LampPost } from './street';
 
 export interface PropsHandle {
   group: THREE.Group;
+  lamps: LampPost[];
   dispose: () => void;
 }
 
@@ -75,6 +77,7 @@ export function buildProps(data: CityData): PropsHandle {
   // =======================================================================
   const poleMatrices: THREE.Matrix4[] = [];
   const headMatrices: THREE.Matrix4[] = [];
+  const lamps: LampPost[] = [];
 
   if (route.length > 4) {
     let nextS = 14;
@@ -96,6 +99,7 @@ export function buildProps(data: CityData): PropsHandle {
       const armTargetX = -rightX * side;
       const armTargetZ = -rightZ * side;
       const yaw = Math.atan2(armTargetX, armTargetZ);
+      lamps.push({ x: lx, z: lz, inX: armTargetX, inZ: armTargetZ });
 
       dummy.position.set(lx, 0, lz);
       dummy.rotation.set(0, yaw, 0);
@@ -339,7 +343,7 @@ export function buildProps(data: CityData): PropsHandle {
 
   for (const span of bridgeSpans) {
     const midPt = span[Math.floor(span.length * 0.5)];
-    const isEastHelix = midPt.x > 40 || /bayfront|helix/i.test(midPt.street);
+    const isEastHelix = /bayfront|helix/i.test(midPt.street);
 
     if (isEastHelix) {
       // Iconic Helix-inspired double-helix twisting walkway ribbon beside Bayfront bridge (NEVER on road!)
@@ -450,5 +454,5 @@ export function buildProps(data: CityData): PropsHandle {
     for (const d of disposables) d.dispose();
   };
 
-  return { group, dispose };
+  return { group, lamps, dispose };
 }

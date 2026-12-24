@@ -440,7 +440,7 @@
   filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
 }
 
-/* Bottom-right: Speed + Gear + Boost + Drift (clears #osm-credit!) */
+/* Bottom-right: Rev counter, speed, gear and drift badge (clears #osm-credit!) */
 .hud-br {
   position: fixed;
   right: max(18px, env(safe-area-inset-right));
@@ -467,99 +467,51 @@
   opacity: 1;
 }
 
-.hud-speed-row {
+.hud-dial {
+  position: relative;
+  width: 210px;
+  height: 210px;
+}
+
+.hud-tach {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hud-speed-block {
+  position: absolute;
+  inset: 0;
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  padding: 8px 14px 6px 18px;
-  background: var(--plate);
-  border-radius: 6px;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
 }
 
 .hud-gear {
-  font-size: 1.55rem;
+  font-size: 1.15em;
   font-weight: 700;
   line-height: 1;
-  color: var(--ink);
-  padding-bottom: 5px;
-  min-width: 24px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  color: var(--amber);
 }
 
 .hud-gear.is-rev {
   color: var(--warn);
 }
 
-.hud-speed-block {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-
 .hud-speed-num {
-  font-size: clamp(2.6rem, 4.8vw, 3.8rem);
+  font-size: 3.1em;
   font-weight: 700;
-  line-height: 0.88;
-  letter-spacing: -0.02em;
+  line-height: 1;
   color: var(--ink);
-  min-width: 3.1ch;
-  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
 .hud-speed-unit {
-  font-size: 10px;
+  font-size: 0.68em;
   font-weight: 600;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.12em;
   color: var(--ink-dim);
-  margin-top: 3px;
-}
-
-.hud-boost-wrap {
-  width: 176px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.hud-boost-meta {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  color: var(--ink-dim);
-}
-
-.hud-boost-meta.is-full {
-  color: var(--amber);
-}
-
-.hud-boost-track {
-  position: relative;
-  height: 7px;
-  background: rgba(16, 18, 20, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  overflow: hidden;
-  border-radius: 4px;
-}
-
-.hud-boost-fill {
-  height: 100%;
-  width: 0%;
-  background: var(--ink);
-  transition: width 60ms linear;
-}
-
-.hud-boost-fill.is-full {
-  background: var(--amber);
-}
-
-.hud-boost-fill.is-active {
-  background: #ff7a1a;
 }
 
 /* Auto-fading keycap hint strip (first 6s of lap) */
@@ -694,11 +646,6 @@
   color: var(--amber);
 }
 
-.touch-boost {
-  border-color: rgba(255, 92, 76, 0.65);
-  color: var(--warn);
-}
-
 .touch-pad.is-active {
   background: rgba(255, 255, 255, 0.28);
   border-color: var(--ink);
@@ -706,11 +653,6 @@
 }
 
 .touch-brake.is-active,
-.touch-boost.is-active {
-  background: rgba(255, 92, 76, 0.3);
-  border-color: var(--warn);
-}
-
 .touch-drift.is-active {
   background: rgba(255, 176, 32, 0.28);
   border-color: var(--amber);
@@ -910,16 +852,10 @@
   bottom: auto;
 }
 
-.hud-root-touch .hud-speed-num {
-  font-size: 2rem;
-}
-
-.hud-root-touch .hud-gear {
-  font-size: 1.15rem;
-}
-
-.hud-root-touch .hud-boost-wrap {
-  width: 124px;
+.hud-root-touch .hud-dial {
+  width: 122px;
+  height: 122px;
+  font-size: 9.5px;
 }
 
 .hud-root-touch .hud-btn-compact {
@@ -1008,12 +944,10 @@
     bottom: max(36px, calc(env(safe-area-inset-bottom) + 30px));
   }
 
-  .hud-speed-num {
-    font-size: 2.2rem;
-  }
-
-  .hud-boost-wrap {
-    width: 132px;
+  .hud-dial {
+    width: 150px;
+    height: 150px;
+    font-size: 11.5px;
   }
 
   .hud-hints {
@@ -1088,7 +1022,6 @@
   .hud-btn,
   .title-car,
   .hud-delta-toast,
-  .hud-boost-fill,
   .hud-hints,
   .hud-drift-badge {
     transition: none;

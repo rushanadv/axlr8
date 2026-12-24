@@ -1,6 +1,17 @@
-# axlr8 — Race Marina Bay, Singapore
+# axlr8: race through Singapore
 
-An arcade street-racing game set in a sunlit Marina Bay built from real OpenStreetMap data. Opens straight from a link in the browser with zero install, zero API keys, and zero backend.
+An arcade street-racing game on four real Singapore circuits built from OpenStreetMap data. It opens from a link in the browser, with nothing to install, no API keys and no backend.
+
+Choose a track with `?track=<id>` and a car with `?car=<id>`.
+
+## Tracks
+
+| Track | `track` id | Lap | Autopilot lap, GT / Wedge |
+| --- | --- | --- | --- |
+| Marina Bay | `marina-bay` | 3.74 km | 1:27.8 / 1:31.1 |
+| Orchard Road | `orchard` | 3.61 km | 1:25.4 / 1:27.9 |
+| Chinatown | `chinatown` | 2.84 km | 1:08.3 / 1:10.5 |
+| Toa Payoh | `toa-payoh` | 3.78 km | 1:19.0 / 1:20.2 |
 
 ## Controls
 
@@ -8,8 +19,7 @@ An arcade street-racing game set in a sunlit Marina Bay built from real OpenStre
 | --- | --- | --- |
 | Accelerate / Brake | `W` / `S` or `↑` / `↓` | `GAS` / `BRK` |
 | Steer | `A` / `D` or `←` / `→` | `←` / `→` |
-| Handbrake / Drift (charges boost) | `Space` | `DRIFT` |
-| Boost | `Shift` | `BOOST` |
+| Handbrake / Drift | `Space` | `DRIFT` |
 | Reset to last checkpoint | `R` | `RST` |
 | Pause | `Esc` | `PAUSE` |
 | Mute / Unmute audio | `M` | `SND` |
@@ -17,40 +27,48 @@ An arcade street-racing game set in a sunlit Marina Bay built from real OpenStre
 
 - Pick a car on the title screen by clicking it or with `←` / `→`. The choice is remembered.
 - Press `Enter` or `Space` on the intro map to skip, on the title screen to start, or on the results screen to retry immediately.
-- Append `?intro=1` to replay the 2-second flat-map-to-3D intro animation for recording.
-- Append `?quality=low` to force Low quality mode, or `?touch=1` to preview touch controls on desktop.
+- Add `&intro=1` to replay the 2-second flat-map-to-3D intro animation for recording.
+- Add `&quality=low` to force Low quality mode, or `&touch=1` to preview touch controls on desktop.
 - Respects `prefers-reduced-motion` (disables camera shake, motion blur and chromatic aberration).
 
 ## Features
 
+- **Buildings by Type**: Pastel shophouses with shutters, tiled sills, five-foot ways and pitched clay roofs; public housing slabs with void decks, corridors, laundry and their real block numbers; malls with screens and posters. Fins, ledges, balconies and canopies near the road are real geometry.
+- **Chinatown Temples**: Hand-built models of the Sri Mariamman Temple gopuram and the Buddha Tooth Relic Temple.
 - **Real Marina Bay Geometry**: 1,551 OSM buildings and parts (`public/city.json`, fetched once from Overpass), Marina Bay water, Singapore River, Marina Channel, parks, Esplanade Bridge, Bayfront Bridge, and the elevated East Coast Parkway / Benjamin Sheares viaduct scenery.
-- **3.74 km Anticlockwise Circuit**: Built directly from the OSM road graph respecting one-way directions: Esplanade Drive → Fullerton Road → Collyer Quay → Marina Boulevard → Bayfront Avenue → Raffles Avenue → Esplanade Drive, with 11 checkpoints marked by pairs of roadside flags, a truss start/finish gantry and corner chevrons.
+- **Marina Bay Circuit**: Built directly from the OSM road graph respecting one-way directions: Esplanade Drive → Fullerton Road → Collyer Quay → Marina Boulevard → Bayfront Avenue → Raffles Avenue → Esplanade Drive, with 11 checkpoints marked by pairs of roadside flags, a truss start/finish gantry and corner chevrons.
 - **Original Hero Landmarks**: Procedural low-poly Marina Bay Sands (three curved towers + cantilevered Skypark deck), ArtScience Museum (10 lotus petals), rotating 165 m Singapore Flyer with 28 upright capsules, Esplanade twin spiky domes, Merlion with arcing water jet, and 12 Gardens by the Bay Supertrees.
-- **Two Original Cars**: *Wedge 88*, a black and amber 1980s V8 coupe with rear-wheel drive that slides under power, and *Meridian GT*, a red turbo flat-six with all-wheel drive that stays planted. Both have curved clearcoat bodies with live reflections of the city.
-- **120 Hz Physics**: Slip-angle tyre model with weight transfer, a shared grip budget for turning and accelerating, traction and stability control, self-centring steering and countersteer help, handbrake slides, a 6-speed gearbox, boost, sliding collisions, and water/stuck auto-reset. In simulation the Wedge does 0–100 km/h in 3.6 s and 248 km/h flat out; the GT 2.4 s and 253 km/h.
+- **Two Original Cars**: *Wedge 88*, a black and amber 1980s V8 coupe with rear-wheel drive that slides under power, and *Meridian GT*, a red turbo flat-six with all-wheel drive that stays planted. Bodies are lofted from feature lines like a clay model, with flared arches, see-through glass, a driver and cabin, and live reflections of the city.
+- **120 Hz Physics**: Four separately simulated tyres, each with its own load, wheel speed and grip for the surface under it (road, kerb, paving, grass). Springs and anti-roll bars give real dive, squat and roll. Torque curves, turbo lag, shift pauses, limited-slip differential, ABS and traction control; handbrake and power slides with countersteer help; impulse-based wall contact; water/stuck auto-reset. In simulation the Wedge does 0–100 km/h in 3.1 s and 263 km/h flat out; the GT 2.7 s and 272 km/h.
+- **Honest Speedometer**: The dial shows true speed over the ground. Slow frames are simulated in full (up to 250 ms), so the game does not fall into slow motion under a climbing number.
 - **Steady Chase Camera**: Fixed distance behind the car with a field of view that only widens from 58° to 62°.
-- **Morning Light**: One sun, sky and haze model shared by every material; baked city shadows plus a sharp shadow map that follows the car; planar reflections on the bay; five facade styles with recessed windows and room interiors; asphalt with seams, patches, and rubber along the racing line; branching rain trees, palms and bougainvillea with near and far versions; camera motion blur, gentle bloom and ACES tone mapping. No downloaded models or textures.
+- **Morning Light**: One sun, sky and haze model shared by every material; baked city shadows plus a sharp shadow map that follows the car; planar reflections on the bay; ten facade styles in stone, brick, terracotta, granite and glass, with recessed windows and room interiors; asphalt with seams, patches, and rubber along the racing line; branching rain trees, palms and bougainvillea with near and far versions; camera motion blur, gentle bloom and ACES tone mapping. No downloaded models or textures.
+- **Street Life**: Direction signs and street plates with the real OSM road names, signals and crossings at the real junctions, shops with awnings, bus shelters, benches, parked cars, moving traffic on roads the circuit never touches, and pedestrians who step back when you come close. The shops, cars and people are invented, as are the plain blocks beyond the mapped square.
 - **Synthesised Engine Audio**: No audio files. An AudioWorklet (`public/engine-worklet.js`) models each cylinder's firing pulse through exhaust pipes, plus intake, gear whine, turbo, tyre squeal, road and wind noise. No music. Starts only after a user gesture.
 
 ## Measured Performance & Bundle
 
-- **First load (production build)**: 1.7 MB raw / ~540 KB gzipped total (including `public/city.json` at 638.9 KB raw / 137.9 KB gzipped, `three`, `postprocessing` with `SMAAEffect`, and self-hosted `Oxanium` fonts).
-- **Render budget** (time per frame on the development Mac at 1816×1362, rendering back to back; the 60 fps budget is 16.7 ms):
-  - High: **3.7–4.9 ms**, 330–840 draw calls, 0.5–2M triangles across seven points on the lap.
-  - Low (no planar reflections, motion blur or live car reflections): about 300 draw calls.
+- **Game**: about 520 KB transferred, including one gzipped map (148-185 KB).
+- **Render time** (development Mac, High, 1920x1200, waiting for the GPU after every frame; 60 fps allows 16.7 ms): 7-11 ms at the spots measured after warm-up on all four tracks. In a first pass straight after loading, spots ranged from 7 to 23 ms. Up to about 980 draw calls and 2.3M triangles, on Orchard Road.
 - **Automatic fallback**: Drops from High to Low automatically if sustained frame rate dips below 28 fps after warm-up.
-- **Route & lap**: 3,740 m anticlockwise circuit, 16 m+ road width, 0 building overlaps, 0 barrier intersections; a cautious autopilot lap takes **~90 s** in the Wedge and **~87 s** in the GT with no wall contact.
+- **Laps**: the autopilot finishes every track in both cars with no wall contact.
 
 ## Rebuilding City Data
 
-Raw OpenStreetMap data is cached locally in `.cache/osm-raw.json` (gitignored). The browser app never calls Overpass.
+Tracks are defined in `data/tracks.json`. Raw OpenStreetMap data is cached in `.cache/` (gitignored). The game never calls Overpass.
 
 ```bash
 npm install
-npm run fetch-city   # downloads once from Overpass (with multi-endpoint fallback)
-npm run build-city   # builds compact public/city.json using data/landmark-overrides.json
-node scripts/check-map.mjs  # generates .cache/map-check.svg and checks geometry invariants
+node scripts/fetch-city.mjs orchard   # download once from Overpass
+node scripts/build-city.mjs orchard   # write public/orchard.json
+node scripts/check-map.mjs orchard    # check geometry, draw .cache/map-check-orchard.svg
 ```
+
+Leave the track out for Marina Bay. A new track also needs an entry in `src/tracks.ts`.
+
+## What Is Invented
+
+Shop signs, traffic, people, planting, facade details and the plain blocks beyond the mapped area are invented. Buildings with no height in OpenStreetMap get an estimate, and a few towers (such as Ngee Ann City and Wisma Atria) have approximate heights set by hand. Road widths are evened out and tight junctions eased.
 
 ## Development & Build
 
@@ -68,7 +86,7 @@ npm run preview   # preview dist/ locally
 2. Deploy `dist/` to any static host:
    - **Vercel / Netlify / Cloudflare Pages**: set build command `npm run build` and output directory `dist`.
    - **GitHub Pages**: publish the `dist/` directory (relative asset paths work under subpaths).
-3. Ensure your host serves `gzip` or `brotli` compression for `city.json` and `.js` chunks.
+3. Ensure your host serves `gzip` or `brotli` compression for the map `.json` files and `.js` chunks.
 
 ## Data & Font Credits
 

@@ -1,0 +1,337 @@
+{
+  "marina-bay": {
+    "raw": "osm-raw.json",
+    "out": "city.json",
+    "bounds": {
+      "south": 1.2775,
+      "west": 103.8475,
+      "north": 1.2965,
+      "east": 103.8665,
+      "centerLat": 1.287,
+      "centerLon": 103.857
+    },
+    "name": "Marina Bay",
+    "streets": [
+      "Esplanade Drive",
+      "Fullerton Road",
+      "Collyer Quay",
+      "Marina Boulevard",
+      "Bayfront Avenue",
+      "Raffles Avenue"
+    ],
+    "via": [
+      {
+        "name": "Esplanade Drive",
+        "lat": 1.28893,
+        "lon": 103.85437
+      },
+      {
+        "name": "Fullerton Road",
+        "lat": 1.28388,
+        "lon": 103.85293
+      },
+      {
+        "name": "Collyer Quay",
+        "lat": 1.28078,
+        "lon": 103.85417
+      },
+      {
+        "name": "Marina Boulevard",
+        "lat": 1.28256,
+        "lon": 103.85942
+      },
+      {
+        "name": "Bayfront Avenue",
+        "lat": 1.28586,
+        "lon": 103.8609
+      },
+      {
+        "name": "Raffles Avenue",
+        "lat": 1.28971,
+        "lon": 103.85808
+      }
+    ]
+  },
+  "orchard": {
+    "raw": "osm-orchard.json",
+    "out": "orchard.json",
+    "bounds": {
+      "south": 1.2955,
+      "west": 103.8255,
+      "north": 1.3105,
+      "east": 103.8475,
+      "centerLat": 1.303,
+      "centerLon": 103.8365
+    },
+    "name": "Orchard Road",
+    "checkpoints": 10,
+    "malls": [
+      "Paragon",
+      "Ngee Ann City",
+      "Wisma Atria",
+      "ION Orchard",
+      "Lucky Plaza",
+      "Tang Plaza",
+      "Shaw House",
+      "Orchard Central",
+      "313",
+      "Centrepoint",
+      "Plaza Singapura",
+      "Heeren",
+      "Forum",
+      "Wheelock",
+      "Mandarin Gallery",
+      "Orchard Gateway",
+      "Cuppage",
+      "Design Orchard",
+      "SCAPE",
+      "Cathay",
+      "Far East Plaza",
+      "Shaw Centre",
+      "Orchard Plaza",
+      "Point"
+    ],
+    "streets": [
+      "Orchard Road",
+      "Penang Lane",
+      "Penang Road",
+      "Somerset Road",
+      "Grange Road",
+      "Orchard Boulevard",
+      "Paterson Road"
+    ],
+    "via": [
+      {
+        "name": "Orchard Road",
+        "lat": 1.30318,
+        "lon": 103.834883
+      },
+      {
+        "name": "Orchard Road",
+        "lat": 1.299991,
+        "lon": 103.84279
+      },
+      {
+        "name": "Penang Road",
+        "lat": 1.299137,
+        "lon": 103.843329
+      },
+      {
+        "name": "Somerset Road",
+        "lat": 1.300305,
+        "lon": 103.839196
+      },
+      {
+        "name": "Orchard Boulevard",
+        "lat": 1.301293,
+        "lon": 103.833804
+      },
+      {
+        "name": "Orchard Boulevard",
+        "lat": 1.303629,
+        "lon": 103.831468
+      }
+    ],
+    "heights": [
+      {
+        "key": "Ngee Ann City towers",
+        "height": 115,
+        "osmWayIds": [
+          539763803,
+          319657801
+        ],
+        "matchNames": [],
+        "approxLatLon": [
+          0,
+          0
+        ],
+        "radiusM": 0
+      },
+      {
+        "key": "Wisma Atria tower",
+        "height": 90,
+        "osmWayIds": [
+          319963473
+        ],
+        "matchNames": [],
+        "approxLatLon": [
+          0,
+          0
+        ],
+        "radiusM": 0
+      }
+    ]
+  },
+  "chinatown": {
+    "raw": "osm-chinatown.json",
+    "out": "chinatown.json",
+    "bounds": {
+      "south": 1.2745,
+      "west": 103.8375,
+      "north": 1.2905,
+      "east": 103.8525,
+      "centerLat": 1.2825,
+      "centerLon": 103.845
+    },
+    "name": "Chinatown",
+    "checkpoints": 9,
+    "shophouses": true,
+    "halfWidth": 7.5,
+    "streets": [
+      "South Bridge Road",
+      "Neil Road",
+      "Cantonment Road",
+      "Eu Tong Sen Street",
+      "South Canal Road",
+      "North Canal Road"
+    ],
+    "via": [
+      {
+        "name": "South Bridge Road",
+        "lat": 1.284746,
+        "lon": 103.846528
+      },
+      {
+        "name": "South Bridge Road",
+        "lat": 1.281961,
+        "lon": 103.84509
+      },
+      {
+        "name": "Neil Road",
+        "lat": 1.279715,
+        "lon": 103.842664
+      },
+      {
+        "name": "Neil Road",
+        "lat": 1.278278,
+        "lon": 103.841046
+      },
+      {
+        "name": "Eu Tong Sen Street",
+        "lat": 1.281422,
+        "lon": 103.841226
+      },
+      {
+        "name": "Eu Tong Sen Street",
+        "lat": 1.285914,
+        "lon": 103.844641
+      },
+      {
+        "name": "North Canal Road",
+        "lat": 1.287423,
+        "lon": 103.846348
+      }
+    ],
+    "heights": [
+      {
+        "key": "Sri Mariamman Temple (hall)",
+        "height": 5,
+        "osmWayIds": [
+          300380459
+        ],
+        "matchNames": [],
+        "approxLatLon": [
+          0,
+          0
+        ],
+        "radiusM": 0
+      },
+      {
+        "key": "Buddha Tooth Relic Temple (base)",
+        "height": 3,
+        "osmWayIds": [
+          47298635
+        ],
+        "matchNames": [],
+        "approxLatLon": [
+          0,
+          0
+        ],
+        "radiusM": 0
+      }
+    ],
+    "landmarks": [
+      {
+        "key": "gopuram",
+        "x": 43.2,
+        "z": -12.6,
+        "yaw": -1.946
+      },
+      {
+        "key": "relic-temple",
+        "x": -85.5,
+        "z": 111.5,
+        "yaw": -2.068
+      }
+    ],
+    "clear": [
+      {
+        "x": -85.5,
+        "z": 111.5,
+        "r": 34
+      },
+      {
+        "x": 22,
+        "z": -20,
+        "r": 26
+      }
+    ]
+  },
+  "toa-payoh": {
+    "raw": "osm-toa-payoh.json",
+    "out": "toa-payoh.json",
+    "bounds": {
+      "south": 1.326,
+      "west": 103.8395,
+      "north": 1.3425,
+      "east": 103.859,
+      "centerLat": 1.33425,
+      "centerLon": 103.84925
+    },
+    "name": "Toa Payoh",
+    "checkpoints": 10,
+    "hdb": true,
+    "streets": [
+      "Lorong 2 Toa Payoh",
+      "Lorong 1 Toa Payoh",
+      "Lorong 6 Toa Payoh"
+    ],
+    "via": [
+      {
+        "name": "Lorong 2 Toa Payoh",
+        "lat": 1.332813,
+        "lon": 103.84633
+      },
+      {
+        "name": "Lorong 2 Toa Payoh",
+        "lat": 1.336406,
+        "lon": 103.845997
+      },
+      {
+        "name": "Lorong 1 Toa Payoh",
+        "lat": 1.340898,
+        "lon": 103.848711
+      },
+      {
+        "name": "Lorong 6 Toa Payoh",
+        "lat": 1.337349,
+        "lon": 103.854282
+      },
+      {
+        "name": "Lorong 6 Toa Payoh",
+        "lat": 1.333981,
+        "lon": 103.856367
+      },
+      {
+        "name": "Lorong 6 Toa Payoh",
+        "lat": 1.330791,
+        "lon": 103.850688
+      },
+      {
+        "name": "Lorong 6 Toa Payoh",
+        "lat": 1.330881,
+        "lon": 103.848172
+      }
+    ]
+  }
+}

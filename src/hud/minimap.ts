@@ -1,4 +1,4 @@
-import type { CarState, CheckpointDef, CityData, FlatRing } from '../types';
+import type { CarState, CheckpointDef, CityData, FlatRing, RoutePoint } from '../types';
 
 function traceRing(
   ctx: CanvasRenderingContext2D,
@@ -394,6 +394,7 @@ export function drawIntroMapOverlay(
   canvas: HTMLCanvasElement,
   data: CityData,
   progress: number,
+  title: string,
 ): void {
   const rect = canvas.getBoundingClientRect();
   const w = Math.max(320, Math.round(rect.width || window.innerWidth));
@@ -442,7 +443,7 @@ export function drawIntroMapOverlay(
   ctx.fillStyle = landColor;
   ctx.fillRect(0, 0, w, h);
 
-  // Fit entire Marina Bay circuit + margins on screen at t=0
+  // Fit the whole circuit + margins on screen at t=0
   const worldW = data.bounds.maxX - data.bounds.minX;
   const worldH = data.bounds.maxZ - data.bounds.minZ;
   const fitScale = Math.min((w * 0.88) / worldW, (h * 0.84) / worldH);
@@ -549,7 +550,7 @@ export function drawIntroMapOverlay(
     traceCircuit();
     ctx.stroke();
 
-    // Start/Finish amber pin on Esplanade Drive
+    // Start/Finish amber pin
     const sx = startPt.x;
     const sz = startPt.z;
     const pulse = 1 + 0.16 * Math.sin(p * Math.PI * 6);
@@ -566,15 +567,22 @@ export function drawIntroMapOverlay(
   // Crisp plain street labels placed cleanly along the circuit route with zero overlap
   const labelAlpha = Math.max(0, 1 - zoomT * 2.5);
   if (labelAlpha > 0.04 && data.route.length > 4) {
-    // Explicit outward placement offsets (metres) tuned around Marina Bay so NW corner labels never collide
-    const streetSpecs: Array<{ match: string; text: string; offX: number; offZ: number; pickFrac: number }> = [
-      { match: 'esplanade drive', text: 'ESPLANADE DRIVE', offX: -175, offZ: 28, pickFrac: 0.35 },
-      { match: 'fullerton road', text: 'FULLERTON ROAD', offX: -165, offZ: 6, pickFrac: 0.55 },
-      { match: 'collyer quay', text: 'COLLYER QUAY', offX: -145, offZ: 26, pickFrac: 0.55 },
-      { match: 'marina boulevard', text: 'MARINA BOULEVARD', offX: 8, offZ: 92, pickFrac: 0.55 },
-      { match: 'bayfront avenue', text: 'BAYFRONT AVENUE', offX: 165, offZ: 4, pickFrac: 0.5 },
-      { match: 'raffles avenue', text: 'RAFFLES AVENUE', offX: 78, offZ: -94, pickFrac: 0.35 },
-    ];
+    // One label per street, half way along it and pushed outward from the middle of the lap
+    const byStreet = new Map<string, RoutePoint[]>();
+    for (const pt of data.route) byStreet.set(pt.street, [...(byStreet.get(pt.street) ?? []), pt]);
+    let midX = 0;
+    let midZ = 0;
+    for (const pt of data.route) {
+      midX += pt.x / data.route.length;
+      midZ += pt.z / data.route.length;
+    }
+    const streetSpecs = [...byStreet.entries()]
+      .filter(([, pts]) => pts.length > 6)
+      .map(([text, pts]) => {
+        const c = pts[pts.length >> 1];
+        const out = Math.sign((c.x - midX) * -c.tz + (c.z - midZ) * c.tx) || 1;
+        return { text, c, offX: -c.tz * out, offZ: c.tx * out };
+      });
 
     const fontScreenPx = Math.max(11, Math.min(13, w * 0.012));
     const fontPx = fontScreenPx / scale;
@@ -585,13 +593,11 @@ export function drawIntroMapOverlay(
     const placedBoxes: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
 
     for (const spec of streetSpecs) {
-      const pts = data.route.filter((pt) => pt.street.trim().toLowerCase().includes(spec.match));
-      if (pts.length === 0) continue;
-      const chosen = pts[Math.min(pts.length - 1, Math.floor(pts.length * spec.pickFrac))];
-      let lx = chosen.x + spec.offX;
-      let lz = chosen.z + spec.offZ;
-
       const textW = ctx.measureText(spec.text).width;
+      const gap = 40 + (textW / 2) * Math.abs(spec.offX);
+      const lx = spec.c.x + spec.offX * gap;
+      let lz = spec.c.z + spec.offZ * gap;
+
       const textH = fontPx * 1.45;
       const pad = 10 / scale;
 
@@ -653,12 +659,12 @@ export function drawIntroMapOverlay(
     ctx.font = '700 13px "Oxanium", ui-sans-serif, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('MARINA BAY  ·  SINGAPORE', pad + 24, pad + 21);
+    ctx.fillText(`${title}, Singapore`, pad + 24, pad + 21);
 
     ctx.fillStyle = '#475569';
     ctx.font = '600 10.5px "Oxanium", ui-sans-serif, sans-serif';
     ctx.fillText(
-      `1.2870° N  103.8570° E  ·  ${(data.routeLength / 1000).toFixed(2)} KM`,
+      `${data.bounds.centerLat.toFixed(4)}° N  ${data.bounds.centerLon.toFixed(4)}° E, ${(data.routeLength / 1000).toFixed(2)} km`,
       pad + 24,
       pad + 40,
     );

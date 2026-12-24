@@ -1,3 +1,4 @@
+import { buildGopuram, buildRelicTemple } from './temples';
 import * as THREE from 'three';
 import { DAYLIGHT_GLSL, LAYER_CITY_CASTER, castsShadow, patchDaylight, sunUniforms } from './atmosphere';
 import type { LandmarkAnchor } from '../types';
@@ -840,27 +841,46 @@ function buildEsplanade(
     ];
   }
 
-  // Glazed waterfront podium
-  const podMat = new THREE.MeshStandardMaterial({
-    color: 0xb9ae9c,
-    roughness: 0.25,
-    metalness: 0.72,
-  });
-  const podGeo = new THREE.BoxGeometry(podiumW, 9.5, podiumD);
-  podGeo.translate(0, 4.75, 0);
-  grp.add(new THREE.Mesh(podGeo, podMat));
-  disposables.push(podGeo, podMat);
-
-  // Subtle warm foyer glass strip wrapping podium base
-  const foyerGeo = new THREE.BoxGeometry(podiumW + 1.2, 4.2, podiumD + 1.2);
-  foyerGeo.translate(0, 2.8, 0);
-  const foyerMat = new THREE.MeshStandardMaterial({
-    color: 0x5a6a70,
-    roughness: 0.2,
-    metalness: 0.5,
-  });
-  grp.add(new THREE.Mesh(foyerGeo, foyerMat));
-  disposables.push(foyerGeo, foyerMat);
+  // Podium: a stone plinth, a recessed glass hall behind slender columns, and two floating roof slabs
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xb8ad9a, roughness: 0.85 });
+  const hallMat = new THREE.MeshStandardMaterial({ color: 0x3b4a4e, roughness: 0.12, metalness: 0.6 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xd2cdc2, roughness: 0.7 });
+  const slabs: Array<[THREE.Material, number, number, number, number]> = [
+    [stoneMat, podiumW + 3, 0.9, podiumD + 3, 0.45],
+    [hallMat, podiumW - 7, 5.6, podiumD - 7, 3.7],
+    [roofMat, podiumW + 2, 0.7, podiumD + 2, 6.8],
+    [hallMat, podiumW - 16, 2, podiumD - 14, 8.1],
+    [roofMat, podiumW - 10, 0.5, podiumD - 8, 9.3],
+  ];
+  for (const [mat, w, h, d, y] of slabs) {
+    const g = new THREE.BoxGeometry(w, h, d).translate(0, y, 0);
+    grp.add(new THREE.Mesh(g, mat));
+    disposables.push(g);
+  }
+  const columns: THREE.Matrix4[] = [];
+  const mullions: THREE.Matrix4[] = [];
+  const ring = (w: number, d: number, pitch: number, out: THREE.Matrix4[]) => {
+    for (const [len, across, turn] of [[w, d, false], [d, w, true]] as const) {
+      const n = Math.round(len / pitch);
+      for (let i = 0; i <= n; i++) {
+        for (const s of [-1, 1]) {
+          const a = -len / 2 + (len * i) / n;
+          const b = (s * across) / 2;
+          out.push(new THREE.Matrix4().makeTranslation(turn ? b : a, 0, turn ? a : b));
+        }
+      }
+    }
+  };
+  ring(podiumW - 1.5, podiumD - 1.5, 7.2, columns);
+  ring(podiumW - 6.9, podiumD - 6.9, 2.4, mullions);
+  for (const [list, r] of [[columns, 0.24], [mullions, 0.06]] as const) {
+    const g = new THREE.CylinderGeometry(r, r, 5.7, 8).translate(0, 3.7, 0);
+    const m = new THREE.InstancedMesh(g, roofMat, list.length);
+    list.forEach((t, i) => m.setMatrixAt(i, t));
+    grp.add(m);
+    disposables.push(g, m);
+  }
+  disposables.push(stoneMat, hallMat, roofMat);
 
   // Inner dark glass shells for the two ovoid domes
   const innerGlassMat = new THREE.MeshStandardMaterial({
@@ -1312,6 +1332,12 @@ export function buildLandmarks(anchors: LandmarkAnchor[]): LandmarksHandle {
       }
       case 'supertrees':
         group.add(buildSupertrees(anchor, disposables, timeUniforms));
+        break;
+      case 'gopuram':
+        group.add(buildGopuram(anchor, disposables));
+        break;
+      case 'relic-temple':
+        group.add(buildRelicTemple(anchor, disposables));
         break;
     }
   }

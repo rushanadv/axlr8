@@ -44,7 +44,7 @@ class Svf {
 class CarSound extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.target = { rpm: 900, load: 0, engine: 0, slip: 0, lock: 0, speed: 0, air: 0.15, boost: 0, cut: 0 };
+    this.target = { rpm: 900, load: 0, engine: 0, slip: 0, lock: 0, speed: 0, air: 0.15, cut: 0 };
     this.now = { ...this.target };
     this.phase = 0;
     this.spool = 0;
@@ -105,7 +105,6 @@ class CarSound extends AudioWorkletProcessor {
       n.lock += (t.lock - n.lock) * slow;
       n.speed += (t.speed - n.speed) * slow;
       n.air += (t.air - n.air) * slow;
-      n.boost += (t.boost - n.boost) * slow;
 
       const white = this.noise();
       const white2 = this.noise();
@@ -184,9 +183,8 @@ class CarSound extends AudioWorkletProcessor {
         }
         this.lastLoad += (load - this.lastLoad) * dt * 30;
         this.f[5].run(white, 2400, 0.7);
-        const hiss = this.f[5].band * n.boost * 0.07;
 
-        const common = body + intake + whine + turbo + hiss;
+        const common = body + intake + whine + turbo;
         const quiet = Math.max(0, 1 - n.rpm / 4200);
         const level = n.engine * (0.34 + 0.2 * revs + 0.14 * load) * (1 + 4.5 * quiet * (1 - 0.5 * load));
         left += (exA * 0.62 + exB * 0.38 + common) * level;

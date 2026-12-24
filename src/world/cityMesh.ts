@@ -3,8 +3,23 @@ import * as THREE from 'three';
 import { DAYLIGHT_GLSL, LAYER_CITY_CASTER, castsShadow, patchDaylight, sunUniforms } from './atmosphere';
 import type { CityBuilding, CityData, CityPolygon, CityRoad, FlatRing, RoutePoint } from '../types';
 
+/** One ground-floor bay that faces the circuit. */
+export interface ShopFront {
+  x: number;
+  z: number;
+  /** Outward normal of the wall. */
+  nx: number;
+  nz: number;
+  w: number;
+  seed: number;
+  /** Height of the sign above the pavement (m). */
+  signY: number;
+  awning: boolean;
+}
+
 export interface CityMeshHandle {
   group: THREE.Group;
+  fronts: ShopFront[];
   chunkCount: number;
   dispose: () => void;
 }
@@ -12,16 +27,19 @@ export interface CityMeshHandle {
 const CHUNK_SIZE = 240;
 
 const BUILDING_VERTEX_SHADER = /* glsl */ `
-  attribute vec4 aFacade; // bay width (m), floor height (m), style, surface (0 facade, 1 trim, 2 plant room)
+  attribute vec4 aFacade; // bay width (m), floor height (m), style, surface (0 facade, 1 trim, 2 plant room, 3 tiled roof)
   attribute vec4 aInfo;   // seed, height, depth rank, ground-floor flag
+  attribute float aTint;  // colour from the map as 0xrrggbb, or -1
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
   varying vec2 vFacadeUv; // x in bays, y in metres
   varying vec4 vFacade;
   varying vec3 vInfo;
+  varying vec4 vTint;
 
   void main() {
+    vTint = aTint < 0.0 ? vec4(0.0) : vec4(pow(vec3(floor(aTint / 65536.0), floor(mod(aTint, 65536.0) / 256.0), mod(aTint, 256.0)) / 255.0, vec3(2.2)), 1.0);
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -42,6 +60,7 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vFacadeUv;
   varying vec4 vFacade;
   varying vec3 vInfo;
+  varying vec4 vTint;
 
   float hash11(float p) {
     p = fract(p * 0.1031);
@@ -70,8 +89,8 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
   vec3 room(vec2 p, vec3 d, vec2 size, float rnd) {
     float deep = 5.0;
     vec3 t = vec3(
-      (d.x > 0.0 ? size.x - p.x : -p.x) / (abs(d.x) < 1e-4 ? 1e-4 : d.x),
-      (d.y > 0.0 ? size.y - p.y : -p.y) / (abs(d.y) < 1e-4 ? 1e-4 : d.y),
+      (d.x > 0.0 ? size.x - p.x : p.x) / max(abs(d.x), 1e-4),
+      (d.y > 0.0 ? size.y - p.y : p.y) / max(abs(d.y), 1e-4),
       deep / max(d.z, 1e-4));
     float hit = min(t.x, min(t.y, t.z));
     vec3 at = vec3(p, 0.0) + d * hit;
@@ -98,12 +117,62 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
     float s3 = hash11(seed * 53.79 + 2.91);
     float dist = distance(cameraPosition, vWorldPos);
 
+    // Cladding: limestone, sand render, brick, terracotta tile, brown granite, grey granite or plain concrete
     vec3 stone = mix(vec3(0.60, 0.57, 0.51), vec3(0.66, 0.655, 0.635), s1);
-    stone = mix(stone, vec3(0.47, 0.42, 0.36), step(0.80, s2));
-    stone = mix(stone, vec3(0.40, 0.42, 0.44), step(0.84, s3));
+    vec2 unit = vec2(1.5, 0.75); // size of one stone, tile or brick (m)
+    float clad = 0.0;            // how much neighbouring units differ
+    if (s2 < 0.26) { clad = 0.10; }
+    else if (s2 < 0.40) { stone = mix(vec3(0.56, 0.45, 0.31), vec3(0.60, 0.51, 0.40), s3); unit = vec2(40.0, 3.6); }
+    else if (s2 < 0.52) { stone = mix(vec3(0.33, 0.145, 0.085), vec3(0.40, 0.22, 0.13), s3); unit = vec2(0.24, 0.085); clad = 0.42; }
+    else if (s2 < 0.64) { stone = mix(vec3(0.46, 0.235, 0.13), vec3(0.50, 0.31, 0.20), s3); unit = vec2(0.9, 0.3); clad = 0.16; }
+    else if (s2 < 0.76) { stone = mix(vec3(0.21, 0.145, 0.115), vec3(0.30, 0.23, 0.19), s3); unit = vec2(1.2, 0.8); clad = 0.14; }
+    else if (s2 < 0.87) { stone = mix(vec3(0.17, 0.18, 0.19), vec3(0.27, 0.285, 0.30), s3); unit = vec2(1.2, 0.8); clad = 0.12; }
+    else { stone = mix(vec3(0.42, 0.41, 0.385), vec3(0.50, 0.49, 0.47), s3); unit = vec2(3.0, 1.85); clad = 0.07; }
+    if (style > 3.5 && style < 4.5) { unit = vec2(1.1, 0.46); clad = 0.08; }
+    bool shophouse = style > 6.5 && style < 7.5;
+    bool housing = style > 7.5 && style < 8.5;
+    bool mall = style > 8.5;
+    vec3 accent = stone;
+    if (shophouse) {
+      // Limewash: every house on the terrace its own colour
+      float k = s1 * 9.0;
+      stone = k < 1.6 ? vec3(0.78, 0.74, 0.64) : k < 2.6 ? vec3(0.72, 0.56, 0.30) : k < 3.6 ? vec3(0.42, 0.60, 0.58) : k < 4.6 ? vec3(0.66, 0.36, 0.28)
+        : k < 5.6 ? vec3(0.38, 0.50, 0.66) : k < 6.4 ? vec3(0.70, 0.50, 0.50) : k < 7.4 ? vec3(0.46, 0.58, 0.38) : vec3(0.80, 0.79, 0.76);
+      accent = s3 < 0.25 ? vec3(0.035, 0.12, 0.085) : s3 < 0.45 ? vec3(0.03, 0.13, 0.17) : s3 < 0.62 ? vec3(0.16, 0.065, 0.03) : s3 < 0.8 ? vec3(0.62, 0.61, 0.57) : vec3(0.03, 0.055, 0.14);
+      unit = vec2(60.0, 40.0);
+      clad = 0.0;
+    } else if (housing) {
+      stone = mix(vec3(0.70, 0.69, 0.66), vec3(0.74, 0.70, 0.62), s1);
+      accent = s2 < 0.2 ? vec3(0.60, 0.24, 0.09) : s2 < 0.38 ? vec3(0.20, 0.36, 0.52) : s2 < 0.54 ? vec3(0.62, 0.44, 0.14) : s2 < 0.7 ? vec3(0.28, 0.40, 0.26) : s2 < 0.86 ? vec3(0.42, 0.13, 0.12) : vec3(0.32, 0.33, 0.36);
+      unit = vec2(60.0, 2.8);
+      clad = 0.0;
+    } else if (mall) {
+      stone = s2 < 0.4 ? vec3(0.62, 0.60, 0.56) : s2 < 0.7 ? vec3(0.50, 0.42, 0.34) : vec3(0.30, 0.30, 0.31);
+      unit = vec2(2.4, 1.2);
+      clad = 0.06;
+    }
+    // Colours in the map are flat swatches: paint and cladding are duller in daylight
+    vec3 mapped = mix(vec3(dot(vTint.rgb, vec3(0.3, 0.6, 0.1))), vTint.rgb, shophouse || housing ? 0.85 : 0.5) * 0.92;
+    stone = mix(stone, mapped, vTint.a * (shophouse ? 0.45 : 0.75));
     vec3 col;
 
-    if (vFacade.w > 1.5) {
+    if (vFacade.w > 2.5) {
+      // Clay tile: ribs running down the slope, a shadow line at every course
+      vec2 fall = normalize(n.xz + vec2(1e-4, 0.0));
+      float across = dot(vWorldPos.xz, vec2(-fall.y, fall.x)) / 0.26;
+      float down = vWorldPos.y / 0.14;
+      float aw = fwidth(across);
+      float near = 1.0 - smoothstep(0.25, 0.8, aw);
+      vec3 clay = mix(vec3(0.27, 0.085, 0.045), vec3(0.36, 0.165, 0.095), s1);
+      clay = mix(clay, vTint.rgb * 0.7, vTint.a * 0.14);
+      clay *= 0.62 + 0.55 * texture2D(uNoise, vWorldPos.xz * 0.09).b + 0.12 * texture2D(uNoise, vWorldPos.xz * 0.6).g;
+      clay *= 1.0 + (hash21(floor(vec2(across, down)) + seed * 31.0) - 0.5) * 0.25 * near;
+      float rib = cos((across - floor(across) - 0.5) * 3.14159);
+      clay *= mix(0.82, 0.5 + 0.55 * rib, near);
+      clay *= 1.0 - 0.3 * near * stripe(down, 0.0, 0.2, fwidth(down));
+      vec3 rn = normalize(n + vec3(-fall.y, 0.0, fall.x) * (fract(across) - 0.5) * 0.9 * near);
+      col = daylight(clay, rn, v, 0.85, 0.03, vis, 0.95);
+    } else if (vFacade.w > 1.5) {
       // Plant rooms and screens: louvred metal
       float louvre = stripe(vWorldPos.y / 0.32, 0.0, 0.45, fwidth(vWorldPos.y / 0.32));
       vec3 metal = mix(vec3(0.46, 0.47, 0.47), stone * 0.8, 0.4) * (n.y > 0.5 ? 0.9 : 1.0 - 0.45 * louvre);
@@ -117,13 +186,15 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
       roof *= 1.0 - 0.16 * max(stripe(g.x, 0.0, 0.02, gw.x), stripe(g.y, 0.0, 0.02, gw.y));
       col = daylight(roof, n, v, 0.92, 0.03, vis, 0.9);
     } else if (vFacade.w > 0.5 || n.y < -0.5) {
-      col = daylight(stone * 0.92, n, v, 0.75, 0.04, vis, 0.9);
+      col = daylight(shophouse || housing ? mix(stone, vec3(0.78, 0.77, 0.73), 0.5) : style < 0.5 ? vec3(0.30, 0.31, 0.32) : stone * 0.92, n, v, 0.75, 0.04, vis, 0.9);
     } else {
       vec2 size = vec2(vFacade.x, vFacade.y);
-      bool ground = vInfo.z > 0.5 && vFacadeUv.y < 5.4;
-      float y = vFacadeUv.y - 5.4;
+      float base = shophouse ? 3.8 : housing ? 3.6 : mall ? 6.6 : 5.4; // height of the ground floor
+      bool ground = vInfo.z > 0.5 && vFacadeUv.y < base;
+      float y = vFacadeUv.y - base;
+      if (shophouse) size.x /= 3.0;
       if (ground) {
-        size = vec2(vFacade.x * max(1.0, floor(5.0 / vFacade.x + 0.5)), 5.4);
+        size = vec2(vFacade.x * max(1.0, floor(5.0 / vFacade.x + 0.5)), base);
         y = vFacadeUv.y;
       }
       vec2 cell = vec2(vFacadeUv.x * vFacade.x / size.x, y / size.y);
@@ -169,15 +240,44 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
         open = vec4(0.05, 0.95, 0.05, 0.90);
         deep = 1.25;
         wall = mix(stone, vec3(0.68, 0.67, 0.65), 0.6);
-      } else {                      // colonial stone
+      } else if (style < 4.5) {     // colonial stone
         open = vec4(0.27, 0.73, 0.16, 0.82);
         deep = 0.45;
-        wall = vec3(0.66, 0.61, 0.51);
+        wall = mix(vec3(0.66, 0.61, 0.51), mix(vec3(0.52, 0.60, 0.58), vec3(0.64, 0.50, 0.33), step(0.5, s3)), step(0.45, s1) * 0.7);
+      } else if (style < 5.5) {     // tall stone piers with full-height glass between
+        open = vec4(0.14, 0.86, 0.0, 1.0);
+        deep = 0.7;
+        coat = 0.20;
+        tint = vec3(0.74, 0.86, 0.90);
+      } else if (shophouse) {       // three tall shuttered windows to a house
+        open = vec4(0.17, 0.83, 0.20, 0.86);
+        deep = 0.16;
+        wall = stone;
+      } else if (housing) {         // public housing: flats read as repeating stacks of rooms
+        float stack = hash11(id.x * 0.37 + seed * 57.0);
+        float corridor = step(s3, 0.34);
+        open = corridor > 0.5 ? vec4(0.0, 1.0, 0.38, 0.93) : stack < 0.48 ? vec4(0.05, 0.95, 0.33, 0.84) : stack < 0.74 ? vec4(0.12, 0.88, 0.06, 0.95) : vec4(0.30, 0.70, 0.42, 0.82);
+        deep = corridor > 0.5 ? 1.4 : stack < 0.48 ? 0.14 : stack < 0.74 ? 1.1 : 0.12;
+        float painted = max(step(hash11(floor(id.x / 4.0) + seed * 17.0), 0.30), step(height - 7.0, vFacadeUv.y));
+        wall = mix(stone, accent, painted * (1.0 - vTint.a * 0.5));
+        coat = 0.10;
+      } else if (mall) {            // big panels: glass, metal screen, stone or a lit poster
+        open = vec4(0.012, 0.988, 0.02, 0.98);
+        deep = 0.12;
+        coat = 0.20;
+        tint = vec3(0.72, 0.84, 0.88);
+      } else {                      // projecting frame around wide windows
+        open = vec4(0.07, 0.93, 0.13, 0.90);
+        deep = 0.95;
+        coat = 0.15;
       }
       if (ground) {
         open = vec4(0.07, 0.93, 0.02, 0.76);
-        deep = style > 3.5 ? 1.6 : 0.6;
+        deep = style > 3.5 ? 1.5 : 0.6;
         coat = 0.12;
+        if (shophouse) { open = vec4(0.09, 0.91, 0.0, 0.84); deep = 2.2; }        // the five-foot way
+        else if (housing) { open = vec4(0.06, 0.94, 0.0, 0.88); deep = 4.0; }     // the open void deck
+        else if (mall) { open = vec4(0.03, 0.97, 0.015, 0.84); deep = 0.25; coat = 0.10; }
       }
       bool blank = vFacade.x < 0.7 || (!ground && vFacadeUv.y > height - 1.1 && style > 0.5);
 
@@ -185,7 +285,27 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
       float tone = texture2D(uNoise, vec2(vFacadeUv.x * vFacade.x * 0.02, vFacadeUv.y * 0.012) + seed).a;
       float streak = texture2D(uNoise, vec2(vFacadeUv.x * vFacade.x * 0.10, vFacadeUv.y * 0.005) + seed).b;
       wall *= 0.86 + 0.18 * tone + 0.10 * streak;
+      // Courses of the cladding itself, only while they are large enough to see
+      vec2 course = vec2(vFacadeUv.x * vFacade.x, vFacadeUv.y) / unit;
+      course.x += 0.5 * mod(floor(course.y), 2.0);
+      vec2 cw = fwidth(course);
+      float seen = (1.0 - smoothstep(0.25, 0.7, max(cw.x, cw.y))) * step(0.5, style);
+      vec2 gap = vec2(0.012) / unit;
+      wall *= 1.0 + (hash21(floor(course) + seed * 91.0) - 0.5) * clad * seen;
+      wall *= 1.0 - 0.30 * seen * max(stripe(course.x, 0.0, gap.x, cw.x), stripe(course.y, 0.0, gap.y, cw.y));
+      if (shophouse && !ground) {
+        // Pilasters between houses, a string course at each floor, glazed tiles under the windows
+        float unitU = fract(vFacadeUv.x);
+        float pil = max(stripe(vFacadeUv.x, 0.0, 0.055, fwidth(vFacadeUv.x)), stripe(vFacadeUv.x, 0.945, 1.0, fwidth(vFacadeUv.x)));
+        wall = mix(wall, mix(wall, vec3(0.80, 0.79, 0.75), 0.75), max(pil, stripe(cell.y, 0.0, 0.05, fw.y)));
+        vec2 tile = vec2(unitU * vFacade.x, q.y * size.y) / 0.15;
+        float band = stripe(q.y, 0.075, 0.165, fw.y) * (1.0 - pil) * (1.0 - smoothstep(0.2, 0.7, fwidth(tile.x)));
+        vec2 tq = abs(fract(tile) - 0.5);
+        vec3 glaze = mix(vec3(0.70, 0.70, 0.64), accent * 2.2 + vec3(0.05), smoothstep(0.30, 0.26, tq.x + tq.y) + smoothstep(0.42, 0.46, max(tq.x, tq.y)) * 0.6);
+        wall = mix(wall, glaze, band * step(0.35, s2));
+      }
       float ao = mix(0.62, 1.0, smoothstep(0.0, 16.0, vWorldPos.y));
+      if (shophouse) ao = mix(0.8, 1.0, smoothstep(0.0, 9.0, vWorldPos.y));
       float joint = stripe(cell.y, 0.0, 0.012, fw.y);
       vec3 wallCol = daylight(wall * (1.0 - 0.25 * joint), n, v, rough, 0.04, vis, ao);
 
@@ -198,6 +318,8 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
         vec2 g = q + shift;
         vec2 soft = max(fw, 1e-3);
         vec2 inx = smoothstep(open.xz - soft, open.xz + soft, g) * (1.0 - smoothstep(open.yw - soft, open.yw + soft, g));
+        bool walkway = shophouse && ground;
+        if (walkway) { inx.x = 1.0; g.x = fract(g.x); } // the covered walkway runs on from house to house
         float pane = mix(1.0, inx.x * inx.y, detail);
         vec2 sh = g + sunT.xy / sunT.z * deep / size;
         vec2 ins = smoothstep(open.xz - 0.02, open.xz + 0.02, sh) * (1.0 - smoothstep(open.yw - 0.02, open.yw + 0.02, sh));
@@ -211,7 +333,14 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
         vec3 inside = vec3(0.045, 0.050, 0.052);
         if (detail > 0.01) {
           vec3 rm = room(clamp(g, 0.0, 1.0) * size, eye, size, rnd);
-          if (ground) rm = rm * 1.5 + vec3(0.05, 0.036, 0.02);
+          if (ground) {
+            // Lit shop interiors, each with its own wall colour and shelves of stock
+            vec3 decor = rnd < 0.3 ? vec3(1.25, 0.95, 0.65) : rnd < 0.55 ? vec3(0.75, 1.0, 0.95) : rnd < 0.8 ? vec3(1.1, 1.05, 1.0) : vec3(1.2, 0.7, 0.55);
+            rm = rm * 1.9 * decor + vec3(0.05, 0.036, 0.02);
+            vec2 shelf = vec2(g.x * size.x + eye.x / eye.z * 2.0, g.y * size.y + eye.y / eye.z * 2.0) / vec2(0.19, 0.40);
+            float stock = step(shelf.y, 4.9) * step(0.12, fract(shelf.y)) * step(0.3, rnd);
+            rm = mix(rm, decor * (0.05 + 0.20 * hash21(floor(shelf) + id * 7.0)), stock * 0.45 * (1.0 - smoothstep(0.3, 0.9, fwidth(shelf.x))));
+          }
           // Roller blinds at whatever height people left them
           float drop = rnd > 0.7 && !ground ? 1.0 - 0.75 * fract(rnd * 9.7) : 1.0;
           float blind = smoothstep(drop - 0.01, drop + 0.01, (g.y - open.z) / (open.w - open.z));
@@ -227,13 +356,72 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
           float slab = stripe(cell.y, 0.0, 0.23, fw.y);
           glass = mix(glass, daylight(tint * 0.10, n, v, 0.3, 0.05, vis, ao) + cityReflection(r, seed) * tint * coat * 0.8, slab * 0.75);
         } else {
-          float frame = stripe(g.x * (style > 2.5 ? 3.0 : 2.0), 0.0, 0.05, fw.x * 2.0);
+          float frame = housing && ground ? 0.0 : stripe(g.x * (style > 2.5 ? 3.0 : 2.0), 0.0, 0.05, fw.x * 2.0);
           glass = mix(glass, daylight(vec3(0.16), n, v, 0.5, 0.04, sunIn, 0.6), frame * 0.85);
         }
         // Reveal: lit where the sun reaches it, otherwise in its own shade
         float under = g.y > open.w ? 0.35 : 0.6;
         vec3 reveal = wall * (skyIrradiance(n) * under * ao + uSunColor * 0.12 * vis * step(g.y, open.z));
-        glass = mix(reveal, glass, pane);
+        glass = mix(reveal, glass, walkway && g.y < open.z ? 1.0 : pane);
+
+        if (shophouse && !ground) {
+          // Timber shutters, louvred; most closed against the sun, some standing open
+          float louvre = stripe(vFacadeUv.y / 0.075, 0.0, 0.42, fwidth(vFacadeUv.y / 0.075));
+          float leaf = stripe(q.x, 0.485, 0.515, fw.x);
+          bool ajar = rnd > 0.68;
+          float shut = ajar ? 1.0 - stripe(q.x, 0.33, 0.67, fw.x) : 1.0;
+          float fan = smoothstep(0.70, 0.72, q.y);                       // fanlight above the shutters
+          vec3 timber = accent * (1.0 - 0.45 * louvre * (1.0 - fan)) * (1.0 - 0.6 * leaf * (1.0 - fan)) * (0.85 + 0.3 * hash21(id + 3.0));
+          vec3 board = daylight(timber, n, v, 0.7, 0.04, sunIn, ao);
+          glass = mix(glass, board, shut * (1.0 - fan * 0.75));
+          // Round head to each window
+          float head = 0.86 - 0.42 * pow(abs(q.x - 0.5), 2.0) * 2.2;
+          cover *= 1.0 - smoothstep(head - 0.01, head + 0.01, q.y) * detail;
+        } else if (shophouse) {
+          // Shop front at the back of the walkway: folding doors or a lit shop, in the shade of the floor above
+          float side = 1.0 - stripe(g.x, 0.12, 0.88, fw.x);
+          float grille = stripe(g.x * size.x / 0.12, 0.0, 0.25, fwidth(q.x) * size.x / 0.12) * step(0.55, rnd) * step(0.02, g.x) * step(g.y, 0.62);
+          vec3 back = wall * 0.7 * (skyIrradiance(n) * 0.42 + uSunColor * 0.10 * sunIn);
+          glass = mix(glass * 0.8, back, side);
+          glass = mix(glass, accent * (skyIrradiance(n) * 0.4 + uSunColor * 0.10 * sunIn), max(grille, stripe(g.x, 0.115, 0.14, fw.x) + stripe(g.x, 0.86, 0.885, fw.x)) * (1.0 - side * 0.0) * detail);
+          if (g.y < 0.0) glass = vec3(0.30, 0.15, 0.10) * (skyIrradiance(n) * 0.5 + uSunColor * 0.25 * vis * smoothstep(-0.5, 0.0, g.y));
+        } else if (housing && ground) {
+          vec3 deck = room(clamp(g, 0.0, 1.0) * size, eye, size, 0.8) * 1.5 + vec3(0.035, 0.036, 0.034);
+          glass = deck;
+        } else if (housing) {
+          float t = hash11(id.x * 0.37 + seed * 57.0);
+          if (s3 < 0.34) {
+            // Common corridor: a door and a window to each flat, seen over the parapet
+            float door = stripe(g.x, 0.12, 0.38, fw.x) * step(g.y, 0.86);
+            vec3 back = mix(stone * 0.55, vec3(0.16, 0.085, 0.05) * (0.6 + rnd), door * detail);
+            glass = back * (skyIrradiance(n) * 0.55 + uSunColor * 0.10 * sunIn);
+          } else if (t >= 0.48 && t < 0.74) {
+            // Kitchen side: washing on bamboo poles, and an air-conditioner
+            float pole = stripe(q.y, 0.40, 0.68, fw.y) * step(0.45, rnd);
+            float cloth = step(0.25, hash21(vec2(floor(q.x * 7.0), id.y) + id.x)) * stripe(q.x * 7.0, 0.1, 0.9, fw.x * 7.0);
+            vec3 dye = 0.12 + 0.5 * vec3(hash21(vec2(floor(q.x * 7.0), id.x)), hash21(vec2(floor(q.x * 7.0) + 9.0, id.y)), hash21(vec2(floor(q.x * 7.0) + 4.0, id.x + id.y)));
+            glass = mix(glass, daylight(dye, n, v, 0.9, 0.03, vis, 0.9), pole * cloth * detail * 0.9);
+          }
+        } else if (mall && !ground) {
+          float kind = hash21(floor(id / vec2(3.0, 2.0)) + seed * 41.0);
+          vec2 m = (cell / vec2(3.0, 2.0));
+          m -= floor(m);
+          if (kind < 0.30) {
+            // Perforated metal screen
+            vec2 hole = vec2(vFacadeUv.x * vFacade.x, vFacadeUv.y) / 0.32;
+            vec2 hw = fwidth(hole);
+            float dots = mix(0.32, 1.0 - smoothstep(0.26, 0.32, length(fract(hole) - 0.5)), 1.0 - smoothstep(0.3, 0.8, max(hw.x, hw.y)));
+            glass = mix(daylight(mix(stone, vec3(0.62, 0.58, 0.50), 0.5), n, v, 0.4, 0.25, vis, ao), vec3(0.03), dots * 0.7);
+          } else if (kind < 0.52) {
+            glass = wallCol;
+          } else if (kind > 0.90 && vFacadeUv.y < 34.0) {
+            // Poster: plain bands of colour, no real brands
+            vec3 a = 0.5 + 0.5 * cos(6.2831 * (hash11(kind * 91.0) + vec3(0.0, 0.33, 0.67)));
+            vec3 b = 0.5 + 0.5 * cos(6.2831 * (hash11(kind * 57.0) + vec3(0.1, 0.4, 0.75)));
+            float arc = smoothstep(0.0, 0.01, length(m - vec2(0.2 + kind * 0.3, 0.1)) - 0.55 - 0.3 * hash11(kind * 13.0));
+            glass = mix(a, b, arc) * (0.35 + 0.35 * m.y) + cityReflection(r, seed) * 0.05;
+          }
+        }
 
         if (style > 2.5 && style < 3.5 && !ground) {
           // Balustrade at the front edge of the balcony
@@ -308,18 +496,21 @@ interface ChunkBuffers {
   uv: number[];
   facade: number[];
   info: number[];
+  tint: number[];
 }
 
 function makeChunkBuffers(): ChunkBuffers {
-  return { pos: [], norm: [], uv: [], facade: [], info: [] };
+  return { pos: [], norm: [], uv: [], facade: [], info: [], tint: [] };
 }
 
 /** How a building looks. Shared by every part of the same building so its pieces match. */
 interface Look {
   seed: number;
-  style: number; // 0 curtain wall, 1 ribbon windows, 2 punched windows, 3 balconies, 4 colonial
+  style: number; // 0 curtain wall, 1 ribbon windows, 2 punched windows, 3 balconies, 4 colonial, 5 piers, 6 frames, 7 shophouse, 8 public housing, 9 mall
   bay: number;
   floor: number;
+  tint: number;
+  roof: number;
 }
 
 function chooseLook(b: CityBuilding, tallest: number, seed: number): Look {
@@ -327,12 +518,24 @@ function chooseLook(b: CityBuilding, tallest: number, seed: number): Look {
     const v = Math.sin(seed * 127.1 + k * 311.7) * 43758.5453;
     return v - Math.floor(v);
   };
-  if (b.kind === 'heritage') return { seed, style: 4, bay: 3.4, floor: 4.6 };
-  if (b.kind === 'residential') return { seed, style: 3, bay: 3.6 + r(1), floor: 3.1 };
+  const base = { seed, tint: b.color ?? -1, roof: b.roofColor ?? -1 };
+  if (b.use === 'shophouse') {
+    // Fit whole storeys between the walkway and the parapet
+    const upper = Math.max(2.6, b.height - 4.5);
+    return { ...base, style: 7, bay: 5, floor: upper / Math.max(1, Math.round(upper / 3.3)) };
+  }
+  if (b.use === 'hdb') return { ...base, style: 8, bay: 3.1 + r(1) * 0.5, floor: 2.8 };
+  if (b.use === 'mall' && tallest < 60) return { ...base, style: 9, bay: 4.2 + r(1) * 1.4, floor: 4.4 };
+  if (b.kind === 'heritage') return { ...base, style: 4, bay: 3.4, floor: 4.6 };
+  if (b.kind === 'residential') return { ...base, style: 3, bay: 3.6 + r(1), floor: 3.1 };
   const glass = tallest > 60 ? 0.62 : tallest > 25 ? 0.3 : 0.12;
-  if (r(2) < glass) return { seed, style: 0, bay: 1.5 + r(3) * 0.4, floor: 3.9 };
-  if (tallest < 45 && r(4) < 0.28) return { seed, style: 3, bay: 3.8, floor: 3.2 };
-  return r(5) < 0.5 ? { seed, style: 1, bay: 3 + r(6), floor: 3.7 } : { seed, style: 2, bay: 2.7 + r(6), floor: 3.6 };
+  if (r(2) < glass) return { ...base, style: 0, bay: 1.5 + r(3) * 0.4, floor: 3.9 };
+  if (tallest < 45 && r(4) < 0.28) return { ...base, style: 3, bay: 3.8, floor: 3.2 };
+  const pick = r(5);
+  if (pick < 0.24) return { ...base, style: 1, bay: 3 + r(6), floor: 3.7 };
+  if (pick < 0.5) return { ...base, style: 2, bay: 2.7 + r(6), floor: 3.6 };
+  if (pick < 0.76) return { ...base, style: 5, bay: 2.1 + r(6) * 0.9, floor: 3.8 };
+  return { ...base, style: 6, bay: 4.2 + r(6) * 1.6, floor: 3.8 };
 }
 
 /**
@@ -384,7 +587,26 @@ function groupBuildings(list: CityBuilding[]): Array<{ look: Look; rank: number;
   return out;
 }
 
-function emitBuildingIntoBuffer(buf: ChunkBuffers, b: CityBuilding, look: Look, rank: number, top: boolean) {
+/** A number painted on a wall. */
+interface WallNumber {
+  text: string;
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+  size: number;
+}
+
+/** What to add to a building besides its walls. */
+interface Extras {
+  fronts?: ShopFront[];
+  numbers?: WallNumber[];
+  /** Close enough to the circuit to deserve real fins, slabs and canopies. */
+  relief?: boolean;
+}
+
+function emitBuildingIntoBuffer(buf: ChunkBuffers, b: CityBuilding, look: Look, rank: number, top: boolean, { fronts, numbers, relief }: Extras = {}) {
   const outerClean = cleanRing(b.outer);
   if (outerClean.length < 6) return;
   const rawArea = Math.abs(ringSignedArea(outerClean));
@@ -403,7 +625,9 @@ function emitBuildingIntoBuffer(buf: ChunkBuffers, b: CityBuilding, look: Look, 
 
   const y0 = b.minHeight;
   const y1 = Math.max(b.height, y0 + 1.5);
-  const onGround = y0 < 1 && y1 > 8 ? 1 : 0;
+  const shophouse = look.style === 7;
+  const onGround = y0 < 1 && y1 > (shophouse ? 5.5 : 8) ? 1 : 0;
+  const base = shophouse ? 3.8 : look.style === 8 ? 3.6 : look.style === 9 ? 6.6 : 5.4;
 
   const vert = (x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, bay: number, surface: number) => {
     buf.pos.push(x, y, z);
@@ -411,6 +635,7 @@ function emitBuildingIntoBuffer(buf: ChunkBuffers, b: CityBuilding, look: Look, 
     buf.uv.push(u, y);
     buf.facade.push(bay, look.floor, look.style, surface);
     buf.info.push(look.seed, y1, rank, onGround);
+    buf.tint.push(surface === 3 ? look.roof : look.tint);
   };
 
   const wall = (x0: number, z0: number, x1: number, z1: number, lo: number, hi: number, u0: number, u1: number, bay: number, surface: number, out = 0) => {
@@ -448,8 +673,72 @@ function emitBuildingIntoBuffer(buf: ChunkBuffers, b: CityBuilding, look: Look, 
       while (end < first + n && !isCorner(end)) end++;
       let run = 0;
       for (let k = i; k < end; k++) run += Math.hypot(px(k + 1) - px(k), pz(k + 1) - pz(k));
-      const bays = Math.round(run / look.bay);
+      // The long sides of a shophouse are party walls: plain render. Its ends are one house front each.
+      const bays = shophouse ? (run > 2.4 && run < 11 ? 1 : 0) : Math.round(run / look.bay);
       const bay = bays > 0 ? run / bays : 0;
+      if (relief) {
+        const straight = end === i + 1;
+        const ax = px(i), az = pz(i), bx = px(end), bz = pz(end);
+        const dx = (bx - ax) / run, dz = (bz - az) / run;
+        // A projecting slab or fin along part of this face
+        const slab = (from: number, to: number, lo: number, hi: number, out: number, surface = 1) => {
+          const p0x = ax + dx * from, p0z = az + dz * from, p1x = ax + dx * to, p1z = az + dz * to;
+          const nx = dz, nz = -dx;
+          wall(p0x, p0z, p1x, p1z, lo, hi, 0, 0, 0, surface, out);
+          wall(p0x, p0z, p0x + nx * out, p0z + nz * out, lo, hi, 0, 0, 0, surface);
+          wall(p1x + nx * out, p1z + nz * out, p1x, p1z, lo, hi, 0, 0, 0, surface);
+          const q = [p0x, p0z, p1x, p1z, p1x + nx * out, p1z + nz * out, p0x + nx * out, p0z + nz * out];
+          for (const [y, ny, order] of [[hi, 1, [0, 1, 2, 0, 2, 3]], [lo, -1, [0, 2, 1, 0, 3, 2]]] as const) {
+            for (const k of order) vert(q[k * 2], y, q[k * 2 + 1], 0, ny, 0, 0, 0, surface);
+          }
+        };
+        if (straight && run > 2.5 && bays > 0) {
+          const roofline = y1 - (look.style === 7 ? 0.3 : 0.5);
+          if (shophouse && onGround) {
+            slab(0, run, base - 0.12, base + 0.1, 0.16);
+            slab(0, run, y1 - 0.42, y1 - 0.12, 0.3);
+            slab(0, 0.32, 0, y1, 0.1);
+            slab(run - 0.32, run, 0, y1, 0.1);
+          } else if (look.style === 8) {
+            // Sunshades over each floor of windows
+            const first = Math.max(y0, onGround ? base : y0);
+            for (let y = first + look.floor; y < Math.min(roofline, first + 34); y += look.floor) slab(0, run, y - 0.1, y, 0.42);
+          } else if (look.style === 3) {
+            const first = onGround ? base : y0;
+            for (let y = first; y < Math.min(roofline, first + 40); y += look.floor) slab(0.4, run - 0.4, y - 0.14, y + 0.08, 0.7);
+          } else if (look.style === 5 || look.style === 0) {
+            // Real fins between the bays
+            const w = look.style === 5 ? 0.34 : 0.07;
+            const out = look.style === 5 ? 0.42 : 0.2;
+            if (run / bay < 60) for (let k = 0; k <= bays; k++) slab(Math.max(0, k * bay - w / 2), Math.min(run, k * bay + w / 2), onGround ? base : y0, roofline, out);
+          } else if (look.style === 1 || look.style === 6 || look.style === 4) {
+            const first = onGround ? base : y0;
+            for (let y = first; y < Math.min(roofline, first + 40); y += look.floor) slab(0, run, y - 0.12, y + 0.12, look.style === 6 ? 0.5 : 0.28);
+          }
+          if (onGround && !shophouse && look.style !== 8 && y1 > base + 2) {
+            // Canopy over the pavement, broken so it does not run the whole block
+            slab(0, run, base - 0.3, base + 0.12, 0.3);
+            if (run > 12) slab(run * 0.18, run * (0.45 + look.seed * 0.4), base - 0.75, base - 0.5, look.style === 9 ? 3 : 1.9, 2);
+          }
+        }
+      }
+      if (numbers && b.block && end === i + 1 && run > 5 && run < 19 && y1 > 18) {
+        const dx = (px(end) - px(i)) / run;
+        const dz = (pz(end) - pz(i)) / run;
+        const size = Math.min(4.6, run * 0.42);
+        numbers.push({ text: b.block, x: px(i) + dx * run / 2 + dz * 0.5, y: y1 - 3.4, z: pz(i) + dz * run / 2 - dx * 0.5, nx: dz, nz: -dx, size });
+      }
+      if (fronts && onGround && end === i + 1 && bays > 0) {
+        // Same bay grouping as the ground floor in the facade shader
+        const group = Math.max(1, Math.floor(5 / bay + 0.5));
+        const w = bay * group;
+        const dx = (px(end) - px(i)) / run;
+        const dz = (pz(end) - pz(i)) / run;
+        for (let g = 0; g + group <= bays; g += group) {
+          const mid = (g + group / 2) * bay;
+          fronts.push({ x: px(i) + dx * mid, z: pz(i) + dz * mid, nx: dz, nz: -dx, w, seed: look.seed, signY: shophouse ? 3.52 : look.style === 9 ? 6.05 : 4.62, awning: !shophouse });
+        }
+      }
       let at = 0;
       for (let k = i; k < end; k++) {
         const len = Math.hypot(px(k + 1) - px(k), pz(k + 1) - pz(k));
@@ -482,6 +771,73 @@ function emitBuildingIntoBuffer(buf: ChunkBuffers, b: CityBuilding, look: Look, 
   for (const h of holes) {
     holeIndices.push(flat.length / 2);
     for (let i = 0; i < h.length; i++) flat.push(h[i]);
+  }
+  if (b.pitched && holes.length === 0 && top && outer.length <= 40) {
+    // Gabled tile roof. The ridge runs across the longest side, so terraces slope to the street and the back.
+    let long = 0;
+    let ux = 1;
+    let uz = 0;
+    for (let i = 0; i < outer.length; i += 2) {
+      const j = (i + 2) % outer.length;
+      const len = Math.hypot(outer[j] - outer[i], outer[j + 1] - outer[i + 1]);
+      if (len > long) {
+        long = len;
+        ux = (outer[j] - outer[i]) / len;
+        uz = (outer[j + 1] - outer[i + 1]) / len;
+      }
+    }
+    if (!shophouse) [ux, uz] = [-uz, ux];
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < outer.length; i += 2) {
+      const t = outer[i] * ux + outer[i + 1] * uz;
+      lo = Math.min(lo, t);
+      hi = Math.max(hi, t);
+    }
+    const mid = (lo + hi) / 2;
+    const half = (hi - lo) / 2;
+    const rise = Math.min(half * 0.5, shophouse ? 3.4 : 5);
+    const at = (x: number, z: number) => y1 + rise * Math.max(0, 1 - Math.abs(x * ux + z * uz - mid) / half);
+    const slope = rise / half;
+    const nl = Math.hypot(1, slope);
+    for (const side of [-1, 1]) {
+      // Keep the half of the outline on this side of the ridge
+      const part: number[] = [];
+      for (let i = 0; i < outer.length; i += 2) {
+        const j = (i + 2) % outer.length;
+        const a = (outer[i] * ux + outer[i + 1] * uz - mid) * side;
+        const c = (outer[j] * ux + outer[j + 1] * uz - mid) * side;
+        if (a >= 0) part.push(outer[i], outer[i + 1]);
+        if (a >= 0 !== c >= 0) {
+          const f = a / (a - c);
+          part.push(outer[i] + (outer[j] - outer[i]) * f, outer[i + 1] + (outer[j + 1] - outer[i + 1]) * f);
+        }
+      }
+      if (part.length < 6) continue;
+      const tri = earcut(part);
+      for (let i = 0; i < tri.length; i += 3) {
+        const [p, m, c] = [tri[i], tri[i + 1], tri[i + 2]];
+        const cross = (part[m * 2 + 1] - part[p * 2 + 1]) * (part[c * 2] - part[p * 2]) - (part[m * 2] - part[p * 2]) * (part[c * 2 + 1] - part[p * 2 + 1]);
+        if (Math.abs(cross) < 1e-6) continue;
+        for (const k of cross > 0 ? [p, m, c] : [p, c, m]) {
+          vert(part[k * 2], at(part[k * 2], part[k * 2 + 1]), part[k * 2 + 1], (ux * side * slope) / nl, 1 / nl, (uz * side * slope) / nl, 0, 0, 3);
+        }
+      }
+      // Gable ends, up to the slope
+      for (let i = 0; i < part.length; i += 2) {
+        const j = (i + 2) % part.length;
+        const ha = at(part[i], part[i + 1]);
+        const hb = at(part[j], part[j + 1]);
+        const len = Math.hypot(part[j] - part[i], part[j + 1] - part[i + 1]);
+        const onRidge = Math.abs(part[i] * ux + part[i + 1] * uz - mid) < 0.02 && Math.abs(part[j] * ux + part[j + 1] * uz - mid) < 0.02;
+        if (len < 0.05 || onRidge || Math.max(ha, hb) < y1 + 0.02) continue;
+        const nx = (part[j + 1] - part[i + 1]) / len;
+        const nz = -(part[j] - part[i]) / len;
+        const p = [[part[i], y1, part[i + 1]], [part[j], hb, part[j + 1]], [part[j], y1, part[j + 1]], [part[i], y1, part[i + 1]], [part[i], ha, part[i + 1]], [part[j], hb, part[j + 1]]];
+        for (const [x, y, z] of p) vert(x, y, z, nx, 0, nz, 0, 0, 1);
+      }
+    }
+    return;
   }
   cap(flat, holeIndices, y1, 0, y0);
   if (!top || y1 < 10) return;
@@ -669,7 +1025,7 @@ export function minDistToDrivableRoads(px: number, pz: number, roads: CityRoad[]
   return Math.sqrt(minSq);
 }
 
-function buildRouteCurbsAndDecks(route: RoutePoint[]): THREE.BufferGeometry {
+function buildRouteCurbsAndDecks(route: RoutePoint[], sideRoads: CityRoad[]): THREE.BufferGeometry {
   const pos: number[] = [];
   const norm: number[] = [];
   const n = route.length;
@@ -681,8 +1037,12 @@ function buildRouteCurbsAndDecks(route: RoutePoint[]): THREE.BufferGeometry {
     dx: number, dy: number, dz: number,
     nx: number, ny: number, nz: number,
   ) => {
-    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-    pos.push(ax, ay, az, cx, cy, cz, dx, dy, dz);
+    // Wind each face toward its stated normal, or it is culled
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
+    const facing = (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz;
+    if (facing >= 0) pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz);
+    else pos.push(ax, ay, az, cx, cy, cz, bx, by, bz, ax, ay, az, dx, dy, dz, cx, cy, cz);
     for (let k = 0; k < 6; k++) norm.push(nx, ny, nz);
   };
 
@@ -705,6 +1065,12 @@ function buildRouteCurbsAndDecks(route: RoutePoint[]): THREE.BufferGeometry {
     const bOuterOff = b.halfWidth + (isBridge ? 1.55 : 2.15);
 
     for (const side of [-1, 1]) {
+      // The pavement stops where a side street comes in
+      if (!isBridge) {
+        const mx = (a.x + b.x) / 2 + arx * side * (a.halfWidth + 1.2);
+        const mz = (a.z + b.z) / 2 + arz * side * (a.halfWidth + 1.2);
+        if (minDistToDrivableRoads(mx, mz, sideRoads) < 3) continue;
+      }
       const a0x = a.x + arx * side * innerOff;
       const a0z = a.z + arz * side * innerOff;
       const a1x = a.x + arx * side * outerOff;
@@ -967,6 +1333,80 @@ function buildElevatedViaducts(data: CityData): {
   return { group, disposables };
 }
 
+/** Plain blocks beyond the mapped square, so the city runs on to the horizon instead of ending at a line. */
+function outskirts(data: CityData): CityBuilding[] {
+  const out: CityBuilding[] = [];
+  const { minX, maxX, minZ, maxZ } = data.bounds;
+  const rnd = (a: number, b: number) => {
+    const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const cell = 92;
+  for (let gx = -27; gx <= 27; gx++) {
+    for (let gz = -27; gz <= 27; gz++) {
+      const x = gx * cell + (rnd(gx, gz) - 0.5) * 30;
+      const z = gz * cell + (rnd(gz, gx) - 0.5) * 30;
+      if (x > minX - 45 && x < maxX + 45 && z > minZ - 45 && z < maxZ + 45) continue;
+      if (rnd(gx + 5, gz) < 0.36 + Math.max(0, z / 6000)) continue;
+      const w = 14 + rnd(gx, gz + 9) * 22;
+      const d = 11 + rnd(gx + 9, gz) * 14;
+      const tall = rnd(gx + 3, gz + 7);
+      const height = tall > 0.93 && x < 0 ? 90 + tall * 60 : 12 + tall * tall * 48;
+      const a = rnd(Math.floor(gx / 4), Math.floor(gz / 4)) * Math.PI;
+      const outer = [[-w, -d], [w, -d], [w, d], [-w, d]].flatMap(([i, j]) => [x + i * Math.cos(a) - j * Math.sin(a), z + i * Math.sin(a) + j * Math.cos(a)]);
+      out.push({ id: `far_${gx}_${gz}`, outer, minHeight: 0, height, kind: tall < 0.7 && tall > 0.45 ? 'residential' : 'commercial', seed: rnd(gx, gz + 31), bbox: [x - w, z - w, x + w, z + w], collidable: false });
+    }
+  }
+  return out;
+}
+
+/** Block numbers, as painted high on the end walls of housing blocks. */
+function paintNumbers(list: WallNumber[]): { mesh: THREE.Mesh; disposables: Array<{ dispose: () => void }> } {
+  const texts = [...new Set(list.map((n) => n.text))];
+  const cols = 8;
+  const rows = Math.ceil(texts.length / cols);
+  const cw = 128;
+  const ch = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = cols * cw;
+  canvas.height = rows * ch;
+  const c = canvas.getContext('2d')!;
+  c.font = '700 54px "Arial Narrow", Arial, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillStyle = '#fff';
+  texts.forEach((t, i) => c.fillText(t, ((i % cols) + 0.5) * cw, (Math.floor(i / cols) + 0.54) * ch, cw - 10));
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 8;
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const uv: number[] = [];
+  for (const n of list) {
+    const i = texts.indexOf(n.text);
+    const u0 = (i % cols) / cols;
+    const v1 = 1 - Math.floor(i / cols) / rows;
+    // Reading direction: left to right for someone facing the wall
+    const rx = n.nz * n.size;
+    const rz = -n.nx * n.size;
+    const h = n.size / 3.2;
+    const corner = (a: number, b: number) => {
+      pos.push(n.x + rx * a, n.y + h * b, n.z + rz * a);
+      norm.push(n.nx, 0, n.nz);
+      uv.push(u0 + (a + 0.5) / cols, v1 - (0.5 - b / 2) / rows);
+    };
+    for (const [a, b] of [[-0.5, -1], [0.5, -1], [0.5, 1], [-0.5, -1], [0.5, 1], [-0.5, 1]]) corner(a, b);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  const mat = new THREE.MeshStandardMaterial({ color: 0x23282c, alphaMap: tex, alphaTest: 0.4, roughness: 0.9 });
+  patchDaylight(mat);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'blockNumbers';
+  return { mesh, disposables: [geo, mat, tex] };
+}
+
 export function buildCityMeshes(data: CityData): CityMeshHandle {
   const group = new THREE.Group();
   group.name = 'cityMeshes';
@@ -985,6 +1425,8 @@ export function buildCityMeshes(data: CityData): CityMeshHandle {
   // ----- 2. Spatial Chunking (~200 m grid) -----
   const chunkMap = new Map<string, ChunkBuffers>();
   const grouped = groupBuildings(data.buildings);
+  const fronts: ShopFront[] = [];
+  const numbers: WallNumber[] = [];
   data.buildings.forEach((b, index) => {
     const cx = (b.bbox[0] + b.bbox[2]) * 0.5;
     const cz = (b.bbox[1] + b.bbox[3]) * 0.5;
@@ -995,8 +1437,17 @@ export function buildCityMeshes(data: CityData): CityMeshHandle {
       chunkMap.set(key, buf);
     }
     const { look, rank, top } = grouped[index];
-    emitBuildingIntoBuffer(buf, b, look, rank, top);
+    const reach = Math.hypot(b.bbox[2] - b.bbox[0], b.bbox[3] - b.bbox[1]) / 2;
+    const away = data.route.reduce((m, p) => Math.min(m, Math.hypot(p.x - cx, p.z - cz)), Infinity) - reach;
+    const shops = look.style > 0 && look.style !== 4 && look.style !== 8 && b.kind !== 'civic' && away < 70;
+    emitBuildingIntoBuffer(buf, b, look, rank, top, { fronts: shops ? fronts : undefined, numbers: away < 320 ? numbers : undefined, relief: away < 75 });
   });
+  for (const [i, b] of outskirts(data).entries()) {
+    const key = `far${Math.floor(b.bbox[0] / 900)},${Math.floor(b.bbox[1] / 900)}`;
+    let buf = chunkMap.get(key);
+    if (!buf) chunkMap.set(key, (buf = makeChunkBuffers()));
+    emitBuildingIntoBuffer(buf, b, chooseLook(b, b.height, b.seed), i % 3, false);
+  }
 
   const buildingGroup = new THREE.Group();
   buildingGroup.name = 'buildingChunks';
@@ -1010,6 +1461,7 @@ export function buildCityMeshes(data: CityData): CityMeshHandle {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
     geo.setAttribute('aFacade', new THREE.Float32BufferAttribute(buf.facade, 4));
     geo.setAttribute('aInfo', new THREE.Float32BufferAttribute(buf.info, 4));
+    geo.setAttribute('aTint', new THREE.Float32BufferAttribute(buf.tint, 1));
     geo.computeBoundingSphere();
     geo.computeBoundingBox();
 
@@ -1023,6 +1475,19 @@ export function buildCityMeshes(data: CityData): CityMeshHandle {
     chunkCount++;
   }
   group.add(buildingGroup);
+
+  // Two numbers to a block, on opposite ends, so that they read as signs and not as wallpaper
+  const ends = numbers.filter((n) => {
+    const same = numbers.filter((m) => m.text === n.text && Math.hypot(m.x - n.x, m.z - n.z) < 160);
+    const far = same.reduce((a, m) => (m.x + m.z * 0.3 > a.x + a.z * 0.3 ? m : a));
+    const near = same.reduce((a, m) => (m.x + m.z * 0.3 < a.x + a.z * 0.3 ? m : a));
+    return n === far || n === near;
+  });
+  if (ends.length > 0) {
+    const painted = paintNumbers(ends);
+    group.add(painted.mesh);
+    disposables.push(...painted.disposables);
+  }
 
   // ----- 3. Parks -----
   const parkMat = new THREE.MeshStandardMaterial({
@@ -1052,7 +1517,7 @@ export function buildCityMeshes(data: CityData): CityMeshHandle {
   }
 
   // ----- 4. Pavements & bridge decks -----
-  const curbGeo = buildRouteCurbsAndDecks(data.route);
+  const curbGeo = buildRouteCurbsAndDecks(data.route, data.roads.filter((r) => !r.isRoute));
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xa8a196, roughness: 0.88 });
   patchDaylight(curbMat, (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -1087,6 +1552,7 @@ export function buildCityMeshes(data: CityData): CityMeshHandle {
 
   return {
     group,
+    fronts: fronts.filter((f) => minDistToRoute(f.x, f.z, data.route) < 46),
     chunkCount,
     dispose,
   };

@@ -2,6 +2,8 @@ import { CAR_SPECS } from '../car/specs';
 import type { CarInput, CarState, CheckpointDef, CityData, GameMode, LapResult, QualityTier } from '../types';
 import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
 import { drawIntroMapOverlay, Minimap } from './minimap';
+import { Tachometer } from './tachometer';
+import type { TrackInfo } from '../tracks';
 import { TouchControls } from './touch';
 import './hud.css';
 
@@ -42,8 +44,7 @@ export class HudController {
   private readonly speedEl: HTMLSpanElement;
   private readonly gearEl: HTMLSpanElement;
   private readonly driftBadgeEl: HTMLDivElement;
-  private readonly boostFillEl: HTMLDivElement;
-  private readonly boostMetaEl: HTMLDivElement;
+  private readonly tach: Tachometer;
   private readonly hintsEl: HTMLDivElement;
 
   private readonly pauseEl: HTMLDivElement;
@@ -66,7 +67,7 @@ export class HudController {
   private drivenMs = 0;
   private lastNowSec: number | null = null;
 
-  constructor(root: HTMLElement, cityData: CityData, callbacks: HudCallbacks) {
+  constructor(root: HTMLElement, cityData: CityData, private readonly track: TrackInfo, callbacks: HudCallbacks) {
     this.root = root;
     this.cityData = cityData;
     this.callbacks = callbacks;
@@ -110,7 +111,7 @@ export class HudController {
 
     const subtitle = document.createElement('p');
     subtitle.className = 'title-subtitle';
-    subtitle.textContent = `Marina Bay \u00b7 ${(cityData.routeLength / 1000).toFixed(1)} km`;
+    subtitle.textContent = `${track.name}, ${(cityData.routeLength / 1000).toFixed(1)} km`;
 
     const actions = document.createElement('div');
     actions.className = 'title-actions';
@@ -206,7 +207,7 @@ export class HudController {
     tc.className = 'hud-tc';
     this.streetEl = document.createElement('div');
     this.streetEl.className = 'hud-street';
-    this.streetEl.textContent = 'Esplanade Drive';
+    this.streetEl.textContent = cityData.route[0].street;
     tc.append(this.streetEl);
 
     // Top-right compact controls
@@ -229,36 +230,24 @@ export class HudController {
     this.driftBadgeEl.className = 'hud-drift-badge';
     this.driftBadgeEl.textContent = 'DRIFT';
 
-    const speedRow = document.createElement('div');
-    speedRow.className = 'hud-speed-row';
+    this.tach = new Tachometer();
+    const speedBlock = document.createElement('div');
+    speedBlock.className = 'hud-speed-block';
     this.gearEl = document.createElement('span');
     this.gearEl.className = 'hud-gear';
     this.gearEl.textContent = '1';
-
-    const speedBlock = document.createElement('div');
-    speedBlock.className = 'hud-speed-block';
     this.speedEl = document.createElement('span');
     this.speedEl.className = 'hud-speed-num';
     this.speedEl.textContent = '0';
     const unit = document.createElement('span');
     unit.className = 'hud-speed-unit';
     unit.textContent = 'KM/H';
-    speedBlock.append(this.speedEl, unit);
-    speedRow.append(this.gearEl, speedBlock);
+    speedBlock.append(this.gearEl, this.speedEl, unit);
+    const dial = document.createElement('div');
+    dial.className = 'hud-dial';
+    dial.append(this.tach.element, speedBlock);
 
-    const boostWrap = document.createElement('div');
-    boostWrap.className = 'hud-boost-wrap';
-    this.boostMetaEl = document.createElement('div');
-    this.boostMetaEl.className = 'hud-boost-meta';
-    this.boostMetaEl.innerHTML = '<span>BOOST</span><span class="hud-boost-pct">0%</span>';
-    const boostTrack = document.createElement('div');
-    boostTrack.className = 'hud-boost-track';
-    this.boostFillEl = document.createElement('div');
-    this.boostFillEl.className = 'hud-boost-fill';
-    boostTrack.append(this.boostFillEl);
-    boostWrap.append(this.boostMetaEl, boostTrack);
-
-    br.append(this.driftBadgeEl, speedRow, boostWrap);
+    br.append(this.driftBadgeEl, dial);
 
     // Subtle keycap hints (auto-fades after 6 s or once player accelerates)
     this.hintsEl = document.createElement('div');
@@ -266,7 +255,6 @@ export class HudController {
     this.hintsEl.innerHTML =
       '<span><kbd>WASD</kbd>Drive</span>' +
       '<span><kbd>SPACE</kbd>Drift</span>' +
-      '<span><kbd>SHIFT</kbd>Boost</span>' +
       '<span><kbd>R</kbd>Reset</span>';
 
     this.racingEl.append(tl, tc, tr, this.minimap.element, br, this.hintsEl);
@@ -305,7 +293,6 @@ export class HudController {
     pauseKeys.innerHTML =
       '<span><strong>WASD</strong>Drive</span>' +
       '<span><strong>SPACE</strong>Drift</span>' +
-      '<span><strong>SHIFT</strong>Boost</span>' +
       '<span><strong>R</strong>Reset</span>' +
       '<span><strong>M</strong>Mute</span>' +
       '<span><strong>H</strong>HUD</span>';
@@ -460,7 +447,7 @@ export class HudController {
 
   setIntroProgress(progress: number): void {
     this.introCanvas.hidden = false;
-    drawIntroMapOverlay(this.introCanvas, this.cityData, progress);
+    drawIntroMapOverlay(this.introCanvas, this.cityData, progress, this.track.name);
   }
 
   setCountdown(step: number, goActive = false): void {
@@ -530,7 +517,8 @@ export class HudController {
       this.streetEl.textContent = car.streetName;
     }
 
-    // Speed + gear + drift + boost
+    // Speed over the ground, gear and revs
+    this.tach.update(car.rpm);
     const kmh = Math.max(0, Math.round(car.speedKmh));
     this.speedEl.textContent = String(kmh);
 
@@ -540,13 +528,6 @@ export class HudController {
 
     this.driftBadgeEl.classList.toggle('is-active', car.drifting && car.speedKmh > 18);
 
-    const boostPct = Math.max(0, Math.min(100, Math.round(car.boost)));
-    this.boostFillEl.style.width = `${boostPct}%`;
-    this.boostFillEl.classList.toggle('is-full', boostPct >= 99);
-    this.boostFillEl.classList.toggle('is-active', car.boosting);
-    this.boostMetaEl.classList.toggle('is-full', boostPct >= 99 || car.boosting);
-    const pctEl = this.boostMetaEl.querySelector('.hud-boost-pct');
-    if (pctEl) pctEl.textContent = `${boostPct}%`;
 
     // Key hints fade out after 6 s or once player drives comfortably
     const dtMs = this.lastNowSec !== null ? Math.max(0, Math.min(200, (nowSec - this.lastNowSec) * 1000)) : 16;
@@ -628,6 +609,8 @@ export class HudController {
   }
 
   setCar(id: string): void {
+    const spec = CAR_SPECS.find((c) => c.id === id);
+    if (spec) this.tach.setCar(spec);
     for (const [key, btn] of this.carButtons) btn.setAttribute('aria-pressed', String(key === id));
   }
 
