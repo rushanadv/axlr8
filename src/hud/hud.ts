@@ -8,6 +8,8 @@ import { TouchControls } from './touch';
 import './hud.css';
 
 export interface HudCallbacks {
+  onMusic: () => void;
+  onHudVisible: (visible: boolean) => void;
   onRace: () => void;
   onSelectCar: (id: string) => void;
   onResume: () => void;
@@ -104,7 +106,9 @@ export class HudController {
     tracksLink.className = 'title-tracks';
     tracksLink.href = `./index.html#${track.id}`;
     tracksLink.textContent = 'All tracks';
-    titleTop.append(tracksLink, titleQualBtn, titleMuteBtn, titleIntroBtn);
+    const titleMusicBtn = this.makeActionButton('Music', () => this.callbacks.onMusic());
+    titleMusicBtn.classList.add('hud-btn-compact');
+    titleTop.append(tracksLink, titleMusicBtn, titleQualBtn, titleMuteBtn, titleIntroBtn);
 
     const titleCenter = document.createElement('div');
     titleCenter.className = 'title-center';
@@ -290,7 +294,9 @@ export class HudController {
     this.qualityButtons.push(pauseQualBtn);
     this.muteButtons.push(pauseMuteBtn);
 
-    pauseActions.append(resumeBtn, restartBtn, pauseTitleBtn, pauseQualBtn, pauseMuteBtn);
+    const pauseMusicBtn = this.makeActionButton('Music', () => this.callbacks.onMusic());
+    pauseMusicBtn.classList.add('hud-btn-full');
+    pauseActions.append(resumeBtn, pauseMusicBtn, restartBtn, pauseTitleBtn, pauseQualBtn, pauseMuteBtn);
 
     const pauseKeys = document.createElement('div');
     pauseKeys.className = 'pause-keys';
@@ -298,7 +304,8 @@ export class HudController {
       '<span><strong>WASD</strong>Drive</span>' +
       '<span><strong>SPACE</strong>Drift</span>' +
       '<span><strong>R</strong>Reset</span>' +
-      '<span><strong>M</strong>Mute</span>' +
+      '<span><strong>M</strong>Mute car</span>' +
+      '<span><strong>P</strong>Play or pause music</span>' +
       '<span><strong>H</strong>HUD</span>';
 
     pausePanel.append(pauseHead, pauseActions, pauseKeys);
@@ -639,6 +646,7 @@ export class HudController {
   }
 
   setHudVisible(visible: boolean): void {
+    this.callbacks.onHudVisible(visible);
     this.hudVisible = visible;
     const showRacingHud = this.mode === 'countdown' || this.mode === 'racing';
     this.racingEl.hidden = !showRacingHud || !this.hudVisible;

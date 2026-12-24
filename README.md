@@ -22,7 +22,8 @@ An arcade street-racing game on four real Singapore circuits built from OpenStre
 | Handbrake / Drift | `Space` | `DRIFT` |
 | Reset to last checkpoint | `R` | `RST` |
 | Pause | `Esc` | `PAUSE` |
-| Mute / Unmute audio | `M` | `SND` |
+| Mute / Unmute the car | `M` | `SND` |
+| Play / Pause music | `P` | Pause menu |
 | Hide / Show HUD | `H` | — |
 
 - Pick a car on the title screen by clicking it or with `←` / `→`. The choice is remembered.
@@ -35,6 +36,7 @@ An arcade street-racing game on four real Singapore circuits built from OpenStre
 
 - **Buildings by Type**: Pastel shophouses with shutters, tiled sills, five-foot ways and pitched clay roofs; public housing slabs with void decks, corridors, laundry and their real block numbers; malls with screens and posters. Fins, ledges, balconies and canopies near the road are real geometry.
 - **Chinatown Temples**: Hand-built models of the Sri Mariamman Temple gopuram and the Buddha Tooth Relic Temple.
+- **Your Own Music**: Press Music and paste a Spotify song, album, playlist, artist or podcast link, or pick a playlist. It uses Spotify's embedded player, so no key is needed. Listeners signed in to Spotify hear whole songs; others get short previews. Nothing is requested from Spotify until music is chosen.
 - **Real Marina Bay Geometry**: 1,551 OSM buildings and parts (`public/city.json`, fetched once from Overpass), Marina Bay water, Singapore River, Marina Channel, parks, Esplanade Bridge, Bayfront Bridge, and the elevated East Coast Parkway / Benjamin Sheares viaduct scenery.
 - **Marina Bay Circuit**: Built directly from the OSM road graph respecting one-way directions: Esplanade Drive → Fullerton Road → Collyer Quay → Marina Boulevard → Bayfront Avenue → Raffles Avenue → Esplanade Drive, with 11 checkpoints marked by pairs of roadside flags, a truss start/finish gantry and corner chevrons.
 - **Original Hero Landmarks**: Procedural low-poly Marina Bay Sands (three curved towers + cantilevered Skypark deck), ArtScience Museum (10 lotus petals), rotating 165 m Singapore Flyer with 28 upright capsules, Esplanade twin spiky domes, Merlion with arcing water jet, and 12 Gardens by the Bay Supertrees.
@@ -44,7 +46,7 @@ An arcade street-racing game on four real Singapore circuits built from OpenStre
 - **Steady Chase Camera**: Fixed distance behind the car with a field of view that only widens from 58° to 62°.
 - **Morning Light**: One sun, sky and haze model shared by every material; baked city shadows plus a sharp shadow map that follows the car; planar reflections on the bay; ten facade styles in stone, brick, terracotta, granite and glass, with recessed windows and room interiors; asphalt with seams, patches, and rubber along the racing line; branching rain trees, palms and bougainvillea with near and far versions; camera motion blur, gentle bloom and ACES tone mapping. No downloaded models or textures.
 - **Street Life**: Direction signs and street plates with the real OSM road names, signals and crossings at the real junctions, shops with awnings, bus shelters, benches, parked cars, moving traffic on roads the circuit never touches, and pedestrians who step back when you come close. The shops, cars and people are invented, as are the plain blocks beyond the mapped square.
-- **Synthesised Engine Audio**: No audio files. An AudioWorklet (`public/engine-worklet.js`) models each cylinder's firing pulse through exhaust pipes, plus intake, gear whine, turbo, tyre squeal, road and wind noise. No music. Starts only after a user gesture.
+- **Synthesised Engine Audio**: No audio files. An AudioWorklet (`public/engine-worklet.js`) models each cylinder's firing pulse through exhaust pipes, plus intake, gear whine, turbo, tyre squeal, road and wind noise. It gets quieter while music plays. Starts only after a user gesture.
 
 ## Measured Performance & Bundle
 

@@ -1,3 +1,4 @@
+import { MusicPlayer } from './music/player';
 import './style.css';
 import * as THREE from 'three';
 import earcut from 'earcut';
@@ -405,10 +406,13 @@ async function boot(): Promise<void> {
     flow.startRace();
   }
 
+  const music = new MusicPlayer(uiRoot, (playing) => sound?.setMusicPlaying(playing));
+
   {
     flow = new GameFlow(track.id, {
       onModeChange: (mode, prev) => {
         hud?.setMode(mode, flow?.getBestLapMs() ?? null);
+        music.setMode(mode);
         if (mode === 'countdown' || (mode === 'racing' && prev !== 'paused')) {
           if (carPhysics) {
             chaseCamera.beginBlendToChase(mode === 'countdown' ? 0.6 : 0.45);
@@ -436,6 +440,8 @@ async function boot(): Promise<void> {
 
     hud = new HudController(uiRoot, data, track, {
       onSelectCar: selectCar,
+      onMusic: () => music.open(),
+      onHudVisible: (visible) => music.setVisible(visible),
       onRace: () => {
         sound?.unlock();
         startNewRace();
@@ -547,6 +553,10 @@ async function boot(): Promise<void> {
       }
       if (code === 'KeyM' && sound) {
         hud?.setMuted(sound.toggleMute());
+        return;
+      }
+      if (code === 'KeyP') {
+        music.toggle();
         return;
       }
       if (code === 'KeyH') {

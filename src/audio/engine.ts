@@ -6,11 +6,12 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 /**
  * Game audio. The car itself (engine, exhaust, tyres, road, wind) is synthesised in an AudioWorklet from
- * live physics; this class feeds it and plays the few one-shot cues on top. There is no music.
+ * live physics; this class feeds it and plays the few one-shot cues on top. Music comes from src/music.
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private music = false;
   private cues: GainNode | null = null;
   private car: AudioWorkletNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -89,7 +90,14 @@ export class SoundEngine {
   }
 
   private applyMute(): void {
-    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.03);
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : this.music ? 0.45 : 0.85, this.ctx.currentTime, 0.03);
+  }
+
+  /** The embedded player has no volume control, so the car makes room for the music instead. */
+  setMusicPlaying(playing: boolean): void {
+    if (this.music === playing) return;
+    this.music = playing;
+    this.applyMute();
   }
 
   setMuted(muted: boolean): void {
