@@ -2,7 +2,7 @@
 
 An arcade street-racing game on four real Singapore circuits built from OpenStreetMap data. It opens from a link in the browser, with nothing to install, no API keys and no backend.
 
-Choose a track with `?track=<id>` and a car with `?car=<id>`.
+`index.html` is the landing page, where you pick a track and a car. `play.html?track=<id>&car=<id>` is the game.
 
 ## Tracks
 
@@ -48,10 +48,11 @@ Choose a track with `?track=<id>` and a car with `?car=<id>`.
 
 ## Measured Performance & Bundle
 
+- **Landing page**: about 3 MB, nearly all of it the one video clip for the selected track. Other clips load when their track is picked.
 - **Game**: about 520 KB transferred, including one gzipped map (148-185 KB).
 - **Render time** (development Mac, High, 1920x1200, waiting for the GPU after every frame; 60 fps allows 16.7 ms): 7-11 ms at the spots measured after warm-up on all four tracks. In a first pass straight after loading, spots ranged from 7 to 23 ms. Up to about 980 draw calls and 2.3M triangles, on Orchard Road.
 - **Automatic fallback**: Drops from High to Low automatically if sustained frame rate dips below 28 fps after warm-up.
-- **Laps**: the autopilot finishes every track in both cars with no wall contact.
+- **Laps**: the autopilot finishes every track in both cars with no wall contact. `npm run lap-data` repeats this check.
 
 ## Rebuilding City Data
 
@@ -62,9 +63,10 @@ npm install
 node scripts/fetch-city.mjs orchard   # download once from Overpass
 node scripts/build-city.mjs orchard   # write public/orchard.json
 node scripts/check-map.mjs orchard    # check geometry, draw .cache/map-check-orchard.svg
+npm run lap-data                      # simulate laps and refresh the landing page's figures
 ```
 
-Leave the track out for Marina Bay. A new track also needs an entry in `src/tracks.ts`.
+Leave the track out for Marina Bay. A new track also needs an entry in `src/tracks.ts`, and a clip and poster in `public/landing/`.
 
 ## What Is Invented
 
@@ -91,5 +93,6 @@ npm run preview   # preview dist/ locally
 ## Data & Font Credits
 
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL).
+- Landing page typeface: [Overpass](https://github.com/RedHatOfficial/Overpass), self-hosted (SIL OFL 1.1).
 - Display typeface: [Oxanium](https://github.com/sevmeyer/oxanium), self-hosted via `@fontsource/oxanium` (SIL OFL 1.1).
 - Built with [Three.js](https://threejs.org/), [pmndrs/postprocessing](https://github.com/pmndrs/postprocessing), [earcut](https://github.com/mapbox/earcut), and [Vite](https://vite.dev/).

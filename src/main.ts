@@ -42,6 +42,8 @@ declare global {
       setAutoPilot: (enabled: boolean) => void;
       replayIntro: () => void;
       skipIntro: () => void;
+      /** Stops the live loop and draws one frame, dt seconds on. Used to record footage at an exact rate. */
+      renderFrame: (dt: number, pose?: (car: { x: number; y: number; z: number; yaw: number }) => { pos: [number, number, number]; lookAt: [number, number, number]; fov?: number }) => void;
     };
   }
 }
@@ -683,6 +685,8 @@ async function boot(): Promise<void> {
     }
   }
 
+  let framePose: Parameters<NonNullable<Window['__axlr8']>['renderFrame']>[1] | null = null;
+
   // Expose diagnostic & testing hook
   window.__axlr8 = {
     getStats: () => {
@@ -764,6 +768,11 @@ async function boot(): Promise<void> {
     },
     replayIntro: () => flow?.replayIntro(),
     skipIntro: () => flow?.skipIntro(),
+    renderFrame: (dt, pose) => {
+      renderer.setAnimationLoop(null);
+      framePose = pose ?? null;
+      drawFrame((lastTimeMs ?? 0) + dt * 1000);
+    },
   };
 
   // Pre-compile shaders cleanly synchronously (avoids KHR_parallel_shader_compile race with postprocessing EffectComposer)
@@ -774,7 +783,7 @@ async function boot(): Promise<void> {
   }
 
   // Main animation loop (using THREE.Timer or performance timestamp per threejs-core r187)
-  renderer.setAnimationLoop((timeMs: number) => {
+  const drawFrame = (timeMs: number) => {
     // Slow frames are simulated in full: capping them would run the game in slow motion under a lying speedometer
     const dt = lastTimeMs === undefined ? 1 / 60 : Math.min(0.25, Math.max(0.001, (timeMs - lastTimeMs) / 1000));
     lastTimeMs = timeMs;
@@ -831,6 +840,7 @@ async function boot(): Promise<void> {
 
     // Camera choreography
     const mode = flow ? flow.getMode() : 'racing';
+    if (framePose && interpState) cameraOverride = { fov: 50, ...framePose(interpState) };
     if (cameraOverride) {
       camera.position.set(...cameraOverride.pos);
       camera.fov = cameraOverride.fov;
@@ -879,7 +889,8 @@ async function boot(): Promise<void> {
     postFx.render(dt);
     totalCalls = renderer.info.render.calls;
     totalTris = renderer.info.render.triangles;
-  });
+  };
+  renderer.setAnimationLoop(drawFrame);
 
   // Dispose on page unload
   window.addEventListener('pagehide', () => {

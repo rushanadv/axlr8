@@ -8,9 +8,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "fetch-city": "node scripts/fetch-city.mjs",
-    "build-city": "node scripts/build-city.mjs"
+    "build-city": "node scripts/build-city.mjs",
+    "lap-data": "esbuild scripts/lap-data.ts --bundle --platform=node --format=esm --outfile=.cache/lap-data.mjs --log-level=error && node .cache/lap-data.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/overpass": "^5.3.1",
     "@fontsource/oxanium": "^5.3.1",
     "postprocessing": "6.39.6",
     "three": "0.187.0"

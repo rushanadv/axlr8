@@ -100,7 +100,11 @@ export class HudController {
     const titleIntroBtn = this.makeCompactButton('INTRO', 'MAP', () => this.callbacks.onReplayIntro(), 'Replay map intro');
     this.qualityButtons.push(titleQualBtn);
     this.muteButtons.push(titleMuteBtn);
-    titleTop.append(titleQualBtn, titleMuteBtn, titleIntroBtn);
+    const tracksLink = document.createElement('a');
+    tracksLink.className = 'title-tracks';
+    tracksLink.href = `./index.html#${track.id}`;
+    tracksLink.textContent = 'All tracks';
+    titleTop.append(tracksLink, titleQualBtn, titleMuteBtn, titleIntroBtn);
 
     const titleCenter = document.createElement('div');
     titleCenter.className = 'title-center';

@@ -2,23 +2,86 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>axlr8 — Race Marina Bay, Singapore</title>
-    <meta name="description" content="Race an 80s wedge coupe around a sunlit Marina Bay built from real OpenStreetMap data. Playable instantly in the browser." />
-    <meta name="theme-color" content="#14171a" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314171a'/%3E%3Cpath d='M6 23L16 7l10 16h-5l-5-8.5L11 23z' fill='%23ffb020'/%3E%3Crect x='6' y='24' width='20' height='3' fill='%23ffffff'/%3E%3C/svg%3E" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>axlr8: race through Singapore in your browser</title>
+    <meta name="description" content="A free driving game on four real Singapore circuits: Marina Bay, Orchard Road, Chinatown and Toa Payoh. Built from OpenStreetMap. Nothing to install." />
+    <meta name="theme-color" content="#006b3f" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="axlr8: race through Singapore in your browser" />
+    <meta property="og:description" content="Four real circuits, two cars, nothing to install." />
+    <meta property="og:image" content="./landing/marina-bay.jpg" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23006b3f'/%3E%3Cpath d='M6 23L16 7l10 16h-5l-5-8.5L11 23z' fill='%23fff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/landing/landing.css" />
   </head>
   <body>
-    <div id="app">
-      <canvas id="game-canvas"></canvas>
-      <div id="ui-root"></div>
-      <a
-        id="osm-credit"
-        href="https://www.openstreetmap.org/copyright"
-        target="_blank"
-        rel="noopener noreferrer"
-      >© OpenStreetMap contributors</a>
-    </div>
-    <script type="module" src="/src/main.ts"></script>
+    <a class="skip" href="#circuits">Skip to the circuits</a>
+
+    <header class="hero" id="top">
+      <div class="footage" id="footage" aria-hidden="true">
+        <img src="/landing/marina-bay.jpg" alt="" width="1280" height="720" fetchpriority="high" />
+      </div>
+
+      <p class="wordmark">axlr8</p>
+
+      <fieldset class="gantry" id="gantry">
+        <legend class="sr">Choose a track</legend>
+        <div class="signs" id="signs"></div>
+      </fieldset>
+
+      <div class="pitch">
+        <h1>Race through the real streets of Singapore</h1>
+        <p class="about" id="about" aria-live="polite">Cross the Esplanade Bridge, run past the towers on Collyer Quay, then swing round Marina Bay Sands and back over the water.</p>
+        <a class="go" id="go" href="./play.html?track=marina-bay">Race Marina Bay</a>
+        <p class="terms">Free, and it runs in this browser. Keyboard or touch.</p>
+      </div>
+
+      <button class="motion" type="button">Pause motion</button>
+    </header>
+
+    <main>
+      <section class="circuits" id="circuits" aria-labelledby="circuits-title">
+        <div class="lede">
+          <h2 id="circuits-title">Four laps, drawn to the same scale</h2>
+          <p>Each line is the road you drive, taken from the map. The red car is running the Meridian GT’s lap in real time.</p>
+          <button class="motion" type="button">Pause motion</button>
+        </div>
+        <div class="sheet" id="sheet"></div>
+      </section>
+
+      <section class="cars" aria-labelledby="cars-title">
+        <h2 id="cars-title">Pick a car</h2>
+        <fieldset class="garage" id="garage">
+          <legend class="sr">Choose a car</legend>
+        </fieldset>
+        <p class="note">Times are from the game’s own physics on a flat road, and from a computer driver’s clean lap. You can beat them.</p>
+      </section>
+
+      <section class="driving" aria-labelledby="driving-title">
+        <div>
+          <h2 id="driving-title">How to drive</h2>
+          <dl class="keys">
+            <div><dt><kbd>W</kbd> or <kbd>↑</kbd></dt><dd>Accelerate</dd></div>
+            <div><dt><kbd>S</kbd> or <kbd>↓</kbd></dt><dd>Brake, then reverse</dd></div>
+            <div><dt><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></dt><dd>Steer</dd></div>
+            <div><dt><kbd>Space</kbd></dt><dd>Handbrake, for tight corners</dd></div>
+            <div><dt><kbd>R</kbd></dt><dd>Back to the last checkpoint</dd></div>
+            <div><dt><kbd>Esc</kbd></dt><dd>Pause</dd></div>
+          </dl>
+          <p class="keyboard">On a phone, the steering and pedals appear on the screen.</p>
+          <p class="touch">Steer with your left thumb. The pedals and the handbrake are under your right. Turn the phone sideways for the widest view.</p>
+        </div>
+        <div class="real">
+          <h2>What is real</h2>
+          <p>Road positions, one-way directions, street names, building outlines, housing block numbers and most building heights come from OpenStreetMap. A few tall towers were set by hand.</p>
+          <p>Shop signs, traffic, people, planting and facade details are invented. Road widths are evened out and the tightest junctions are eased, so that you can take them at speed.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <a class="go" id="go-again" href="./play.html?track=marina-bay">Race Marina Bay</a>
+      <p>Map data <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></p>
+    </footer>
+    <script type="module" src="/src/landing/main.ts"></script>
   </body>
 </html>

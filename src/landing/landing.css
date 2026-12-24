@@ -1,0 +1,247 @@
+@import "@fontsource-variable/overpass/wght.css";
+@import "@fontsource/oxanium/700.css";
+
+/* Colours of a Singapore road: direction-sign green, road-marking yellow, asphalt, hazy sky. */
+:root {
+  --sign: #006b3f;
+  --sign-deep: #00492b;
+  --mark: #f5b800;
+  --asphalt: #2b2d2f;
+  --haze: #e7edec;
+  --brake: #c8201a;
+  --edge: clamp(20px, 4.5vw, 72px);
+  font-family: "Overpass Variable", "Helvetica Neue", Arial, sans-serif;
+  color: var(--asphalt);
+  background: var(--haze);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { font-size: 1.0625rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+a { color: inherit; text-underline-offset: 0.2em; }
+h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-height: 1.05; letter-spacing: -0.02em; text-wrap: balance; }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 9; background: #fff; padding: 10px 16px; border-radius: 6px; }
+.skip:focus { top: 12px; }
+:focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; }
+
+/* ---- Hero: footage under an overhead sign gantry ---- */
+.hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 100svh;
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  color: #fff;
+  background: var(--asphalt);
+  overflow: hidden;
+}
+.footage { position: absolute; inset: 0; z-index: -1; }
+.footage img, .footage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.footage video { opacity: 0; transition: opacity 350ms linear; }
+.footage video.on { opacity: 1; }
+.footage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, rgb(20 24 26 / 0.74) 0%, rgb(20 24 26 / 0.56) 34%, rgb(20 24 26 / 0) 66%),
+    linear-gradient(to top, rgb(20 24 26 / 0.5) 0%, rgb(20 24 26 / 0) 40%);
+}
+
+.wordmark {
+  justify-self: start;
+  margin: 18px var(--edge) 14px;
+  font: 700 1.7rem/1 "Oxanium", sans-serif;
+  text-shadow: 0 1px 10px rgb(20 30 34 / 0.55);
+}
+
+.gantry { position: relative; padding: 0 var(--edge); }
+/* The truss the signs hang from, running off both sides of the screen */
+.gantry::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 30px;
+  border-block: 5px solid #9aa3a6;
+  background:
+    repeating-linear-gradient(60deg, transparent 0 15px, #858f93 15px 18px),
+    repeating-linear-gradient(-60deg, transparent 0 15px, #a4adb0 15px 18px);
+  filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.35));
+}
+.signs { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(8px, 1.2vw, 18px); max-width: 1240px; }
+.sign { position: relative; cursor: pointer; }
+.sign input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
+.sign span {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  height: 100%;
+  min-height: 104px;
+  padding: 18px 18px 13px;
+  background: var(--sign-deep);
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 4px var(--sign-deep), inset 0 0 0 6px rgb(255 255 255 / 0.55), 0 8px 18px rgb(0 0 0 / 0.28);
+  transition: background-color 160ms, box-shadow 160ms;
+}
+.sign b { font-size: clamp(1.15rem, 0.7rem + 1.25vw, 1.75rem); font-weight: 700; line-height: 1.05; }
+.sign small { font-size: 1rem; font-weight: 500; }
+.sign:hover span { background: #005b36; box-shadow: inset 0 0 0 4px #005b36, inset 0 0 0 6px #fff, 0 8px 18px rgb(0 0 0 / 0.28); }
+.sign input:checked + span {
+  background: var(--sign);
+  box-shadow: inset 0 0 0 4px var(--sign), inset 0 0 0 7px #fff, 0 8px 18px rgb(0 0 0 / 0.28);
+}
+.sign input:checked + span::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -13px;
+  translate: -50%;
+  border: 9px solid transparent;
+  border-top: 12px solid var(--mark);
+  border-bottom: 0;
+}
+.sign input:focus-visible + span { outline: 3px solid var(--mark); outline-offset: 3px; }
+
+.pitch { align-self: end; padding: 48px var(--edge) clamp(28px, 5vh, 60px); max-width: 1000px; }
+.pitch h1 {
+  font-size: clamp(2.5rem, 1.3rem + 5vw, 5.4rem);
+  font-weight: 800;
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+  max-width: 13ch;
+  text-wrap: balance;
+}
+.about { margin: 18px 0 26px; max-width: 54ch; min-height: 3em; font-size: 1.1875rem; line-height: 1.45; }
+.terms { margin-top: 14px; }
+
+.go {
+  display: inline-block;
+  padding: 17px 30px 14px;
+  background: var(--mark);
+  color: #1d1f20;
+  font-size: 1.25rem;
+  font-weight: 750;
+  line-height: 1.2;
+  text-decoration: none;
+  border-radius: 6px;
+}
+.go:hover { background: #ffcb2b; }
+.go:active { translate: 0 1px; }
+.go:focus-visible { outline-color: #fff; }
+
+.hero .motion { position: absolute; right: var(--edge); bottom: clamp(28px, 5vh, 60px); }
+.lede .motion { justify-self: start; color: var(--asphalt); background: none; border-color: var(--asphalt); }
+.lede .motion:hover { color: #fff; background: var(--asphalt); }
+.motion {
+  min-height: 44px;
+  padding: 8px 16px 6px;
+  font: inherit;
+  font-size: 1rem;
+  color: #fff;
+  background: rgb(20 24 26 / 0.7);
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.motion:hover { background: rgb(20 24 26 / 0.92); }
+
+/* ---- Circuits: one map sheet, one scale ---- */
+.circuits { padding: clamp(64px, 9vw, 130px) var(--edge); }
+.lede { display: grid; gap: 14px; max-width: 62ch; margin-bottom: clamp(36px, 5vw, 72px); }
+/* --u is the size of one metre of road */
+.sheet {
+  --u: calc((100vw - 2 * var(--edge) - 60px) / 2650);
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  align-items: end;
+  gap: clamp(48px, 6vw, 96px) 24px;
+  max-width: 1560px;
+  margin-inline: auto;
+}
+@media (min-width: 1700px) { .sheet { --u: 0.57px; } }
+.circuit { width: fit-content; }
+.circuit svg { display: block; overflow: visible; width: calc(var(--w) * var(--u)); height: calc(var(--h) * var(--u)); }
+.road { fill: none; stroke: var(--asphalt); stroke-width: 46; stroke-linejoin: round; }
+.line { fill: none; stroke: #fff; stroke-width: 4; stroke-dasharray: 26 26; }
+.start { stroke: var(--mark); stroke-width: 14; }
+.racer { fill: var(--brake); stroke: #fff; stroke-width: 7; }
+.street { font-size: calc(14px / var(--px, 0.5)); font-weight: 600; fill: var(--asphalt); }
+.circuit h3 { margin-top: 26px; font-size: 1.6rem; font-weight: 750; line-height: 1.1; }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 6px 0 14px; font-variant-numeric: tabular-nums; }
+.circuit a { display: inline-block; padding: 11px 18px 8px; border-radius: 6px; background: var(--sign); color: #fff; font-weight: 650; text-decoration: none; }
+.circuit a:hover { background: #00804b; }
+.circuit a:focus-visible { outline-color: var(--asphalt); }
+.scale { grid-column: 1 / -1; justify-self: start; width: calc(500 * var(--u)); border: solid var(--asphalt); border-width: 0 2px 3px; padding-bottom: 2px; text-align: center; font-size: 1rem; white-space: nowrap; }
+
+/* ---- Cars ---- */
+.cars { padding: clamp(64px, 9vw, 120px) var(--edge); background: var(--asphalt); color: #fff; }
+.garage { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(20px, 3vw, 48px); margin-top: 36px; }
+.car { position: relative; display: block; cursor: pointer; }
+.car input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.car img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
+.plate { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 0 6px; font-size: 1.6rem; font-weight: 750; line-height: 1.1; border-top: 6px solid transparent; }
+.car input:checked ~ .plate { border-top-color: var(--mark); }
+.plate i { font-style: normal; font-size: 1rem; font-weight: 600; padding: 7px 13px 4px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.55); white-space: nowrap; }
+.car input:checked ~ .plate i { background: var(--mark); color: #1d1f20; box-shadow: none; }
+.car input:focus-visible ~ img { outline: 3px solid var(--mark); outline-offset: 3px; }
+.figures { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 2px clamp(20px, 3vw, 44px); margin-top: 16px; font-variant-numeric: tabular-nums; }
+.figures dt { grid-row: 2; font-size: 1rem; color: #cfd6d6; }
+.figures dt, .figures dd { white-space: nowrap; }
+.figures dd { margin: 0; font-size: 1.45rem; font-weight: 650; line-height: 1.2; }
+.note { margin-top: 34px; max-width: 62ch; color: #dfe4e4; }
+
+/* ---- Driving ---- */
+.driving { display: grid; grid-template-columns: 1.1fr 1fr; gap: clamp(40px, 7vw, 120px); padding: clamp(64px, 9vw, 120px) var(--edge); }
+.driving p { max-width: 58ch; margin-top: 18px; }
+.keys { margin-top: 26px; display: grid; }
+.keys div { display: grid; grid-template-columns: 11.5rem 1fr; align-items: center; gap: 16px; padding: 9px 0; }
+.keys dd { margin: 0; }
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.1em;
+  padding: 0.35em 0.6em 0.2em;
+  font: inherit;
+  font-weight: 650;
+  line-height: 1.2;
+  color: #fff;
+  background: var(--asphalt);
+  border-radius: 5px;
+}
+
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 20px; padding: 40px var(--edge) max(40px, env(safe-area-inset-bottom)); background: var(--sign); color: #fff; }
+
+@media (max-width: 860px) {
+  .signs { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sign span { min-height: 0; gap: 4px; padding: 15px 14px 10px; }
+  .sign input:checked + span::after { display: none; }
+  .sign input:checked + span { box-shadow: inset 0 0 0 4px var(--sign), inset 0 0 0 7px var(--mark), 0 8px 18px rgb(0 0 0 / 0.28); }
+  .footage::after { background: linear-gradient(to top, rgb(20 24 26 / 0.9) 0%, rgb(20 24 26 / 0.68) 45%, rgb(20 24 26 / 0) 80%); }
+  .pitch { padding-bottom: 92px; }
+  .hero .motion { right: auto; left: var(--edge); bottom: 26px; }
+  .sheet { --u: calc((100vw - 2 * var(--edge) - 12px) / 1640); grid-template-columns: 1fr; }
+  .garage, .driving { grid-template-columns: 1fr; }
+  .figures { column-gap: 18px; }
+}
+@media (max-width: 480px) {
+  .keys div { grid-template-columns: 11rem 1fr; }
+  .go { display: block; text-align: center; }
+  footer .go { width: 100%; }
+}
+/* Phones and tablets: say what is on the screen, not what is on a keyboard */
+.touch { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .keys, .keyboard { display: none; }
+  .touch { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .footage video, .sign span { transition: none; }
+}

@@ -7,6 +7,7 @@ export default defineConfig({
     assetsInlineLimit: 4096,
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
+      input: { landing: 'index.html', play: 'play.html' },
       output: {
         manualChunks: {
           three: ['three'],
