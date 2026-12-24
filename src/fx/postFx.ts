@@ -4,6 +4,8 @@ import {
   BloomEffect,
   BrightnessContrastEffect,
   ChromaticAberrationEffect,
+  Effect,
+  EffectAttribute,
   EffectComposer,
   EffectPass,
   HueSaturationEffect,
@@ -35,6 +37,59 @@ export interface PostFxSystem {
   dispose: () => void;
 }
 
+const MOTION_BLUR = /* glsl */ `
+  uniform mat4 uToPrev;
+  uniform float uStrength;
+  void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
+    vec4 clip = vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
+    vec4 prev = uToPrev * clip;
+    vec2 vel = (uv - (prev.xy / prev.w * 0.5 + 0.5)) * uStrength;
+    // The car travels with the camera, so everything as close as it stays sharp
+    vel *= smoothstep(8.5, 15.0, -getViewZ(depth));
+    float len = length(vel);
+    vel *= min(1.0, 0.035 / max(len, 1e-5));
+    if (len < 0.0006) { outputColor = inputColor; return; }
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    vec4 acc = inputColor;
+    float total = 1.0;
+    for (int i = 0; i < 7; i++) {
+      vec2 p = uv + vel * ((float(i) + 0.5 + jit) / 7.0 - 0.5);
+      float w = smoothstep(7.0, 12.0, -getViewZ(readDepth(p)));
+      acc += texture2D(inputBuffer, p) * w;
+      total += w;
+    }
+    outputColor = acc / total;
+  }
+`;
+
+/** Camera motion blur rebuilt from depth: the background streaks while the car stays crisp. */
+class CameraMotionBlur extends Effect {
+  private readonly prevViewProj = new THREE.Matrix4();
+  private readonly viewProj = new THREE.Matrix4();
+  private primed = false;
+
+  constructor() {
+    super('CameraMotionBlur', MOTION_BLUR, {
+      attributes: EffectAttribute.DEPTH | EffectAttribute.CONVOLUTION,
+      uniforms: new Map<string, THREE.Uniform>([
+        ['uToPrev', new THREE.Uniform(new THREE.Matrix4())],
+        ['uStrength', new THREE.Uniform(0)],
+      ]),
+    });
+  }
+
+  track(camera: THREE.Camera, dt: number): void {
+    this.viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    if (!this.primed) this.prevViewProj.copy(this.viewProj);
+    this.primed = true;
+    const toPrev = this.uniforms.get('uToPrev')!.value as THREE.Matrix4;
+    toPrev.copy(this.viewProj).invert().premultiply(this.prevViewProj);
+    // Constant 1/100 s-ish shutter whatever the frame rate
+    this.uniforms.get('uStrength')!.value = Math.min(1, 0.0105 / Math.max(dt, 0.001));
+    this.prevViewProj.copy(this.viewProj);
+  }
+}
+
 export function createPostFx(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
@@ -53,12 +108,12 @@ export function createPostFx(
 
   const renderPass = new RenderPass(scene, camera);
 
-  // Tight selective anamorphic-feel bloom strictly on bright lights, windows & taillights.
+  // Gentle lens bloom on sun glints and brake lights only.
   const bloom = new BloomEffect({
     mipmapBlur: true,
-    luminanceThreshold: 0.95,
-    luminanceSmoothing: 0.24,
-    intensity: quality === 'high' ? 0.72 : 0.5,
+    luminanceThreshold: 1.6,
+    luminanceSmoothing: 0.6,
+    intensity: quality === 'high' ? 0.34 : 0.26,
     radius: 0.68,
     levels: quality === 'high' ? 7 : 5,
   });
@@ -66,9 +121,9 @@ export function createPostFx(
   // Post-process SMAA gives crisp edges on buildings, Flyer spokes & road lines with zero MSAA NaN risk.
   const smaa = new SMAAEffect({ preset: SMAAPreset.HIGH });
 
-  // Subtle high-ISO cinema grain keeps dark gradients rich & photographic.
+  // A trace of grain hides banding in the sky gradient.
   const grain = new NoiseEffect({ blendFunction: BlendFunction.SOFT_LIGHT });
-  grain.blendMode.opacity.value = 0.065;
+  grain.blendMode.opacity.value = 0.04;
 
   // Chromatic aberration is a CONVOLUTION effect in postprocessing, so it lives in its own EffectPass
   // and is disabled completely whenever offset is (0, 0) for zero GPU cost.
@@ -83,21 +138,24 @@ export function createPostFx(
   });
 
   const brightnessContrast = new BrightnessContrastEffect({
-    brightness: -0.015,
-    contrast: 0.06,
+    brightness: 0.0,
+    contrast: 0.05,
   });
 
   const hueSaturation = new HueSaturationEffect({
     hue: 0,
-    saturation: 0.05,
+    saturation: 0.08,
   });
 
   const vignette = new VignetteEffect({
-    offset: 0.34,
-    darkness: 0.48,
+    offset: 0.3,
+    darkness: 0.34,
   });
 
   const bloomPass = new EffectPass(camera, bloom);
+  const motionBlur = new CameraMotionBlur();
+  const motionPass = new EffectPass(camera, motionBlur);
+  motionPass.enabled = quality === 'high' && !reducedMotion;
   const smaaPass = new EffectPass(camera, smaa);
   smaaPass.enabled = quality === 'high';
   const chromaticPass = new EffectPass(camera, chromaticAberration);
@@ -112,6 +170,7 @@ export function createPostFx(
   );
 
   composer.addPass(renderPass);
+  composer.addPass(motionPass);
   composer.addPass(bloomPass);
   composer.addPass(chromaticPass);
   composer.addPass(gradePass);
@@ -129,9 +188,10 @@ export function createPostFx(
 
   const setQuality = (tier: QualityTier) => {
     currentQuality = tier;
-    bloom.intensity = tier === 'high' ? 0.72 : 0.5;
+    bloom.intensity = tier === 'high' ? 0.34 : 0.26;
     bloom.mipmapBlurPass.levels = tier === 'high' ? 7 : 5;
     smaaPass.enabled = tier === 'high';
+    motionPass.enabled = tier === 'high' && !isReducedMotion;
     syncOutputPass();
     composer.multisampling = 0;
     if (tier === 'low') {
@@ -143,6 +203,7 @@ export function createPostFx(
 
   const setReducedMotion = (reduced: boolean) => {
     isReducedMotion = reduced;
+    motionPass.enabled = currentQuality === 'high' && !reduced;
     if (reduced) {
       currentOffsetX = 0;
       chromaticAberration.offset.set(0, 0);
@@ -162,7 +223,7 @@ export function createPostFx(
 
     // Ramp radial chromatic split ONLY above ~130 km/h (speedT ~ 0.565) or during boost.
     const t = Math.min(Math.max((speedT - 0.56) / 0.44, 0), 1.25);
-    const target = t * t * 0.002 + (boosting ? 0.0014 : 0);
+    const target = t * t * 0.0006 + (boosting ? 0.0005 : 0);
     currentOffsetX += (target - currentOffsetX) * 0.16;
 
     if (currentOffsetX < 0.00005) {
@@ -180,6 +241,7 @@ export function createPostFx(
   };
 
   const render = (dt?: number) => {
+    motionBlur.track(camera, dt ?? 1 / 60);
     composer.render(dt);
   };
 

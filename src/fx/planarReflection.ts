@@ -14,7 +14,7 @@ export interface PlanarReflectionOptions {
  * (y = 0) and Marina Bay water (y = -2.2 via equivalent ray-plane projection).
  *
  * Uses a right-handed mirrored PerspectiveCamera plus an explicit hiddenObjects
- * list (roads, water, rain, etc.) instead of oblique clipping planes so custom
+ * list (roads, water, etc.) instead of oblique clipping planes so custom
  * ShaderMaterials and fog render cleanly with zero state-churn overhead.
  */
 export class PlanarReflection {
@@ -78,7 +78,7 @@ export class PlanarReflection {
     return this.renderTarget.texture;
   }
 
-  /** Register objects (road, water, rain, etc.) to hide during the mirror pass. */
+  /** Register objects (road, water, etc.) to hide during the mirror pass. */
   addHidden(...objects: THREE.Object3D[]): void {
     for (const obj of objects) {
       this.hiddenObjects.add(obj);

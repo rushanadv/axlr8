@@ -3,15 +3,14 @@
 @import "@fontsource/oxanium/700.css";
 
 :root {
-  --bg: #05060d;
-  --cyan: #19e3ff;
-  --magenta: #ff2bd6;
-  --violet: #3a1178;
+  --bg: #14171a;
+  --good: #7ee08a;
+  --warn: #ff6a58;
   --amber: #ffb020;
-  --ink: #eef4ff;
-  --ink-dim: rgba(238, 244, 255, 0.62);
-  --plate: rgba(5, 6, 13, 0.72);
-  --hairline: rgba(25, 227, 255, 0.28);
+  --ink: #ffffff;
+  --ink-dim: rgba(255, 255, 255, 0.76);
+  --plate: rgba(16, 18, 20, 0.52);
+  --hairline: rgba(255, 255, 255, 0.2);
   --font-display: "Oxanium", ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -65,8 +64,8 @@ html, body {
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.04em;
-  color: rgba(238, 244, 255, 0.58);
-  background: rgba(5, 6, 13, 0.64);
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(16, 18, 20, 0.64);
   padding: 3px 8px;
   border-radius: 3px;
   text-decoration: none;
@@ -76,7 +75,7 @@ html, body {
 
 #osm-credit:hover,
 #osm-credit:focus-visible {
-  color: var(--cyan);
-  background: rgba(5, 6, 13, 0.88);
-  outline: 1px solid var(--cyan);
+  color: var(--ink);
+  background: rgba(16, 18, 20, 0.88);
+  outline: 1px solid var(--ink);
 }

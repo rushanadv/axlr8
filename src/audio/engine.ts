@@ -12,7 +12,7 @@ function createSoftClipCurve(amount: number): Float32Array<ArrayBuffer> {
   return curve;
 }
 
-function createNoiseBuffer(ctx: AudioContext, seconds: number, pink: boolean, droplets: boolean): AudioBuffer {
+function createNoiseBuffer(ctx: AudioContext, seconds: number, pink: boolean): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const length = Math.max(1, Math.floor(sampleRate * seconds));
   const buffer = ctx.createBuffer(2, length, sampleRate);
@@ -47,16 +47,6 @@ function createNoiseBuffer(ctx: AudioContext, seconds: number, pink: boolean, dr
       } else {
         out[i] = white * 0.4;
       }
-
-      if (droplets && rand() > 0.9993) {
-        // Subtle crisp raindrop crackle burst
-        const dropAmp = 0.08 + rand() * 0.14;
-        const dropLen = Math.min(length - i, Math.floor(sampleRate * (0.004 + rand() * 0.008)));
-        for (let k = 0; k < dropLen; k++) {
-          const env = Math.exp(-k / (sampleRate * 0.0018));
-          out[i + k] += (rand() * 2 - 1) * dropAmp * env;
-        }
-      }
     }
   }
   return buffer;
@@ -66,7 +56,7 @@ function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-// 104 BPM nocturnal outrun progression: Dm -> Bb -> Gm -> A
+// 104 BPM outrun progression: Dm -> Bb -> Gm -> A
 const BPM = 104;
 const SIXTEENTH_SEC = 60 / BPM / 4;
 const STEPS_PER_BAR = 16;
@@ -93,8 +83,8 @@ export class SoundEngine {
   private screechGain: GainNode | null = null;
   private screechFilterA: BiquadFilterNode | null = null;
   private screechFilterB: BiquadFilterNode | null = null;
-  private rainGain: GainNode | null = null;
-  private rainFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
   private musicBus: GainNode | null = null;
   private musicFilter: BiquadFilterNode | null = null;
   private musicDelayL: DelayNode | null = null;
@@ -102,7 +92,7 @@ export class SoundEngine {
   private sfxBus: GainNode | null = null;
   private whiteNoise: AudioBuffer | null = null;
   private pinkNoise: AudioBuffer | null = null;
-  private rainNoise: AudioBuffer | null = null;
+  private windNoise: AudioBuffer | null = null;
   private activeSources: AudioBufferSourceNode[] = [];
 
   private muted = false;
@@ -153,9 +143,9 @@ export class SoundEngine {
   }
 
   private buildGraph(ctx: AudioContext): void {
-    this.whiteNoise = createNoiseBuffer(ctx, 2.0, false, false);
-    this.pinkNoise = createNoiseBuffer(ctx, 2.5, true, false);
-    this.rainNoise = createNoiseBuffer(ctx, 4.0, true, true);
+    this.whiteNoise = createNoiseBuffer(ctx, 2.0, false);
+    this.pinkNoise = createNoiseBuffer(ctx, 2.5, true);
+    this.windNoise = createNoiseBuffer(ctx, 4.0, true);
 
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.value = -10;
@@ -174,28 +164,28 @@ export class SoundEngine {
     this.sfxBus.gain.value = 0.85;
     this.sfxBus.connect(this.masterGain);
 
-    // Ambient rain stereo bed
-    this.rainFilter = ctx.createBiquadFilter();
-    this.rainFilter.type = 'bandpass';
-    this.rainFilter.frequency.value = 1350;
-    this.rainFilter.Q.value = 0.42;
+    // Sea breeze and road wind
+    this.windFilter = ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 520;
+    this.windFilter.Q.value = 0.42;
 
-    const rainHigh = ctx.createBiquadFilter();
-    rainHigh.type = 'highpass';
-    rainHigh.frequency.value = 260;
+    const windHigh = ctx.createBiquadFilter();
+    windHigh.type = 'highpass';
+    windHigh.frequency.value = 120;
 
-    this.rainGain = ctx.createGain();
-    this.rainGain.gain.value = 0.16;
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0.05;
 
-    const rainSrc = ctx.createBufferSource();
-    rainSrc.buffer = this.rainNoise;
-    rainSrc.loop = true;
-    rainSrc.connect(rainHigh);
-    rainHigh.connect(this.rainFilter);
-    this.rainFilter.connect(this.rainGain);
-    this.rainGain.connect(this.masterGain);
-    rainSrc.start();
-    this.activeSources.push(rainSrc);
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = this.windNoise;
+    windSrc.loop = true;
+    windSrc.connect(windHigh);
+    windHigh.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.masterGain);
+    windSrc.start();
+    this.activeSources.push(windSrc);
 
     // Engine synth (saw + triangle + sub sine -> soft waveshaper -> lowpass)
     const engineShaper = ctx.createWaveShaper();
@@ -404,7 +394,7 @@ export class SoundEngine {
       this.screechFilterB.frequency.setTargetAtTime(1580 + pitchShift * 1.2, now, 0.05);
     }
 
-    // Dynamic music filter & rain balance per game mode
+    // Dynamic music filter & wind balance per game mode
     if (this.musicFilter && this.musicBus) {
       const boostOpen = car && racing && car.boosting ? 2600 : 0;
       const targetCutoff = racing
@@ -421,10 +411,10 @@ export class SoundEngine {
       this.musicBus.gain.setTargetAtTime(targetMusicGain, now, 0.14);
     }
 
-    if (this.rainGain && this.rainFilter) {
+    if (this.windGain && this.windFilter) {
       const speedAir = car && racing ? Math.min(1, car.speedKmh / 240) : 0;
-      this.rainGain.gain.setTargetAtTime(mode === 'paused' ? 0.09 : 0.15 + speedAir * 0.07, now, 0.18);
-      this.rainFilter.frequency.setTargetAtTime(1250 + speedAir * 750, now, 0.2);
+      this.windGain.gain.setTargetAtTime(mode === 'paused' ? 0.03 : 0.04 + speedAir * speedAir * 0.2, now, 0.18);
+      this.windFilter.frequency.setTargetAtTime(480 + speedAir * 900, now, 0.2);
     }
 
     // Lookahead synthwave clock scheduler

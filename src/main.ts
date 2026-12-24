@@ -6,14 +6,15 @@ import { buildCityMeshes } from './world/cityMesh';
 import { buildLandmarks } from './world/landmarks';
 import { buildProps } from './world/props';
 import { buildSkyAndEnv } from './world/skyAndEnv';
+import { LAYER_MAIN_ONLY, buildVegetation, createLeafAtlas } from './world/vegetation';
+import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, patchDaylight } from './world/atmosphere';
 import { createCarModel } from './car/carModel';
 import { SpatialGrid } from './car/spatialGrid';
 import { CarPhysics } from './car/physics';
 import { ChaseCamera } from './car/camera';
 import { PlanarReflection } from './fx/planarReflection';
-import { buildWetRoadSystem } from './fx/wetRoad';
+import { buildRoadSystem } from './fx/road';
 import { buildBayWater } from './fx/water';
-import { buildRainSystem } from './fx/rain';
 import { createPostFx } from './fx/postFx';
 import { buildCheckpoints } from './game/checkpoints';
 import { GameFlow } from './game/flow';
@@ -23,7 +24,6 @@ import { SoundEngine } from './audio/engine';
 declare global {
   interface Window {
     __axlr8?: {
-      phase: number;
       getStats: () => Record<string, unknown>;
       setCameraPose: (pos: [number, number, number], lookAt: [number, number, number], fov?: number) => void;
       clearCameraOverride: () => void;
@@ -37,149 +37,15 @@ declare global {
       setAutoPilot: (enabled: boolean) => void;
       replayIntro: () => void;
       skipIntro: () => void;
-      setMode: (mode: 'grey' | 'neon') => void;
     };
   }
 }
 
-function parsePhase(): number {
-  const raw = new URLSearchParams(window.location.search).get('phase');
-  if (raw === '1' || raw === '2' || raw === '3' || raw === '4') return Number(raw);
-  return 4;
-}
-
-function buildPhaseFlatWater(data: CityData, darkMode: boolean): THREE.Mesh {
-  const posArr: number[] = [];
-  const normArr: number[] = [];
-  const idxArr: number[] = [];
-  let vertOffset = 0;
-
-  for (const poly of data.water) {
-    if (poly.outer.length < 6) continue;
-    const coords: number[] = [];
-    const holeIndices: number[] = [];
-
-    for (let i = 0; i < poly.outer.length; i += 2) {
-      coords.push(poly.outer[i], poly.outer[i + 1]);
-    }
-    if (poly.holes) {
-      for (const hole of poly.holes) {
-        if (hole.length < 6) continue;
-        holeIndices.push(coords.length / 2);
-        for (let i = 0; i < hole.length; i += 2) {
-          coords.push(hole[i], hole[i + 1]);
-        }
-      }
-    }
-
-    const tris = earcut(coords, holeIndices.length > 0 ? holeIndices : undefined, 2);
-    for (let i = 0; i < coords.length; i += 2) {
-      posArr.push(coords[i], data.waterY, coords[i + 1]);
-      normArr.push(0, 1, 0);
-    }
-    for (let i = 0; i < tris.length; i += 3) {
-      const a = tris[i];
-      const b = tris[i + 1];
-      const c = tris[i + 2];
-      // Ensure +Y facing CCW winding in XZ (cross product Y component > 0)
-      const ax = coords[a * 2];
-      const az = coords[a * 2 + 1];
-      const bx = coords[b * 2];
-      const bz = coords[b * 2 + 1];
-      const cx = coords[c * 2];
-      const cz = coords[c * 2 + 1];
-      const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
-      if (crossY >= 0) {
-        idxArr.push(vertOffset + a, vertOffset + b, vertOffset + c);
-      } else {
-        idxArr.push(vertOffset + a, vertOffset + c, vertOffset + b);
-      }
-    }
-    vertOffset += coords.length / 2;
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
-  geo.setIndex(idxArr);
-  geo.computeBoundingSphere();
-
-  const mat = new THREE.MeshStandardMaterial({
-    color: darkMode ? 0x0a1c2e : 0x1e4d70,
-    roughness: 0.28,
-    metalness: 0.2,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'phaseFlatWater';
-  mesh.matrixAutoUpdate = false;
-  mesh.updateMatrix();
-  return mesh;
-}
-
-function buildPhaseRouteOverlay(data: CityData, yOffset = 0.22): THREE.Mesh {
-  const pts = data.route;
-  const n = pts.length;
-  const positions = new Float32Array((n + 1) * 2 * 3);
-  const normals = new Float32Array((n + 1) * 2 * 3);
-  const indices: number[] = [];
-
-  for (let i = 0; i <= n; i++) {
-    const p = pts[i % n];
-    // Right perpendicular in XZ plane: ( -tz, tx )
-    const rx = -p.tz;
-    const rz = p.tx;
-    const hw = Math.max(8, p.halfWidth);
-
-    const lx = p.x - rx * hw;
-    const lz = p.z - rz * hw;
-    const rpx = p.x + rx * hw;
-    const rpz = p.z + rz * hw;
-
-    const v0 = i * 2;
-    const v1 = v0 + 1;
-    positions[v0 * 3] = lx;
-    positions[v0 * 3 + 1] = yOffset;
-    positions[v0 * 3 + 2] = lz;
-    positions[v1 * 3] = rpx;
-    positions[v1 * 3 + 1] = yOffset;
-    positions[v1 * 3 + 2] = rpz;
-    normals[v0 * 3 + 1] = 1;
-    normals[v1 * 3 + 1] = 1;
-
-    if (i < n) {
-      const a = v0;
-      const b = v1;
-      const c = v0 + 2;
-      const d = v1 + 2;
-      indices.push(a, c, b, b, c, d);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0x19e3ff,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'phase1RouteHighlight';
-  mesh.matrixAutoUpdate = false;
-  mesh.updateMatrix();
-  return mesh;
-}
-
 /**
- * Dark ground plane covering the city land bounds EXCEPT the real water polygons,
+ * Paved ground plane covering the city land bounds EXCEPT the real water polygons,
  * preventing any gap underneath buildings/parks while leaving bay water unobstructed.
  */
-function buildLandBaseMesh(data: CityData, mode: 'grey' | 'neon'): THREE.Mesh {
+function buildLandBaseMesh(data: CityData): THREE.Mesh {
   const { minX, maxX, minZ, maxZ } = data.bounds;
   const pad = 450;
   const outer = [
@@ -231,10 +97,21 @@ function buildLandBaseMesh(data: CityData, mode: 'grey' | 'neon'): THREE.Mesh {
   geo.setIndex(idx);
   geo.computeBoundingSphere();
 
-  const mat = new THREE.MeshStandardMaterial({
-    color: mode === 'neon' ? 0x05070f : 0x262d38,
-    roughness: mode === 'neon' ? 0.62 : 0.95,
-    metalness: mode === 'neon' ? 0.1 : 0.0,
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8f887c, roughness: 0.92 });
+  patchDaylight(mat, (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      float gA = texture2D(uNoise, vDayPos.xz * 0.0065).a;
+      float gB = texture2D(uNoise, vDayPos.xz * 0.12).b;
+      vec2 pave = vDayPos.xz / 1.8;
+      vec2 pw = fwidth(pave);
+      vec2 joint = smoothstep(vec2(0.48) - pw, vec2(0.495), abs(fract(pave) - 0.5)) * (1.0 - smoothstep(0.2, 0.6, max(pw.x, pw.y)));
+      diffuseColor.rgb *= 0.72 + 0.40 * gB;
+      diffuseColor.rgb *= 1.0 - 0.22 * max(joint.x, joint.y);
+      vec3 lawn = vec3(0.105, 0.165, 0.042) * (0.6 + 0.8 * texture2D(uNoise, vDayPos.xz * 0.4).g);
+      diffuseColor.rgb = mix(diffuseColor.rgb, lawn, smoothstep(0.50, 0.53, gA));`,
+    );
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'landBaseSlab';
@@ -251,7 +128,7 @@ function getTitleFlyoverPose(
   // Smooth cinematic loop showcasing both the hero car & Marina Bay skyline landmarks.
   const cycle = t % 34;
   if (cycle < 9) {
-    // Low dramatic orbit behind/around the parked gloss-black & amber-roof coupe on Esplanade Bridge
+    // Low dramatic orbit behind/around the parked coupe on Esplanade Bridge
     const k = cycle / 9;
     const ang = carState.yaw + Math.PI * (0.14 - k * 0.28);
     const dist = 7.4 - k * 0.7;
@@ -285,7 +162,7 @@ function getTitleFlyoverPose(
       fov: 60,
     };
   } else {
-    // CBD skyline towering over Merlion & wet circuit
+    // CBD skyline towering over Merlion & the circuit
     const k = (cycle - 26) / 8;
     return {
       position: [130 - k * 110, 44 + k * 28, 220 - k * 180],
@@ -296,7 +173,6 @@ function getTitleFlyoverPose(
 }
 
 async function boot(): Promise<void> {
-  const phase = parsePhase();
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui-root') as HTMLElement;
 
@@ -310,125 +186,63 @@ async function boot(): Promise<void> {
   if (!res.ok) throw new Error(`Failed to load ./city.json (${res.status})`);
   const data = (await res.json()) as CityData;
 
-  const useNeon = phase >= 3;
-  const useCar = phase >= 2;
-  const useFullGame = phase >= 4;
-
   // WebGL2 Renderer
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: !useNeon, // EffectComposer manages MSAA in neon modes
+    antialias: false, // the post chain does its own anti-aliasing
     powerPreference: 'high-performance',
     stencil: false,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = useNeon ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = useNeon ? 1.0 : 1.08;
+  renderer.toneMapping = THREE.NoToneMapping; // tone mapped at the end of the post chain
   renderer.info.autoReset = false;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(useNeon ? 0x05060d : 0x26303d);
 
   const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 6500);
   camera.position.set(0, 650, 900);
 
-  // Sky & Neon PMREM studio environment
   const skyEnv = buildSkyAndEnv(scene, renderer);
-  skyEnv.setMode(useNeon ? 'neon' : 'grey');
+  const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
+  sun.position.copy(SUN_DIR);
+  scene.add(sun);
 
-  // Balanced lighting for wet-night PBR materials (car obsidian clearcoat, Esplanade spikes, ArtScience petals, curbs)
-  const hemi = new THREE.HemisphereLight(
-    useNeon ? 0x5c7ec8 : 0xdbe6f7,
-    useNeon ? 0x20103a : 0x3b414c,
-    useNeon ? 0.78 : 1.0,
-  );
-  scene.add(hemi);
+  const cityMeshes = buildCityMeshes(data);
+  const landBase = buildLandBaseMesh(data);
+  const leafAtlas = createLeafAtlas();
+  const vegetation = buildVegetation(data, leafAtlas);
+  camera.layers.enable(LAYER_MAIN_ONLY);
+  const landmarks = buildLandmarks(data.landmarks);
+  const props = buildProps(data);
+  scene.add(cityMeshes.group, landBase, vegetation.group, landmarks.group, props.group);
 
-  const keyLight = new THREE.DirectionalLight(
-    useNeon ? 0x9ecaff : 0xfff5e4,
-    useNeon ? 1.45 : 1.6,
-  );
-  keyLight.position.set(280, 480, -320);
-  scene.add(keyLight);
-
-  const rimLight = new THREE.DirectionalLight(
-    useNeon ? 0xff70d8 : 0x89a0bf,
-    useNeon ? 0.75 : 0.45,
-  );
-  rimLight.position.set(-420, 180, 340);
-  scene.add(rimLight);
-
-  // Chunked real OSM city + parks + trees + curbs + ECP elevated viaduct
-  const cityMeshes = buildCityMeshes(data, useNeon ? 'neon' : 'grey');
-  scene.add(cityMeshes.group);
-
-  // Dark/grey land base slab with water polygons punched out
-  const landBase = buildLandBaseMesh(data, useNeon ? 'neon' : 'grey');
-  scene.add(landBase);
-
-  // Optional Phase 1/2 helpers
-  let phaseFlatWater: THREE.Mesh | null = null;
-  let phase1Route: THREE.Mesh | null = null;
-  if (!useNeon) {
-    phaseFlatWater = buildPhaseFlatWater(data, false);
-    scene.add(phaseFlatWater);
-    phase1Route = buildPhaseRouteOverlay(data, phase === 1 ? 0.22 : 0.02);
-    scene.add(phase1Route);
-    if (phase === 2) {
-      // Subtle translucent cyan racing strip for Phase 2 drivable road clarity
-      (phase1Route.material as THREE.MeshBasicMaterial).color.setHex(0x283244);
-    }
+  const reflection = new PlanarReflection(renderer, { planeY: 0, scale: 0.5, maxDimension: 960 });
+  reflection.setEnabled(quality === 'high');
+  // Flat ground at y <= 0 would block the mirrored camera's view up at the skyline
+  for (const name of ['parks', 'routeCurbsAndDecks']) {
+    const obj = cityMeshes.group.getObjectByName(name);
+    if (obj) reflection.addHidden(obj);
   }
+  reflection.addHidden(landBase);
 
-  // Phase 3+ Neon world systems
-  let landmarks: ReturnType<typeof buildLandmarks> | null = null;
-  let props: ReturnType<typeof buildProps> | null = null;
-  let reflection: PlanarReflection | null = null;
-  let wetRoad: ReturnType<typeof buildWetRoadSystem> | null = null;
-  let bayWater: ReturnType<typeof buildBayWater> | null = null;
-  let rain: ReturnType<typeof buildRainSystem> | null = null;
-  let postFx: ReturnType<typeof createPostFx> | null = null;
+  const road = buildRoadSystem(data, reflection);
+  const bayWater = buildBayWater(data, reflection);
+  scene.add(road.group, bayWater.group);
 
-  if (useNeon) {
-    landmarks = buildLandmarks(data.landmarks);
-    scene.add(landmarks.group);
+  let probeTick = false;
+  const sunShadows = new SunShadows(renderer, leafAtlas);
+  sunShadows.bakeCity(scene);
 
-    props = buildProps(data);
-    scene.add(props.group);
-
-    reflection = new PlanarReflection(renderer, { planeY: 0, scale: 0.5, maxDimension: 960 });
-    reflection.setEnabled(quality === 'high');
-
-    // Hide flat ground/park slabs at y<=0 so upward mirror camera never gets occluded
-    const parksObj = cityMeshes.group.getObjectByName('parks');
-    const greyRoadObj = cityMeshes.group.getObjectByName('greyRoadFallback');
-    const curbsObj = cityMeshes.group.getObjectByName('routeCurbsAndDecks');
-    if (parksObj) reflection.addHidden(parksObj);
-    if (greyRoadObj) reflection.addHidden(greyRoadObj);
-    if (curbsObj) reflection.addHidden(curbsObj);
-    reflection.addHidden(landBase);
-
-    wetRoad = buildWetRoadSystem(data, reflection);
-    scene.add(wetRoad.group);
-
-    bayWater = buildBayWater(data, reflection);
-    scene.add(bayWater.group);
-
-    rain = buildRainSystem(2200, reflection);
-    rain.setQuality(quality);
-    scene.add(rain.group);
-
-    postFx = createPostFx(renderer, scene, camera, quality, reducedMotion);
-  }
+  const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion);
 
   // Phase 2+ Car, spatial grid, physics, chase camera
   const spatialGrid = new SpatialGrid(data.buildings, data.barriers);
-  const carPhysics = useCar ? new CarPhysics(data, spatialGrid) : null;
-  const carModel = useCar ? createCarModel() : null;
+  const carPhysics = new CarPhysics(data, spatialGrid);
+  const carModel = createCarModel(renderer);
   const chaseCamera = new ChaseCamera(camera, spatialGrid);
   chaseCamera.setReducedMotion(reducedMotion);
 
-  if (carModel && carPhysics) {
+  {
     scene.add(carModel.group);
     const s = carPhysics.getState();
     carModel.group.position.set(s.x, s.y, s.z);
@@ -437,12 +251,12 @@ async function boot(): Promise<void> {
   }
 
   // Phase 4 Checkpoints, GameFlow, HUD, Sound
-  const checkpoints = useFullGame ? buildCheckpoints(data.checkpoints) : null;
+  const checkpoints = buildCheckpoints(data.checkpoints);
   if (checkpoints) {
     scene.add(checkpoints.group);
   }
 
-  const sound = useFullGame ? new SoundEngine() : null;
+  const sound = new SoundEngine();
   let hud: HudController | null = null;
   let flow: GameFlow | null = null;
 
@@ -456,9 +270,7 @@ async function boot(): Promise<void> {
   let prevBestSplits: number[] | null = null;
 
   // Frame metrics & adaptive quality fallback
-  const drawBufferSize = new THREE.Vector2();
   const carPosVec = new THREE.Vector3();
-  const carVelVec = new THREE.Vector3();
   let fpsAvg = 60;
   let lowFpsTimer = 0;
   let totalCalls = 0;
@@ -484,7 +296,6 @@ async function boot(): Promise<void> {
     camera.updateProjectionMatrix();
     reflection?.resize(w * dpr, h * dpr, 1); // already physical pixels
     postFx?.resize(w, h);
-    renderer.getDrawingBufferSize(drawBufferSize);
   }
 
   function applyQuality(next: QualityTier): void {
@@ -492,9 +303,8 @@ async function boot(): Promise<void> {
     quality = next;
     applyPixelRatio();
     reflection?.setEnabled(quality === 'high');
-    wetRoad?.setQuality(quality);
+    road.setQuality(quality);
     bayWater?.setQuality(quality);
-    rain?.setQuality(quality);
     postFx?.setQuality(quality);
     hud?.setQuality(quality);
     lowFpsTimer = 0;
@@ -513,7 +323,7 @@ async function boot(): Promise<void> {
     flow.startRace();
   }
 
-  if (useFullGame) {
+  {
     flow = new GameFlow({
       onModeChange: (mode, prev) => {
         hud?.setMode(mode, flow?.getBestLapMs() ?? null);
@@ -595,10 +405,6 @@ async function boot(): Promise<void> {
     }
     const initMode = flow.startInitial();
     hud.setMode(initMode, flow.getBestLapMs());
-  } else if (phase === 1) {
-    // Phase 1 overview camera so Marina Bay orientation + route are crystal clear
-    camera.position.set(-40, 1450, 920);
-    camera.lookAt(120, 0, 80);
   }
 
   // Initial DPR + resize setup
@@ -767,7 +573,7 @@ async function boot(): Promise<void> {
       flow.update(dt * 1000, carPhysics ? carPhysics.getState().speedKmh : 0);
     }
 
-    const active = flow ? flow.getMode() === 'racing' : useCar;
+    const active = flow ? flow.getMode() === 'racing' : true;
     if (carPhysics) {
       const prevState = carPhysics.getState();
       lastCarX = prevState.x;
@@ -806,14 +612,12 @@ async function boot(): Promise<void> {
 
   // Expose diagnostic & testing hook
   window.__axlr8 = {
-    phase,
     getStats: () => {
       const s = carPhysics?.getState();
       const snap = flow?.getSnapshot();
       return {
-        phase,
         quality,
-        mode: flow?.getMode() ?? `phase-${phase}`,
+        mode: flow?.getMode() ?? 'boot',
         fps: Number(fpsAvg.toFixed(1)),
         drawCalls: totalCalls,
         triangles: totalTris,
@@ -894,10 +698,6 @@ async function boot(): Promise<void> {
     },
     replayIntro: () => flow?.replayIntro(),
     skipIntro: () => flow?.skipIntro(),
-    setMode: (mode) => {
-      cityMeshes.setMode(mode);
-      skyEnv.setMode(mode);
-    },
   };
 
   // Pre-compile shaders cleanly synchronously (avoids KHR_parallel_shader_compile race with postprocessing EffectComposer)
@@ -921,7 +721,7 @@ async function boot(): Promise<void> {
     for (let i = 0; i < fpsSamples.length; i++) sum += fpsSamples[i];
     fpsAvg = sum / fpsSamples.length;
 
-    if (elapsed > 3.5 && quality === 'high' && useNeon && (!flow || flow.getMode() === 'racing' || flow.getMode() === 'title')) {
+    if (elapsed > 3.5 && quality === 'high' && (!flow || flow.getMode() === 'racing' || flow.getMode() === 'title')) {
       const canScaleDown =
         renderScaleIdx < RENDER_SCALES.length - 1 && (window.devicePixelRatio || 1) > RENDER_SCALES[renderScaleIdx + 1];
       if (elapsed > dropCheckAt) {
@@ -969,48 +769,26 @@ async function boot(): Promise<void> {
       camera.fov = cameraOverride.fov;
       camera.updateProjectionMatrix();
       camera.lookAt(...cameraOverride.lookAt);
-    } else if (phase === 1) {
-      // Slow sweeping aerial orbit showing full real Marina Bay layout & route
-      const ang = elapsed * 0.08;
-      camera.position.set(Math.sin(ang) * 900, 1280, Math.cos(ang) * 1100 + 80);
-      camera.lookAt(80, 0, 80);
-    } else if (interpState && useFullGame && (mode === 'title' || mode === 'intro' || mode === 'results')) {
+    } else if (interpState && (mode === 'title' || mode === 'intro' || mode === 'results')) {
       const pose = getTitleFlyoverPose(elapsed, data, interpState);
       chaseCamera.setFlyover(pose);
-    } else if (interpState && useCar) {
+    } else if (interpState) {
       chaseCamera.update(interpState, dt, elapsed);
     }
 
     // Update animated world systems
     skyEnv.skyMesh.position.copy(camera.position);
     skyEnv.skyMesh.updateMatrix();
-    skyEnv.update(elapsed);
-    cityMeshes.update(elapsed, camera.position);
-    landmarks?.update(elapsed);
-    props?.update(elapsed);
+    vegetation.update(elapsed);
+    landmarks.update(elapsed);
     checkpoints?.update(elapsed);
 
     if (interpState) {
       carPosVec.set(interpState.x, interpState.y, interpState.z);
-      carVelVec.set(interpState.vx, 0, interpState.vz);
     }
 
-    wetRoad?.update(
-      elapsed,
-      drawBufferSize,
-      camera.position,
-      interpState ? carPosVec : undefined,
-      interpState?.yaw,
-      interpState?.boosting ? 1 : 0,
-    );
-    bayWater?.update(elapsed, drawBufferSize, camera.position);
-    rain?.update(
-      elapsed,
-      dt,
-      camera.position,
-      interpState ? carVelVec : undefined,
-      interpState ? Math.min(1, interpState.speedKmh / 230) : 0,
-    );
+    road.update(interpState ? carPosVec : undefined, interpState?.yaw);
+    bayWater.update(elapsed);
     postFx?.setSpeedFactor(
       interpState ? Math.min(1, interpState.speedKmh / 230) : 0,
       interpState?.boosting ?? false,
@@ -1026,14 +804,14 @@ async function boot(): Promise<void> {
 
     // Render frame & count total draw calls across reflection + main pass
     renderer.info.reset();
-    if (reflection && useNeon) {
-      reflection.render(scene, camera);
-    }
-    if (postFx && useNeon) {
-      postFx.render(dt);
-    } else {
-      renderer.render(scene, camera);
-    }
+    camera.updateMatrixWorld();
+    const focusCar = interpState && camera.position.distanceTo(carPosVec) < 60;
+    sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.z : camera.position.z, camera);
+    // One cube face every other frame: car paint is curved enough to hide the lag
+    probeTick = !probeTick;
+    if (quality === 'high' && focusCar && probeTick) carModel.renderReflections(scene);
+    reflection.render(scene, camera);
+    postFx.render(dt);
     totalCalls = renderer.info.render.calls;
     totalTris = renderer.info.render.triangles;
   });
@@ -1050,9 +828,11 @@ async function boot(): Promise<void> {
     landmarks?.dispose();
     props?.dispose();
     skyEnv.dispose();
-    wetRoad?.dispose();
+    road.dispose();
     bayWater?.dispose();
-    rain?.dispose();
+    vegetation.dispose();
+    leafAtlas.dispose();
+    sunShadows.dispose();
     reflection?.dispose();
     postFx?.dispose();
     carModel?.dispose();
@@ -1067,6 +847,6 @@ boot().catch((err) => {
   console.error('[axlr8] fatal boot error:', err);
   const root = document.getElementById('ui-root');
   if (root) {
-    root.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#05060d;color:#ffb020;font-family:monospace;padding:24px;text-align:center;">Failed to start axlr8: ${String(err)}</div>`;
+    root.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#14171a;color:#fff;font-family:sans-serif;padding:24px;text-align:center;">Failed to start axlr8: ${String(err)}</div>`;
   }
 });

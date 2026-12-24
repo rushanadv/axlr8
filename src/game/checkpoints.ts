@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LAYER_NEAR_CASTER, castsShadow, patchDaylight } from '../world/atmosphere';
 import type { CheckpointDef } from '../types';
 
 export interface CheckpointCrossEvent {
@@ -30,9 +31,9 @@ interface GateState {
   stripIndices: number[];
 }
 
-const COLOR_AMBER = new THREE.Color('#ffb020');
-const COLOR_CYAN = new THREE.Color('#19e3ff');
-const COLOR_PASSED = new THREE.Color('#284152');
+const COLOR_AMBER = new THREE.Color('#ff7a1a');
+const COLOR_UPCOMING = new THREE.Color('#e9e5dc');
+const COLOR_PASSED = new THREE.Color('#8a8f92');
 const COLOR_WHITE_HDR = new THREE.Color('#eefaff');
 
 function createCheckeredTexture(): THREE.CanvasTexture {
@@ -57,7 +58,7 @@ function createCheckeredTexture(): THREE.CanvasTexture {
         }
       }
     }
-    ctx.fillStyle = '#19e3ff';
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, 4);
     ctx.fillRect(0, height - 4, width, 4);
   }
@@ -254,7 +255,7 @@ function createInstancedHdrMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Builds sleek neon checkpoint arch gates using batched/instanced rendering.
+ * Builds checkpoint arch gates using batched/instanced rendering.
  * Total draw calls across all 11 gates: ~6 (down from ~145!).
  */
 export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem {
@@ -269,15 +270,17 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
   const gateHeight = 8.4;
 
   const carbonMat = new THREE.MeshStandardMaterial({
-    color: '#0e111a',
-    roughness: 0.36,
-    metalness: 0.72,
+    color: '#23262a',
+    roughness: 0.5,
+    metalness: 0.4,
   });
   const pillarTrimMat = new THREE.MeshStandardMaterial({
-    color: '#182030',
-    roughness: 0.25,
-    metalness: 0.85,
+    color: '#d8d5cd',
+    roughness: 0.45,
+    metalness: 0.1,
   });
+  patchDaylight(carbonMat);
+  patchDaylight(pillarTrimMat);
   materials.push(carbonMat, pillarTrimMat);
 
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -348,7 +351,7 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
       matrix: makeLocal(0, gateHeight, 0, 0, topSpan + 1.1, isFinish ? 0.82 : 0.44, isFinish ? 0.96 : 0.62),
     });
 
-    // Underside glowing neon rail across overhead span
+    // Underside light rail across overhead span
     stripIndices.push(stripMatrices.length);
     stripMatrices.push(
       makeLocal(0, gateHeight - (isFinish ? 0.46 : 0.26), 0, 0, topSpan + 0.1, isFinish ? 0.16 : 0.14, isFinish ? 0.36 : 0.22),
@@ -381,6 +384,8 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
   carbonMesh.name = 'checkpoints-carbon';
   const trimMesh = new THREE.Mesh(trimGeo, pillarTrimMat);
   trimMesh.name = 'checkpoints-trim';
+  castsShadow(carbonMesh, LAYER_NEAR_CASTER);
+  castsShadow(trimMesh, LAYER_NEAR_CASTER);
   group.add(carbonMesh, trimMesh);
 
   // Draw call 3: Instanced HDR emissive strips across all gates
@@ -408,7 +413,7 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
     textures.push(checkeredTex);
     finishMat = new THREE.MeshBasicMaterial({
       map: checkeredTex,
-      color: new THREE.Color('#d8f7ff'),
+      color: new THREE.Color('#e8e4da'),
       toneMapped: false,
     });
     materials.push(finishMat);
@@ -594,20 +599,20 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
         const railMul = g.isFinish ? 1.25 : 0.65;
         for (const idx of g.stripIndices) {
           const si = idx * 3;
-          stripColors[si] = COLOR_CYAN.r * railMul;
-          stripColors[si + 1] = COLOR_CYAN.g * railMul;
-          stripColors[si + 2] = COLOR_CYAN.b * railMul;
+          stripColors[si] = COLOR_UPCOMING.r * railMul;
+          stripColors[si + 1] = COLOR_UPCOMING.g * railMul;
+          stripColors[si + 2] = COLOR_UPCOMING.b * railMul;
         }
-        curtainColors[o3] = COLOR_CYAN.r;
-        curtainColors[o3 + 1] = COLOR_CYAN.g;
-        curtainColors[o3 + 2] = COLOR_CYAN.b;
+        curtainColors[o3] = COLOR_UPCOMING.r;
+        curtainColors[o3 + 1] = COLOR_UPCOMING.g;
+        curtainColors[o3 + 2] = COLOR_UPCOMING.b;
         curtainParams[o3] = g.isFinish ? 0.14 : 0.09;
         curtainParams[o3 + 1] = 0;
         curtainParams[o3 + 2] = g.isFinish ? 1 : 0;
 
-        bannerColorOp[o4] = COLOR_CYAN.r * 0.95;
-        bannerColorOp[o4 + 1] = COLOR_CYAN.g * 0.95;
-        bannerColorOp[o4 + 2] = COLOR_CYAN.b * 0.95;
+        bannerColorOp[o4] = COLOR_UPCOMING.r * 0.95;
+        bannerColorOp[o4 + 1] = COLOR_UPCOMING.g * 0.95;
+        bannerColorOp[o4 + 2] = COLOR_UPCOMING.b * 0.95;
         bannerColorOp[o4 + 3] = g.isFinish ? 0.9 : 0.55;
 
         if (g.isFinish && finishMat) {

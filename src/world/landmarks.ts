@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DAYLIGHT_GLSL, LAYER_CITY_CASTER, castsShadow, patchDaylight, sunUniforms } from './atmosphere';
 import type { LandmarkAnchor } from '../types';
 
 export interface LandmarksHandle {
@@ -7,8 +8,6 @@ export interface LandmarksHandle {
   dispose: () => void;
 }
 
-const FOG_COLOR_HEX = 0x150b32;
-const FOG_DENSITY = 0.00125;
 
 // Shared tiny geometry merge helper for crisp static landmark sub-parts
 function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -56,11 +55,8 @@ function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   return out;
 }
 
-function makeGlowMat(hex: number, intensity: number): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
-    color: new THREE.Color(hex).multiplyScalar(intensity),
-    toneMapped: false,
-  });
+function painted(hex: number, roughness = 0.5, metalness = 0): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: hex, roughness, metalness });
 }
 
 // =========================================================================
@@ -148,20 +144,16 @@ function buildMBS(
   const deckY = 196;
 
   // Sculpted MBS ribbed glass curtain-wall shader
-  const uTime = { value: 0 };
-  timeUniforms.push(uTime);
   const towerMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime,
-      uFogColor: { value: new THREE.Color(FOG_COLOR_HEX) },
-      uFogDensity: { value: FOG_DENSITY },
-    },
+    uniforms: { ...sunUniforms },
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vLocalPos;
+      varying vec3 vLocalNormal;
       void main() {
         vLocalPos = position;
+        vLocalNormal = normal;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -169,12 +161,11 @@ function buildMBS(
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uFogColor;
-      uniform float uFogDensity;
+      ${DAYLIGHT_GLSL}
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vLocalPos;
+      varying vec3 vLocalNormal;
 
       float hash21(vec2 p) {
         p = fract(p * vec2(127.1, 311.7));
@@ -186,55 +177,29 @@ function buildMBS(
         vec3 n = normalize(vWorldNormal);
         if (!gl_FrontFacing) n = -n;
         vec3 v = normalize(cameraPosition - vWorldPos);
-        float dist = length(cameraPosition - vWorldPos);
-        float fres = pow(max(0.0, 1.0 - clamp(dot(v, n), 0.0, 1.0)), 3.0);
+        float vis = sunVisibility(vWorldPos, n);
 
-        // Photoreal dark marine curtain-wall glass reflecting stormy sky
-        vec3 base = vec3(0.012, 0.016, 0.028);
-        vec3 reflDir = reflect(-v, n);
-        vec3 skyRefl = mix(vec3(0.06, 0.045, 0.11), vec3(0.014, 0.032, 0.072), clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0));
-        base += skyRefl * (0.28 + fres * 1.15);
+        // Hotel floors: pale slab edge, recessed glass, planter balconies on the garden side
+        float along = abs(vLocalNormal.x) > 0.7 ? vLocalPos.z : vLocalPos.x;
+        vec2 cell = vec2(along / 3.9, vLocalPos.y / 3.55);
+        vec2 q = fract(cell);
+        vec2 fw = fwidth(cell);
+        float detail = 1.0 - smoothstep(0.35, 0.9, max(fw.x, fw.y));
+        float rnd = hash21(floor(cell));
+        float slab = mix(0.24, 1.0 - smoothstep(0.20, 0.24 + fw.y, q.y), detail);
+        float fin = mix(0.08, smoothstep(0.44 - fw.x, 0.46, abs(q.x - 0.5)), detail);
 
-        // Warm 3000K hotel suite interiors behind glass balcony rails
-        float floorH = 3.55;
-        float floorIdx = floor(vLocalPos.y / floorH);
-        float fy = fract(vLocalPos.y / floorH);
-        float bayCoord = (vLocalPos.x + vLocalPos.z) / 3.9;
-        float bx = fract(bayCoord);
-        vec2 fw = fwidth(vec2(bayCoord, vLocalPos.y / floorH));
-        float antiShimmer = smoothstep(0.7, 0.15, max(fw.x, fw.y));
+        vec3 pn = normalize(n + vec3((rnd - 0.5) * 0.02, (fract(rnd * 9.1) - 0.5) * 0.016, 0.0));
+        float fres = 0.05 + 0.95 * pow(1.0 - max(dot(v, pn), 0.0), 5.0);
+        vec3 r = reflect(-v, pn);
+        vec3 glass = mix(vec3(0.035, 0.045, 0.05), vec3(0.26, 0.24, 0.21) * (0.4 + 0.6 * vis), step(0.62, rnd) * 0.6);
+        glass += cityReflection(r, 0.3) * mix(vec3(0.30, 0.36, 0.38), vec3(1.0), fres);
+        glass += uSunColor * vis * pow(max(dot(r, uSunDir), 0.0), 700.0) * 18.0;
+        vec3 wall = vec3(0.66, 0.63, 0.57) * (0.88 + 0.2 * texture2D(uNoise, vWorldPos.xy * 0.02).b);
+        vec3 solid = daylight(wall, n, v, 0.7, 0.04, vis, 0.95);
+        vec3 col = mix(glass, solid, max(slab, fin * 0.8));
 
-        float suiteRand = hash21(vec2(floor(bayCoord), floorIdx));
-        float suiteLit = step(0.56, suiteRand);
-        float winMask = smoothstep(0.16, 0.30, fy) * (1.0 - smoothstep(0.72, 0.86, fy))
-                      * smoothstep(0.10, 0.22, bx) * (1.0 - smoothstep(0.78, 0.90, bx));
-
-        vec3 warmGold = vec3(1.0, 0.72, 0.34) * mix(0.75, 1.32, suiteRand);
-        vec3 coolTV = vec3(0.55, 0.80, 1.0) * 0.85;
-        vec3 suiteCol = mix(warmGold, coolTV, step(0.84, hash21(vec2(floorIdx, floor(bayCoord) + 7.0))));
-        float aboveBase = smoothstep(6.0, 12.0, vLocalPos.y);
-        float belowDeck = smoothstep(195.0, 186.0, vLocalPos.y);
-
-        // Subtle glass balcony balustrade glint (no loud wireframe!)
-        float slabLine = smoothstep(0.06, 0.008, abs(fy - 0.12));
-        base += vec3(0.035, 0.055, 0.095) * slabLine * antiShimmer * (0.35 + fres * 0.8);
-
-        // Soft warm hotel room interiors with curtain/ceiling depth
-        float depth = mix(0.45, 1.05, smoothstep(0.25, 0.75, fy));
-        base += suiteCol * depth * winMask * suiteLit * aboveBase * belowDeck * mix(0.32, 1.0, antiShimmer);
-
-        // Warm golden architectural wash right beneath cantilevered Skypark belly
-        float crownGlow = smoothstep(152.0, 195.0, vLocalPos.y);
-        base += vec3(0.28, 0.16, 0.07) * crownGlow * 0.75;
-
-        // Soft waterfront atrium bounce
-        float lowGlow = exp(-vLocalPos.y * 0.055);
-        base += vec3(0.08, 0.14, 0.22) * lowGlow * 0.55;
-
-        float fogD = uFogDensity * dist;
-        float fogA = 1.0 - exp(-(fogD * fogD));
-        base = clamp(mix(base, uFogColor, clamp(fogA, 0.0, 1.0)), vec3(0.0), vec3(6.0));
-        gl_FragColor = vec4(base, 1.0);
+        gl_FragColor = vec4(min(aerial(col, vWorldPos), vec3(30.0)), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -311,15 +276,13 @@ function buildMBS(
     return geo;
   };
 
-  // Vertical glowing cyan/ice architectural fin strips on tower front bay curve
+  // Vertical architectural fin strips on tower front bay curve
   // (merged together with the Skypark infinity-pool rim strip for minimal draw calls!)
-  const finMat = makeGlowMat(0x22dcff, 1.95);
+  const finMat = painted(0xd8d4ca, 0.4, 0.3);
   const podiumGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1526,
+    color: 0x7d929a,
     roughness: 0.14,
     metalness: 0.72,
-    emissive: new THREE.Color(0x0c3452),
-    emissiveIntensity: 0.85,
   });
   disposables.push(finMat, podiumGlassMat);
 
@@ -337,7 +300,7 @@ function buildMBS(
     core.translate(tw.x, 0, tw.z);
     towerGeos.push(wingBay, wingBack, core);
 
-    // Sweeping vertical cyan light fin along outer bay-facing spine of each tower
+    // Sweeping vertical fin along outer bay-facing spine of each tower
     const finPts: THREE.Vector3[] = [];
     for (let i = 0; i <= 14; i++) {
       const t = i / 14;
@@ -347,7 +310,7 @@ function buildMBS(
     }
     finGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(finPts), 22, 0.42, 4, false));
 
-    // Side glowing structural corner fin accent
+    // Side structural corner fin accent
     const sideFinPts = finPts.map((p) => new THREE.Vector3(p.x - 15.8 + (p.y / deckY) * 2.0, p.y, p.z - 2.6));
     finGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sideFinPts), 16, 0.28, 4, false));
 
@@ -412,16 +375,14 @@ function buildMBS(
   hullGeo.rotateX(Math.PI * 0.5);
   hullGeo.translate(0, deckY + 10.5, 0);
   const hullMat = new THREE.MeshStandardMaterial({
-    color: 0x0f1526,
-    roughness: 0.34,
-    metalness: 0.72,
-    emissive: new THREE.Color(0x0b1630),
-    emissiveIntensity: 0.65,
+    color: 0xd6d2c8,
+    roughness: 0.42,
+    metalness: 0.15,
   });
   mbs.add(new THREE.Mesh(hullGeo, hullMat));
   disposables.push(hullGeo, hullMat);
 
-  // Underbelly warm-gold glowing architectural soffit rim + inner keel & transverse ribs!
+  // Underbelly architectural soffit rim + inner keel & transverse ribs!
   const bellyShape = skyparkShape.getPoints(36);
   const bellyPts3D = bellyShape.map((p) => new THREE.Vector3(p.x, deckY - 0.6, p.y));
   warmTrimGeos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bellyPts3D, true), 64, 0.82, 5, true));
@@ -435,17 +396,17 @@ function buildMBS(
     ribGeo.translate(rx, deckY - 1.25, 0);
     warmTrimGeos.push(ribGeo);
   }
-  // Dramatic cantilever prow spine strips glowing softly underneath
+  // Dramatic cantilever prow spine strips underneath
   const prowSpine = new THREE.BoxGeometry(74, 0.52, 1.4);
   prowSpine.translate(prowX - prowSign * 42, deckY - 1.15, 0);
   warmTrimGeos.push(prowSpine);
 
-  const bellyMat = makeGlowMat(0xffa43b, 1.85);
+  const bellyMat = painted(0xc9c4b8, 0.45, 0.2);
   const mergedWarmGeo = mergeGeometriesSimple(warmTrimGeos);
   mbs.add(new THREE.Mesh(mergedWarmGeo, bellyMat));
   disposables.push(mergedWarmGeo, bellyMat);
 
-  // Upper glowing cyan infinity pool rim strip (bay side!) merged with tower fins
+  // Upper infinity pool rim strip (bay side!) merged with tower fins
   const poolPts: THREE.Vector3[] = [];
   for (let i = 0; i <= 18; i++) {
     const u = i / 18;
@@ -459,10 +420,10 @@ function buildMBS(
   mbs.add(new THREE.Mesh(mergedFinGeo, finMat));
   disposables.push(mergedFinGeo);
 
-  // Infinity pool glowing water ribbon on top deck
+  // Infinity pool water ribbon on top deck
   const waterStripGeo = new THREE.BoxGeometry(152, 0.4, 9.5);
   waterStripGeo.translate(baseMid - prowSign * 2, deckY + 12.35, 11.2);
-  const waterStripMat = makeGlowMat(0x12c8ff, 1.5);
+  const waterStripMat = painted(0x2b8ea3, 0.06, 0.1);
   mbs.add(new THREE.Mesh(waterStripGeo, waterStripMat));
   disposables.push(waterStripGeo, waterStripMat);
 
@@ -470,10 +431,8 @@ function buildMBS(
   const deckTreeGeo = new THREE.ConeGeometry(2.8, 7.5, 5);
   deckTreeGeo.translate(0, 3.75, 0);
   const deckTreeMat = new THREE.MeshStandardMaterial({
-    color: 0x091d20,
+    color: 0x3e5a22,
     roughness: 0.7,
-    emissive: new THREE.Color(0x041820),
-    emissiveIntensity: 0.4,
   });
   const deckTrees = new THREE.InstancedMesh(deckTreeGeo, deckTreeMat, 22);
   const dummy = new THREE.Object3D();
@@ -511,18 +470,18 @@ function buildArtScience(
   const moatGeo = new THREE.CylinderGeometry(42, 44, 2.8, 36);
   moatGeo.translate(0, -1.0, 0);
   const moatMat = new THREE.MeshStandardMaterial({
-    color: 0x050914,
+    color: 0x3a5a60,
     roughness: 0.08,
     metalness: 0.85,
   });
   grp.add(new THREE.Mesh(moatGeo, moatMat));
   disposables.push(moatGeo, moatMat);
 
-  // Subtle cyan moat ring rim
+  // Moat ring rim
   const rimGeo = new THREE.TorusGeometry(42.2, 0.28, 6, 48);
   rimGeo.rotateX(Math.PI * 0.5);
   rimGeo.translate(0, 0.45, 0);
-  const rimMat = makeGlowMat(0x19e3ff, 1.85);
+  const rimMat = painted(0xcfcac0, 0.5);
   grp.add(new THREE.Mesh(rimGeo, rimMat));
   disposables.push(rimGeo, rimMat);
 
@@ -530,73 +489,21 @@ function buildArtScience(
   const stemGeo = new THREE.CylinderGeometry(16, 11.5, 11, 20);
   stemGeo.translate(0, 5.5, 0);
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x0a1324,
+    color: 0x6f8a94,
     roughness: 0.16,
     metalness: 0.82,
-    emissive: new THREE.Color(0x0d2846),
-    emissiveIntensity: 0.75,
   });
   grp.add(new THREE.Mesh(stemGeo, glassMat));
   disposables.push(stemGeo, glassMat);
 
-  // Matte-pearl lotus petal shader catching cyan & magenta uplights
-  const petalMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uFogColor: { value: new THREE.Color(FOG_COLOR_HEX) },
-      uFogDensity: { value: FOG_DENSITY },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uFogColor;
-      uniform float uFogDensity;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      varying vec2 vUv;
-      void main() {
-        vec3 n = normalize(vWorldNormal);
-        if (!gl_FrontFacing) n = -n;
-        vec3 v = normalize(cameraPosition - vWorldPos);
-        float dist = length(cameraPosition - vWorldPos);
-        float fres = pow(max(0.0, 1.0 - clamp(dot(v, n), 0.0, 1.0)), 2.4);
-
-        // Pale matte-pearl fiberglass shell
-        vec3 pearl = vec3(0.24, 0.27, 0.36);
-        // Cyan and magenta grazing uplights from left/right sides
-        float side = smoothstep(-0.7, 0.7, n.x);
-        vec3 upCol = mix(vec3(0.06, 0.65, 0.92), vec3(0.95, 0.14, 0.72), side);
-        float uplight = smoothstep(0.0, 0.9, vUv.y) * 0.45 + exp(-vWorldPos.y * 0.04) * 0.55;
-
-        // Crisp glowing gallery tip cap
-        float tipGlow = smoothstep(0.84, 1.0, vUv.y);
-        vec3 col = pearl * (0.35 + 0.65 * max(n.y * 0.5 + 0.5, 0.0));
-        col += upCol * (0.28 * uplight + 0.42 * fres);
-        col += mix(vec3(0.15, 0.85, 1.0), vec3(1.0, 0.25, 0.8), side) * tipGlow * 0.65;
-
-        float fogA = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
-        col = mix(col, uFogColor, clamp(fogA, 0.0, 1.0));
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    side: THREE.DoubleSide,
-  });
+  // Matte-pearl lotus petal
+  const petalMat = painted(0xe9e6df, 0.42);
+  petalMat.side = THREE.DoubleSide;
   disposables.push(petalMat);
 
-  const edgeCyanMat = makeGlowMat(0x19e3ff, 2.0);
-  const edgeMagMat = makeGlowMat(0xff2bd6, 2.1);
-  disposables.push(edgeCyanMat, edgeMagMat);
+  const outerEdgeMat = painted(0xd9d5cc, 0.4);
+  const innerEdgeMat = painted(0xd9d5cc, 0.4);
+  disposables.push(outerEdgeMat, innerEdgeMat);
 
   const petalGeos: THREE.BufferGeometry[] = [];
   const innerRibGeos: THREE.BufferGeometry[] = [];
@@ -662,7 +569,7 @@ function buildArtScience(
     pGeo.rotateY(angle);
     petalGeos.push(pGeo);
 
-    // Thin razor-sharp glowing rim outline tracing both sides & crest
+    // Thin rim outline tracing both sides & crest
     const outlinePts: THREE.Vector3[] = [];
     for (let iv = 0; iv <= segV; iv++) outlinePts.push(grid[iv][0].clone().add(new THREE.Vector3(-0.15, 0.1, 0.1)));
     for (let iu = 1; iu <= segU; iu++) outlinePts.push(grid[segV][iu].clone().add(new THREE.Vector3(0, 0.15, 0.15)));
@@ -695,11 +602,11 @@ function buildArtScience(
   disposables.push(mergedPetals);
 
   const mergedInnerRibs = mergeGeometriesSimple(innerRibGeos);
-  grp.add(new THREE.Mesh(mergedInnerRibs, edgeMagMat));
+  grp.add(new THREE.Mesh(mergedInnerRibs, innerEdgeMat));
   disposables.push(mergedInnerRibs);
 
   const mergedOuterRibs = mergeGeometriesSimple(outerRibGeos);
-  grp.add(new THREE.Mesh(mergedOuterRibs, edgeCyanMat));
+  grp.add(new THREE.Mesh(mergedOuterRibs, outerEdgeMat));
   disposables.push(mergedOuterRibs);
 
   return grp;
@@ -724,11 +631,9 @@ function buildFlyer(
 
   // Curved modern terminal podium beneath the wheel
   const podMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1220,
+    color: 0xbab5aa,
     roughness: 0.35,
     metalness: 0.65,
-    emissive: new THREE.Color(0x0a1c36),
-    emissiveIntensity: 0.6,
   });
   const podGeo = new THREE.CylinderGeometry(36, 40, 11.5, 24);
   podGeo.scale(1.45, 1.0, 0.58);
@@ -740,17 +645,15 @@ function buildFlyer(
   podTrimGeo.rotateX(Math.PI * 0.5);
   podTrimGeo.scale(1.45, 1.0, 0.58);
   podTrimGeo.translate(0, 11.2, 0);
-  const podTrimMat = makeGlowMat(0x19e3ff, 1.75);
+  const podTrimMat = painted(0xe4e1da, 0.4);
   grp.add(new THREE.Mesh(podTrimGeo, podTrimMat));
   disposables.push(podTrimGeo, podTrimMat);
 
   // Heavy angled steel A-frame support truss legs anchored cleanly to podium
   const steelMat = new THREE.MeshStandardMaterial({
-    color: 0x263244,
+    color: 0xe2e2de,
     roughness: 0.42,
-    metalness: 0.82,
-    emissive: new THREE.Color(0x091322),
-    emissiveIntensity: 0.35,
+    metalness: 0.1,
   });
   disposables.push(steelMat);
 
@@ -853,61 +756,6 @@ function buildFlyer(
   wheel.add(new THREE.Mesh(wheelFrameGeo, steelMat));
   disposables.push(wheelFrameGeo);
 
-  // Programmable chasing cyan/magenta/violet LED rim nodes (GPU ShaderMaterial, 1 draw call!)
-  const ledCount = 112; // 56 per rim face
-  const ledGeo = new THREE.SphereGeometry(0.85, 6, 5);
-  const ledAngles = new Float32Array(ledCount);
-  const uTime = { value: 0 };
-  timeUniforms.push(uTime);
-  const ledMat = new THREE.ShaderMaterial({
-    uniforms: { uTime },
-    vertexShader: /* glsl */ `
-      attribute float aAngle;
-      varying float vAngle;
-      void main() {
-        vAngle = aAngle;
-        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      varying float vAngle;
-      void main() {
-        float chase = sin(vAngle * 3.0 - uTime * 0.95) * 0.5 + 0.5;
-        float pulse2 = sin(vAngle * 2.0 + uTime * 0.55) * 0.5 + 0.5;
-        vec3 cyan = vec3(0.04, 0.88, 1.0) * 2.2;
-        vec3 magenta = vec3(1.0, 0.08, 0.80) * 2.9;
-        vec3 violet = vec3(0.42, 0.14, 1.0) * 2.6;
-        vec3 col = mix(cyan, magenta, smoothstep(0.25, 0.8, chase));
-        col = mix(col, violet, pulse2 * 0.35);
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  });
-  const ledMesh = new THREE.InstancedMesh(ledGeo, ledMat, ledCount);
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < 56; i++) {
-    const ang = (i / 56) * Math.PI * 2;
-    for (let s = 0; s < 2; s++) {
-      const idx = i * 2 + s;
-      dummy.position.set(
-        Math.cos(ang) * (radius + 0.6),
-        Math.sin(ang) * (radius + 0.6),
-        s === 0 ? -rimHalfZ - 0.6 : rimHalfZ + 0.6,
-      );
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      ledMesh.setMatrixAt(idx, dummy.matrix);
-      ledAngles[idx] = ang;
-    }
-  }
-  ledGeo.setAttribute('aAngle', new THREE.InstancedBufferAttribute(ledAngles, 1));
-  ledMesh.instanceMatrix.needsUpdate = true;
-  wheel.add(ledMesh);
-  disposables.push(ledGeo, ledMat);
 
   // 28 Glass passenger capsules as 2 InstancedMeshes (cuts 56 draw calls -> 2!), counter-rotated upright!
   const capsuleBodyGeo = new THREE.CapsuleGeometry(2.3, 4.4, 5, 10);
@@ -916,13 +764,11 @@ function buildFlyer(
   capsuleGlowGeo.translate(0, -1.25, 0);
 
   const capsuleGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1f33,
+    color: 0x8fb0bd,
     roughness: 0.12,
     metalness: 0.85,
-    emissive: new THREE.Color(0x0c385c),
-    emissiveIntensity: 0.65,
   });
-  const capsuleFloorMat = makeGlowMat(0xffbe55, 1.55);
+  const capsuleFloorMat = painted(0xe8e6e0, 0.5);
   disposables.push(capsuleBodyGeo, capsuleGlowGeo, capsuleGlassMat, capsuleFloorMat);
 
   const capsuleCount = 28;
@@ -994,13 +840,11 @@ function buildEsplanade(
     ];
   }
 
-  // Glazed waterfront podium with warm amber foyer glow
+  // Glazed waterfront podium
   const podMat = new THREE.MeshStandardMaterial({
-    color: 0x0d1222,
+    color: 0xb9ae9c,
     roughness: 0.25,
     metalness: 0.72,
-    emissive: new THREE.Color(0x3a200b),
-    emissiveIntensity: 0.7,
   });
   const podGeo = new THREE.BoxGeometry(podiumW, 9.5, podiumD);
   podGeo.translate(0, 4.75, 0);
@@ -1011,22 +855,18 @@ function buildEsplanade(
   const foyerGeo = new THREE.BoxGeometry(podiumW + 1.2, 4.2, podiumD + 1.2);
   foyerGeo.translate(0, 2.8, 0);
   const foyerMat = new THREE.MeshStandardMaterial({
-    color: 0x160f12,
+    color: 0x5a6a70,
     roughness: 0.2,
     metalness: 0.5,
-    emissive: new THREE.Color(0xff9a38),
-    emissiveIntensity: 0.95,
   });
   grp.add(new THREE.Mesh(foyerGeo, foyerMat));
   disposables.push(foyerGeo, foyerMat);
 
   // Inner dark glass shells for the two ovoid domes
   const innerGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x070a18,
+    color: 0x5f7478,
     roughness: 0.16,
     metalness: 0.85,
-    emissive: new THREE.Color(0x280d3d),
-    emissiveIntensity: 0.65,
   });
   disposables.push(innerGlassMat);
 
@@ -1088,54 +928,10 @@ function buildEsplanade(
   grp.add(new THREE.Mesh(mergedShells, innerGlassMat));
   disposables.push(mergedShells);
 
-  // Faceted metallic pyramid sunshade spike catching cyan/magenta grazing rim glow
+  // Faceted metallic pyramid sunshade spike
   const spikeGeo = new THREE.ConeGeometry(2.65, 3.3, 3);
   spikeGeo.translate(0, 1.35, 0);
-  const spikeMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uFogColor: { value: new THREE.Color(FOG_COLOR_HEX) },
-      uFogDensity: { value: FOG_DENSITY },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      void main() {
-        vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uFogColor;
-      uniform float uFogDensity;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      void main() {
-        vec3 n = normalize(vWorldNormal);
-        if (!gl_FrontFacing) n = -n;
-        vec3 v = normalize(cameraPosition - vWorldPos);
-        float dist = length(cameraPosition - vWorldPos);
-        float fres = pow(max(0.0, 1.0 - clamp(dot(v, n), 0.0, 1.0)), 2.2);
-
-        // Dark anodized titanium-champagne skin catching cyan & magenta rim lights
-        float keyCyan = max(dot(n, normalize(vec3(0.65, 0.35, 0.7))), 0.0);
-        float keyMag = max(dot(n, normalize(vec3(-0.7, 0.25, -0.5))), 0.0);
-        float warmFoyer = exp(-(vWorldPos.y - 8.5) * 0.14);
-
-        vec3 col = vec3(0.08, 0.09, 0.14);
-        col += vec3(0.14, 0.85, 1.0) * (keyCyan * 0.48 + fres * 0.45);
-        col += vec3(1.0, 0.18, 0.78) * (keyMag * 0.56 + fres * 0.32);
-        col += vec3(0.95, 0.55, 0.18) * max(warmFoyer, 0.0) * 0.24;
-
-        float fogA = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
-        col = mix(col, uFogColor, clamp(fogA, 0.0, 1.0));
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  });
+  const spikeMat = painted(0xb9b4a6, 0.34, 0.75);
 
   const spikes = new THREE.InstancedMesh(spikeGeo, spikeMat, spikeMatrices.length);
   for (let i = 0; i < spikeMatrices.length; i++) spikes.setMatrixAt(i, spikeMatrices[i]);
@@ -1163,7 +959,7 @@ function buildMerlion(
   // Local +Z faces outward over Marina Bay water!
   // Stepped wave promontory plinth rising from waterY (-2.2) to +3.2 m
   const plinthMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1220,
+    color: 0xbab5aa,
     roughness: 0.52,
     metalness: 0.32,
   });
@@ -1175,13 +971,13 @@ function buildMerlion(
   grp.add(new THREE.Mesh(plinthGeo, plinthMat));
   disposables.push(plinthGeo, plinthMat);
 
-  // Ice-cyan plinth rim light
+  // Plinth rim
   const ringGeo = new THREE.TorusGeometry(7.6, 0.22, 6, 36);
   ringGeo.rotateX(Math.PI * 0.5);
   ringGeo.translate(0, 3.35, -0.6);
-  const cyanRimMat = makeGlowMat(0x52e8ff, 1.9);
-  grp.add(new THREE.Mesh(ringGeo, cyanRimMat));
-  disposables.push(ringGeo, cyanRimMat);
+  const ledgeMat = painted(0xc9c3b6, 0.7);
+  grp.add(new THREE.Mesh(ringGeo, ledgeMat));
+  disposables.push(ringGeo, ledgeMat);
 
   // Sculpted Merlion monument (scaled cleanly ~13.5 m tall above plinth for heroic readability)
   const stoneParts: THREE.BufferGeometry[] = [];
@@ -1241,11 +1037,9 @@ function buildMerlion(
 
   const statueGeo = mergeGeometriesSimple(stoneParts);
   const statueMat = new THREE.MeshStandardMaterial({
-    color: 0x99d9f0,
+    color: 0xeeeae0,
     roughness: 0.36,
     metalness: 0.14,
-    emissive: new THREE.Color(0x1680a8),
-    emissiveIntensity: 0.65,
   });
   grp.add(new THREE.Mesh(statueGeo, statueMat));
   disposables.push(statueGeo, statueMat);
@@ -1282,10 +1076,9 @@ function buildMerlion(
   const uTime = { value: 0 };
   timeUniforms.push(uTime);
   const jetMat = new THREE.ShaderMaterial({
-    uniforms: { uTime },
+    uniforms: { ...sunUniforms, uTime },
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -1295,14 +1088,12 @@ function buildMerlion(
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform sampler2D uNoise;
       varying vec2 vUv;
       void main() {
-        float flow = sin(vUv.x * 38.0 - uTime * 16.0) * 0.5 + 0.5;
-        float foam = sin(vUv.x * 74.0 - uTime * 24.0 + vUv.y * 12.56) * 0.5 + 0.5;
-        float core = 0.55 + 0.45 * flow + 0.35 * foam;
-        vec3 col = mix(vec3(0.08, 0.85, 1.0), vec3(0.85, 0.98, 1.0), foam * 0.65) * 1.65 * core;
-        float alpha = (0.35 + 0.42 * core) * smoothstep(0.0, 0.04, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
-        gl_FragColor = vec4(col, alpha);
+        float strands = texture2D(uNoise, vec2(vUv.y * 0.6, vUv.x * 0.5 - uTime * 0.55)).g;
+        float a = smoothstep(0.30, 0.75, strands) * mix(0.95, 0.45, vUv.x) * smoothstep(0.0, 0.03, vUv.x) * smoothstep(1.0, 0.9, vUv.x);
+        gl_FragColor = vec4(vec3(1.05, 1.04, 1.02), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -1314,7 +1105,7 @@ function buildMerlion(
   // Fine droplet spray particles cycling along parabolic jet arc
   const dropCount = 48;
   const dropGeo = new THREE.SphereGeometry(0.18, 5, 4);
-  const dropMat = makeGlowMat(0x9ff6ff, 1.8);
+  const dropMat = painted(0xffffff, 0.3);
   const droplets = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
   grp.add(droplets);
   disposables.push(dropGeo, dropMat);
@@ -1326,7 +1117,6 @@ function buildMerlion(
     uniforms: { uTime },
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       varying vec2 vLocal;
@@ -1352,8 +1142,7 @@ function buildMerlion(
         }
         float splashCore = exp(-r * r * 36.0) * (0.65 + 0.35 * sin(uTime * 19.0));
         float intensity = acc * 0.85 + splashCore;
-        vec3 col = mix(vec3(0.18, 0.88, 1.0), vec3(0.85, 0.98, 1.0), splashCore) * 1.9 * intensity;
-        gl_FragColor = vec4(col, clamp(intensity, 0.0, 1.0));
+        gl_FragColor = vec4(vec3(0.95), clamp(intensity * 0.5, 0.0, 0.8));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -1387,7 +1176,7 @@ function buildMerlion(
 }
 
 // =========================================================================
-// 6. SUPERTREE GROVE (Flared hyperbolic steel-trellis trunks + glowing crowns)
+// 6. SUPERTREE GROVE (Flared hyperbolic steel-trellis trunks + planted crowns)
 // =========================================================================
 function buildSupertrees(
   anchor: LandmarkAnchor,
@@ -1440,82 +1229,10 @@ function buildSupertrees(
   const canopyCapGeo = new THREE.CylinderGeometry(0.48, 0.34, 0.06, 18, 1, true);
   canopyCapGeo.translate(0, 0.96, 0);
 
-  const uTime = { value: 0 };
-  timeUniforms.push(uTime);
+  const trunkMat = painted(0x6e4a52, 0.6, 0.1);
+  trunkMat.side = THREE.DoubleSide;
 
-  const trunkMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime,
-      uFogColor: { value: new THREE.Color(FOG_COLOR_HEX) },
-      uFogDensity: { value: FOG_DENSITY },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPos;
-      varying float vNormY;
-      varying float vAngle;
-      void main() {
-        vNormY = position.y;
-        vAngle = atan(position.z, position.x);
-        vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uFogColor;
-      uniform float uFogDensity;
-      varying vec3 vWorldPos;
-      varying float vNormY;
-      varying float vAngle;
-      void main() {
-        float dist = length(cameraPosition - vWorldPos);
-        // Diagonal glowing steel-trellis ribs running up trunk
-        float ribA = sin(vAngle * 7.0 + vNormY * 14.0);
-        float ribB = sin(vAngle * 7.0 - vNormY * 14.0);
-        float spine = smoothstep(0.65, 0.98, max(abs(ribA), abs(ribB)));
-
-        float wave = sin(uTime * 0.75 + vWorldPos.x * 0.025 + vWorldPos.z * 0.02) * 0.5 + 0.5;
-        vec3 base = vec3(0.015, 0.010, 0.032);
-        vec3 glowMag = vec3(1.0, 0.09, 0.80) * 1.9;
-        vec3 glowViolet = vec3(0.45, 0.12, 1.0) * 2.1;
-        vec3 glowCyan = vec3(0.04, 0.85, 1.0) * 1.75;
-        vec3 ribCol = mix(glowMag, glowViolet, wave);
-        ribCol = mix(ribCol, glowCyan, smoothstep(0.75, 1.0, vNormY) * 0.65);
-
-        vec3 col = base + ribCol * spine * (0.45 + 0.85 * smoothstep(0.1, 0.95, vNormY));
-        float fogA = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
-        col = mix(col, uFogColor, clamp(fogA, 0.0, 1.0));
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    side: THREE.DoubleSide,
-  });
-
-  const ringMat = new THREE.ShaderMaterial({
-    uniforms: { uTime },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPos;
-      void main() {
-        vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      varying vec3 vWorldPos;
-      void main() {
-        float w = sin(uTime * 0.9 + vWorldPos.x * 0.03) * 0.5 + 0.5;
-        vec3 col = mix(vec3(1.0, 0.10, 0.82) * 2.4, vec3(0.08, 0.86, 1.0) * 1.95, w);
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  });
+  const ringMat = painted(0x8a5a66, 0.5, 0.3);
 
   const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, treePoints.length);
   const ringMesh = new THREE.InstancedMesh(canopyRingGeo, ringMat, treePoints.length);
@@ -1554,7 +1271,7 @@ function buildSupertrees(
       new THREE.Vector3(tB.x, tB.h * 0.58, tB.z),
     ]);
     const skyGeo = new THREE.TubeGeometry(skyCurve, 20, 0.52, 5, false);
-    const skyMat = makeGlowMat(0x883cff, 1.85);
+    const skyMat = painted(0xc8b23a, 0.5);
     grp.add(new THREE.Mesh(skyGeo, skyMat));
     disposables.push(skyGeo, skyMat);
   }
@@ -1607,6 +1324,14 @@ export function buildLandmarks(anchors: LandmarkAnchor[]): LandmarksHandle {
       updaters[i](time);
     }
   };
+
+  group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const mat = o.material as THREE.Material;
+    if (mat instanceof THREE.MeshStandardMaterial) patchDaylight(mat);
+    // The Flyer turns and the Merlion's jet moves, so neither belongs in the baked shadow map
+    if (!mat.transparent && !(o instanceof THREE.InstancedMesh && o.count === 48)) castsShadow(o, LAYER_CITY_CASTER);
+  });
 
   // Run initial frame pose so Flyer capsules & Merlion spray sit cleanly on frame 0
   update(0);

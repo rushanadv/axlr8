@@ -1,5 +1,5 @@
 /**
- * Shared contracts for axlr8 (Singapore Night Circuit).
+ * Shared contracts for axlr8 (Marina Bay, Singapore).
  *
  * Coordinate system (right-handed, metres around bbox centre 1.2870 N, 103.8570 E):
  *   +X = East, -X = West
@@ -46,7 +46,7 @@ export interface CityBuilding {
   kind: 'tower' | 'commercial' | 'civic' | 'residential' | 'heritage' | 'other';
   /** Optional name from OSM (never used to draw real brand logos). */
   name?: string;
-  /** Deterministic seed derived from id for procedural windows/roof neon. */
+  /** Deterministic seed derived from id for procedural facades. */
   seed: number;
   /** Axis-aligned bounding box [minX, minZ, maxX, maxZ]. */
   bbox: [number, number, number, number];

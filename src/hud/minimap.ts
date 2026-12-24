@@ -86,7 +86,7 @@ export class Minimap {
     bctx.clearRect(0, 0, this.baseCanvas.width, this.baseCanvas.height);
 
     // Subtle park silhouettes
-    bctx.fillStyle = 'rgba(20, 62, 58, 0.45)';
+    bctx.fillStyle = 'rgba(104, 140, 78, 0.55)';
     for (const park of this.data.parks) {
       bctx.beginPath();
       traceRing(bctx, park.outer, mx, my);
@@ -97,8 +97,8 @@ export class Minimap {
     }
 
     // Real OSM bay water polygons
-    bctx.fillStyle = 'rgba(14, 52, 94, 0.72)';
-    bctx.strokeStyle = 'rgba(56, 165, 224, 0.34)';
+    bctx.fillStyle = 'rgba(78, 128, 148, 0.8)';
+    bctx.strokeStyle = 'rgba(170, 205, 215, 0.4)';
     bctx.lineWidth = Math.max(1, this.baseScale * 3);
     for (const w of this.data.water) {
       bctx.beginPath();
@@ -111,7 +111,7 @@ export class Minimap {
     }
 
     // Subtle building footprints for unmistakable real-city shape
-    bctx.fillStyle = 'rgba(28, 38, 62, 0.65)';
+    bctx.fillStyle = 'rgba(150, 152, 150, 0.32)';
     for (const b of this.data.buildings) {
       if (b.minHeight > 4 || b.height < 6) continue;
       bctx.beginPath();
@@ -124,7 +124,7 @@ export class Minimap {
     bctx.lineJoin = 'round';
     for (const r of this.data.roads) {
       if (r.isRoute || r.elevated || r.points.length < 4) continue;
-      bctx.strokeStyle = 'rgba(146, 178, 214, 0.22)';
+      bctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
       bctx.lineWidth = Math.max(1, Math.min(3.5, r.width * this.baseScale * 0.72));
       bctx.beginPath();
       bctx.moveTo(mx(r.points[0]), my(r.points[1]));
@@ -134,7 +134,7 @@ export class Minimap {
       bctx.stroke();
     }
 
-    // Main circuit loop (dark casing + crisp cyan glow line)
+    // Main circuit loop (dark casing + crisp white line)
     if (this.data.route.length > 2) {
       const traceRoute = () => {
         bctx.beginPath();
@@ -145,17 +145,17 @@ export class Minimap {
         bctx.closePath();
       };
 
-      bctx.strokeStyle = 'rgba(5, 6, 13, 0.9)';
+      bctx.strokeStyle = 'rgba(16, 18, 20, 0.9)';
       bctx.lineWidth = Math.max(6, this.baseScale * 24);
       traceRoute();
       bctx.stroke();
 
-      bctx.strokeStyle = 'rgba(25, 227, 255, 0.28)';
+      bctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
       bctx.lineWidth = Math.max(8, this.baseScale * 20);
       traceRoute();
       bctx.stroke();
 
-      bctx.strokeStyle = '#19e3ff';
+      bctx.strokeStyle = '#ffffff';
       bctx.lineWidth = Math.max(2.4, this.baseScale * 8.5);
       traceRoute();
       bctx.stroke();
@@ -165,7 +165,7 @@ export class Minimap {
       const rx = -p0.tz;
       const rz = p0.tx;
       const half = Math.max(12, p0.halfWidth * 1.45);
-      bctx.strokeStyle = '#eef4ff';
+      bctx.strokeStyle = '#ffffff';
       bctx.lineWidth = Math.max(2, this.baseScale * 5);
       bctx.beginPath();
       bctx.moveTo(mx(p0.x - rx * half), my(p0.z - rz * half));
@@ -226,12 +226,12 @@ export class Minimap {
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.clip();
 
-    // Base midnight plate
-    ctx.fillStyle = 'rgba(5, 6, 13, 0.88)';
+    // Base plate
+    ctx.fillStyle = 'rgba(38, 42, 44, 0.86)';
     ctx.fillRect(0, 0, w, h);
 
     // Subtle concentric range ring
-    ctx.strokeStyle = 'rgba(25, 227, 255, 0.1)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(cx, cy, radius * 0.55, 0, Math.PI * 2);
@@ -263,7 +263,7 @@ export class Minimap {
         nextCp = cp;
         continue;
       }
-      ctx.fillStyle = cp.isFinish ? 'rgba(238, 244, 255, 0.8)' : 'rgba(25, 227, 255, 0.35)';
+      ctx.fillStyle = cp.isFinish ? 'rgba(255, 255, 255, 0.8)' : 'rgba(255, 255, 255, 0.35)';
       ctx.beginPath();
       ctx.arc(dx, dz, cp.isFinish ? 3.2 : 2.1, 0, Math.PI * 2);
       ctx.fill();
@@ -318,8 +318,8 @@ export class Minimap {
 
     // Soft radial edge vignette inside minimap
     const vig = ctx.createRadialGradient(cx, cy, radius * 0.65, cx, cy, radius);
-    vig.addColorStop(0, 'rgba(5, 6, 13, 0)');
-    vig.addColorStop(1, 'rgba(5, 6, 13, 0.65)');
+    vig.addColorStop(0, 'rgba(16, 18, 20, 0)');
+    vig.addColorStop(1, 'rgba(16, 18, 20, 0.65)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
@@ -328,14 +328,14 @@ export class Minimap {
     const py = cy + h * 0.08;
     ctx.save();
     ctx.translate(px, py);
-    // Soft cyan halo
-    ctx.fillStyle = 'rgba(25, 227, 255, 0.25)';
+    // Soft halo
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
     ctx.beginPath();
     ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
     ctx.fill();
 
     // Crisp arrow body
-    ctx.fillStyle = '#eef4ff';
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(0, -8.5);
     ctx.lineTo(5.8, 6.2);
@@ -352,7 +352,7 @@ export class Minimap {
     ctx.restore(); // end circular clip
 
     // Outer hairline ring
-    ctx.strokeStyle = 'rgba(25, 227, 255, 0.34)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -363,14 +363,14 @@ export class Minimap {
     const nAng = Math.atan2(-Math.cos(yaw), Math.sin(yaw));
     const nx = cx + Math.cos(nAng) * (radius - 1);
     const ny = cy + Math.sin(nAng) * (radius - 1);
-    ctx.fillStyle = '#05060d';
+    ctx.fillStyle = '#14171a';
     ctx.beginPath();
     ctx.arc(nx, ny, 7.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(25, 227, 255, 0.6)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#19e3ff';
+    ctx.fillStyle = '#ffffff';
     ctx.font = '700 8.5px "Oxanium", ui-sans-serif, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -388,7 +388,7 @@ export class Minimap {
  * Draws the 2.0-second intro overlay:
  * Starts as a flat, crisp, plain top-down cartographic map of real Singapore OSM data
  * (Marina Bay water, parks, streets, building blocks, highlighted circuit loop, key labels),
- * then zooms toward the start line and snaps cleanly into the 3D neon rain-soaked city.
+ * then zooms toward the start line and snaps cleanly into the 3D city.
  */
 export function drawIntroMapOverlay(
   canvas: HTMLCanvasElement,
@@ -413,10 +413,10 @@ export function drawIntroMapOverlay(
   const reduced = isReducedMotion();
 
   // Phase 1 (0..0.46): Hold crisp plain flat map so geography reads cleanly.
-  // Phase 2 (0.46..1.0): Zoom & rotate subtly into start line while fading into 3D neon city.
+  // Phase 2 (0.46..1.0): Zoom & rotate subtly into start line while fading into 3D city.
   const zoomT = reduced ? 0 : easeInCubic(Math.max(0, Math.min(1, (p - 0.40) / 0.58)));
   const fadeT = easeInOutCubic(Math.max(0, Math.min(1, (p - 0.54) / 0.46)));
-  const neonTintT = easeInOutCubic(Math.max(0, Math.min(1, (p - 0.48) / 0.36)));
+  const warmT = easeInOutCubic(Math.max(0, Math.min(1, (p - 0.48) / 0.36)));
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -429,7 +429,7 @@ export function drawIntroMapOverlay(
 
   ctx.globalAlpha = 1 - fadeT;
 
-  // Crisp light architectural cartographic palette — distinct from dark neon reveal
+  // Crisp light architectural cartographic palette — a plain paper map
   const landColor = '#dfe4ea';
   const waterColor = '#a6c0d6';
   const waterShore = '#7a9ab5';
@@ -544,7 +544,7 @@ export function drawIntroMapOverlay(
     traceCircuit();
     ctx.stroke();
 
-    ctx.strokeStyle = neonTintT > 0.25 ? '#19e3ff' : '#008fb3';
+    ctx.strokeStyle = warmT > 0.25 ? '#ffb020' : '#e07a00';
     ctx.lineWidth = 11.5;
     traceCircuit();
     ctx.stroke();
@@ -626,9 +626,9 @@ export function drawIntroMapOverlay(
 
   ctx.restore(); // end map transform
 
-  // Subtle dark slate tint sweeping in right before the snap into the 3D night city
-  if (neonTintT > 0.01) {
-    ctx.fillStyle = `rgba(5, 6, 13, ${neonTintT * 0.72})`;
+  // Warm sunlight washes over the map just before the 3D city appears
+  if (warmT > 0.01) {
+    ctx.fillStyle = `rgba(255, 246, 228, ${warmT * 0.6})`;
     ctx.fillRect(0, 0, w, h);
   }
 
