@@ -12,7 +12,7 @@ export interface BayWaterSystem {
   dispose: () => void;
 }
 
-const DEFAULT_FOG_COLOR = 0x0b061d;
+const DEFAULT_FOG_COLOR = 0x150b32;
 const DEFAULT_FOG_DENSITY = 0.00125;
 
 const BAY_WATER_VERT = /* glsl */ `
@@ -152,15 +152,19 @@ const BAY_WATER_FRAG = /* glsl */ `
         vec2 uv0 = clamp(baseUv + waveDist, vec2(0.002), vec2(0.998));
 
         if (uHighQuality > 0.5) {
-          // 5-tap vertical neon light-pillar smear across rippling Marina Bay water.
-          float spreadY = 0.026 * (0.45 + 0.55 * (1.0 - ndotv));
-          float spreadX = 0.003;
-          vec3 c0 = texture(uReflMap, uv0).rgb;
-          vec3 c1 = texture(uReflMap, clamp(uv0 + vec2(spreadX, spreadY * 0.55), vec2(0.002), vec2(0.998))).rgb;
-          vec3 c2 = texture(uReflMap, clamp(uv0 + vec2(-spreadX, -spreadY * 0.55), vec2(0.002), vec2(0.998))).rgb;
-          vec3 c3 = texture(uReflMap, clamp(uv0 + vec2(0.0, spreadY * 1.15), vec2(0.002), vec2(0.998))).rgb;
-          vec3 c4 = texture(uReflMap, clamp(uv0 + vec2(0.0, -spreadY * 1.15), vec2(0.002), vec2(0.998))).rgb;
-          reflColor = c0 * 0.34 + (c1 + c2) * 0.21 + (c3 + c4) * 0.12;
+          // Jittered vertical smear turns skyline lights into continuous pillars (no ghosted copies).
+          float spreadY = 0.05 * (0.45 + 0.55 * (1.0 - ndotv));
+          float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+          vec3 acc = vec3(0.0);
+          float wSum = 0.0;
+          for (int i = 0; i < 8; i++) {
+            float t = (float(i) + 0.5 + jit) / 4.0 - 1.0;
+            float w = exp(-t * t * 2.0);
+            vec2 o = vec2(0.003 * sin(float(i) * 2.4), spreadY * t);
+            acc += texture(uReflMap, clamp(uv0 + o, vec2(0.002), vec2(0.998))).rgb * w;
+            wSum += w;
+          }
+          reflColor = acc / wSum * 1.15;
         } else {
           reflColor = texture(uReflMap, uv0).rgb;
         }

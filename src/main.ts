@@ -467,15 +467,22 @@ async function boot(): Promise<void> {
   let lastTimeMs: number | undefined;
   let fpsSamples: number[] = [];
 
+  // Retina at 2x costs 1.8x the pixels of 1.5x for little visible gain; step down further before losing effects.
+  const RENDER_SCALES = [1.5, 1.25, 1];
+  let renderScaleIdx = 0;
+  let fpsBeforeDrop = 0;
+  let dropCheckAt = Infinity;
+  let fpsCapped = false; // display/browser caps the frame rate, so fewer pixels cannot help
+
   function applyPixelRatio(): void {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const dpr = quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    const dpr = quality === 'high' ? Math.min(window.devicePixelRatio || 1, RENDER_SCALES[renderScaleIdx]) : 1;
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    reflection?.resize(w * dpr, h * dpr);
+    reflection?.resize(w * dpr, h * dpr, 1); // already physical pixels
     postFx?.resize(w, h);
     renderer.getDrawingBufferSize(drawBufferSize);
   }
@@ -915,7 +922,26 @@ async function boot(): Promise<void> {
     fpsAvg = sum / fpsSamples.length;
 
     if (elapsed > 3.5 && quality === 'high' && useNeon && (!flow || flow.getMode() === 'racing' || flow.getMode() === 'title')) {
-      if (fpsAvg < 28) {
+      const canScaleDown =
+        renderScaleIdx < RENDER_SCALES.length - 1 && (window.devicePixelRatio || 1) > RENDER_SCALES[renderScaleIdx + 1];
+      if (elapsed > dropCheckAt) {
+        dropCheckAt = Infinity;
+        if (fpsAvg < fpsBeforeDrop * 1.08) {
+          fpsCapped = true;
+          renderScaleIdx--;
+          applyPixelRatio();
+        }
+      }
+      if (fpsAvg < 50 && canScaleDown && !fpsCapped && dropCheckAt === Infinity) {
+        lowFpsTimer += dt;
+        if (lowFpsTimer > 1.5) {
+          fpsBeforeDrop = fpsAvg;
+          dropCheckAt = elapsed + 2;
+          renderScaleIdx++;
+          applyPixelRatio();
+          lowFpsTimer = 0;
+        }
+      } else if (fpsAvg < 28) {
         lowFpsTimer += dt;
         if (lowFpsTimer > 2.8) {
           applyQuality('low');

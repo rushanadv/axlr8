@@ -89,7 +89,7 @@ const RAIN_FRAG = /* glsl */ `
     float across = 1.0 - abs(vUv.x * 2.0 - 1.0);
     float core = pow(max(across, 0.0), 1.8);
     float along = smoothstep(0.0, 0.72, vUv.y) * (1.0 - smoothstep(0.88, 1.0, vUv.y));
-    float alpha = core * along * vAlpha * 0.34;
+    float alpha = core * along * vAlpha * 0.24;
     if (alpha < 0.005) discard;
 
     // Cool cyan-ice rain streaks; ~10% softly catch subtle magenta city bounce.

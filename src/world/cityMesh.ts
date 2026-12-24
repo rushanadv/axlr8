@@ -213,6 +213,7 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
     vec2 cellId = floor(cellCoord);
     vec2 localUv = fract(cellCoord);
     vec2 fw = fwidth(cellCoord);
+    float metresPerPx = max(fwidth(vFacadeUv.x), 0.001);
 
     // Subtle per-pane glass tilt perturbation so reflections break naturally pane-by-pane
     float paneJitter = hash21(cellId + vSeed * 13.7) - 0.5;
@@ -284,10 +285,12 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
     vec3 accentMag = vec3(0.95, 0.24, 0.72);
 
     float colorPick = hash21(cellId * 1.7 + vec2(vSeed * 37.0, 3.1));
-    vec3 winCol = mix(cool5600, neut4000, step(0.35, colorPick));
-    winCol = mix(winCol, warm2700, step(0.62, colorPick));
+    // Each building keeps one dominant lamp temperature; ~18% of rooms differ. Avoids confetti facades.
+    float tempPick = mix(s3, colorPick, step(0.82, hash21(cellId * 2.3 + vSeed * 5.7)));
+    vec3 winCol = mix(cool5600, neut4000, step(0.35, tempPick));
+    winCol = mix(winCol, warm2700, step(0.62, tempPick));
     // Sparse tasteful architectural signage/feature offices
-    winCol = mix(winCol, accentCyan, step(0.93, colorPick) * (isTower + isCommercial));
+    winCol = mix(winCol, accentCyan, step(0.972, colorPick) * (isTower + isCommercial));
     winCol = mix(winCol, accentMag, step(0.985, colorPick) * step(vKind, 1.5));
     if (isHeritage > 0.5) {
       winCol = mix(vec3(1.0, 0.70, 0.36), vec3(1.0, 0.84, 0.54), winRand);
@@ -331,14 +334,29 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
       facade += mix(vec3(0.55, 0.78, 1.0), decodeNeonColor(s1), 0.45) * topBand * 0.20;
     }
 
-    // Subtle upward streetlamp/neon wet bounce near street level (y = 0 .. 18 m)
-    float bounceFalloff = exp(-vWorldPos.y * 0.11);
+    // Vertical neon fins on roughly half the taller blocks, with a slow pulse climbing each tower.
+    // Lines widen to one pixel and dim by coverage when distant, so they never shimmer.
+    if (vKind < 1.5 && vHeight > 38.0 && s4 > 0.48) {
+      float finPeriod = bayW * (4.0 + floor(s2 * 5.0));
+      float finD = abs(fract(vFacadeUv.x / finPeriod) - 0.5) * finPeriod;
+      float finHalf = max(0.11, metresPerPx * 0.6);
+      float fin = (1.0 - smoothstep(finHalf, finHalf + metresPerPx + 0.04, finD)) * min(1.0, 0.22 / (metresPerPx * 0.6));
+      float halo = exp(-finD * finD * 0.9) * 0.07 * shimmerFade;
+      float wave = (fract(vFacadeUv.y / max(vHeight, 1.0) * 0.6 - uTime * 0.06 + vSeed * 7.0) - 0.5) * 6.0;
+      float climb = 0.38 + 0.85 * exp(-wave * wave);
+      facade += decodeNeonColor(s1) * (fin * 0.85 + halo) * climb * aboveLobby * belowRoof;
+    }
+    // Refuge floors become dim neon belts instead of dead black gaps.
+    facade += decodeNeonColor(s2) * isMechFloor * maskY * shimmerFade * 0.16 * step(0.35, s3);
+
+    // Upward streetlamp/neon wet bounce near street level
+    float bounceFalloff = exp(-vWorldPos.y * 0.075);
     float sideMix = smoothstep(-0.7, 0.7, sin(vWorldPos.x * 0.018 + vWorldPos.z * 0.014));
     vec3 bounceCol = mix(vec3(0.04, 0.10, 0.16), vec3(0.11, 0.04, 0.14), sideMix);
     if (isHeritage > 0.5) {
       bounceCol = vec3(0.22, 0.14, 0.05);
     }
-    facade += bounceCol * bounceFalloff * 0.38;
+    facade += bounceCol * bounceFalloff * 0.5;
 
     return facade;
   }
@@ -1125,7 +1143,7 @@ function buildElevatedViaducts(data: CityData): {
 
     const stripMat = new THREE.ShaderMaterial({
       uniforms: {
-        uFogColor: { value: new THREE.Color(0x0b061d) },
+        uFogColor: { value: new THREE.Color(0x150b32) },
         uFogDensity: { value: 0.00125 },
       },
       vertexShader: /* glsl */ `
@@ -1241,7 +1259,7 @@ export function buildCityMeshes(
     uniforms: {
       uTime: { value: 0 },
       uMode: { value: mode === 'neon' ? 1.0 : 0.0 },
-      uFogColor: { value: new THREE.Color(mode === 'neon' ? 0x0b061d : 0x232a36) },
+      uFogColor: { value: new THREE.Color(mode === 'neon' ? 0x150b32 : 0x232a36) },
       uFogDensity: { value: mode === 'neon' ? 0.00125 : 0.00055 },
       uCameraPos: { value: new THREE.Vector3() },
     },
@@ -1435,7 +1453,7 @@ export function buildCityMeshes(
   const setMode = (next: 'grey' | 'neon') => {
     const isNeon = next === 'neon';
     buildingMat.uniforms.uMode.value = isNeon ? 1.0 : 0.0;
-    buildingMat.uniforms.uFogColor.value.setHex(isNeon ? 0x0b061d : 0x232a36);
+    buildingMat.uniforms.uFogColor.value.setHex(isNeon ? 0x150b32 : 0x232a36);
     buildingMat.uniforms.uFogDensity.value = isNeon ? 0.00125 : 0.00055;
     parkMat.color.setHex(isNeon ? 0x061318 : 0x3b4942);
     parkMat.roughness = isNeon ? 0.42 : 0.92;

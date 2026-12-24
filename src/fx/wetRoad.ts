@@ -18,7 +18,7 @@ export interface WetRoadSystem {
   dispose: () => void;
 }
 
-const DEFAULT_FOG_COLOR = 0x0b061d;
+const DEFAULT_FOG_COLOR = 0x150b32;
 const DEFAULT_FOG_DENSITY = 0.00125;
 
 const WET_ROAD_VERT = /* glsl */ `
@@ -203,16 +203,16 @@ const WET_ROAD_FRAG = /* glsl */ `
     float markingEmissive = 0.0;
 
     if (isRoute > 0.5) {
-      // Crisp cyan inner racing edge line + warm amber outer shoulder accent.
-      float innerLine = aaBand(uAbs, 0.875, 0.016, uFw);
-      float outerLine = aaBand(uAbs, 0.922, 0.010, uFw);
+      // Crisp realistic weathered lane edges + restrained racing guide accent
+      float innerLine = aaBand(uAbs, 0.875, 0.013, uFw);
+      float outerLine = aaBand(uAbs, 0.922, 0.009, uFw);
 
-      vec3 cyanLine = vec3(0.06, 0.78, 1.0);
-      vec3 amberLine = vec3(1.0, 0.54, 0.05);
+      vec3 cyanLine = vec3(0.08, 0.72, 0.96);
+      vec3 amberLine = vec3(1.0, 0.56, 0.08);
 
-      markingColor = mix(markingColor, cyanLine * 0.72, innerLine);
-      markingMask = max(markingMask, innerLine * 0.95);
-      markingEmissive = max(markingEmissive, innerLine * 0.62);
+      markingColor = mix(markingColor, cyanLine * 0.56, innerLine);
+      markingMask = max(markingMask, innerLine * 0.90);
+      markingEmissive = max(markingEmissive, innerLine * 0.42);
 
       // Show amber shoulder line on low-curvature stretches; replace with apex curbs in tight turns.
       float cornerFactor = smoothstep(0.0095, 0.016, abs(curvature));
@@ -235,13 +235,20 @@ const WET_ROAD_FRAG = /* glsl */ `
         markingEmissive = max(markingEmissive, cMask * stripe * 0.68);
       }
 
-      // Subtle dashed centerline to guide fast sightlines without cluttering dark road.
-      float centerLine = aaBand(uAbs, 0.0, 0.095 / halfW, uFw);
-      float dashPeriod = fract(s / 13.0);
-      float dashMask = smoothstep(0.0, 0.03, dashPeriod) * (1.0 - smoothstep(0.36, 0.39, dashPeriod));
+      // Realistic thin weathered dashed centerline guiding fast sightlines
+      float centerLine = aaBand(uAbs, 0.0, 0.064 / halfW, uFw);
+      float dashPeriod = fract(s / 14.0);
+      float dashMask = smoothstep(0.0, 0.025, dashPeriod) * (1.0 - smoothstep(0.32, 0.35, dashPeriod));
       float centerDash = centerLine * dashMask;
-      markingColor = mix(markingColor, vec3(0.28, 0.42, 0.52), centerDash);
-      markingMask = max(markingMask, centerDash * 0.55);
+      markingColor = mix(markingColor, vec3(0.38, 0.44, 0.52), centerDash);
+      markingMask = max(markingMask, centerDash * 0.42);
+
+      // Repeating overhead streetlamp specular pools gleaming softly on wet asphalt every 36 m
+      float lampPhase = abs(fract(s / 36.0) - 0.5) * 36.0;
+      float lampPoolL = exp(-((lampPhase * lampPhase) * 0.022 + (uAbs - 0.72) * (uAbs - 0.72) * 3.8));
+      float lampAlt = step(0.5, fract(floor(s / 36.0) * 0.5));
+      vec3 lampTint = mix(vec3(0.95, 0.74, 0.46), vec3(0.58, 0.82, 1.0), lampAlt);
+      asphaltBase += lampTint * lampPoolL * (0.075 + 0.12 * puddle);
 
       // Start/finish checkered racing strip across s near 0 / routeLength.
       float sWrap = min(s, max(0.0, uRouteLength - s));
@@ -275,8 +282,8 @@ const WET_ROAD_FRAG = /* glsl */ `
     // Planar reflection sampling with 5-tap vertical anisotropic smear on damp gravel tarmac.
     vec3 reflDir = reflect(-viewDir, N);
     float ndotv = clamp(dot(N, viewDir), 0.0, 1.0);
-    float fresnel = mix(0.08, 0.94, pow(max(1.0 - ndotv, 0.0), 3.2));
-    float reflStrength = fresnel * mix(0.38, 1.0, puddle);
+    float fresnel = mix(0.08, 0.94, pow(max(1.0 - ndotv, 0.0), 2.5));
+    float reflStrength = fresnel * mix(0.66, 1.0, puddle);
 
     vec3 reflColor;
     if (uUsePlanar > 0.5 && vReflCoord.w > 0.05) {
@@ -285,19 +292,25 @@ const WET_ROAD_FRAG = /* glsl */ `
       vec2 uv0 = clamp(baseUv + distOffset, vec2(0.002), vec2(0.998));
 
       if (uHighQuality > 0.5) {
-        float streakY = mix(0.032, 0.0018, puddle);
-        float streakX = mix(0.0042, 0.0006, puddle);
-        vec3 s0 = texture(uReflMap, uv0).rgb;
-        vec3 s1 = texture(uReflMap, clamp(uv0 + vec2(streakX, streakY * 0.6), vec2(0.002), vec2(0.998))).rgb;
-        vec3 s2 = texture(uReflMap, clamp(uv0 + vec2(-streakX, -streakY * 0.5), vec2(0.002), vec2(0.998))).rgb;
-        vec3 s3 = texture(uReflMap, clamp(uv0 + vec2(0.0, streakY * 1.45), vec2(0.002), vec2(0.998))).rgb;
-        vec3 s4 = texture(uReflMap, clamp(uv0 + vec2(0.0, -streakY * 1.15), vec2(0.002), vec2(0.998))).rgb;
-        reflColor = s0 * 0.36 + (s1 + s2) * 0.20 + (s3 + s4) * 0.12;
+        // Jittered vertical smear: rough tarmac stretches lights into long streaks, puddles stay mirror-sharp.
+        float streakY = mix(0.085, 0.003, puddle);
+        float streakX = mix(0.0035, 0.0005, puddle);
+        float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        vec3 acc = vec3(0.0);
+        float wSum = 0.0;
+        for (int i = 0; i < 10; i++) {
+          float t = (float(i) + 0.5 + jit * 0.7) / 5.0 - 1.0;
+          float w = exp(-t * t * 2.2);
+          vec2 o = vec2(streakX * sin(float(i) * 2.4), streakY * t);
+          acc += texture(uReflMap, clamp(uv0 + o, vec2(0.002), vec2(0.998))).rgb * w;
+          wSum += w;
+        }
+        reflColor = acc / wSum;
       } else {
         reflColor = texture(uReflMap, uv0).rgb;
       }
 
-      reflColor *= mix(0.68, 1.05, puddle);
+      reflColor *= mix(1.15, 1.2, puddle);
     } else {
       reflColor = fakeSkylineReflection(reflDir, vWorldPos.xz) * mix(0.75, 1.15, puddle);
     }

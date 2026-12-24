@@ -7,7 +7,7 @@ export interface PropsHandle {
   dispose: () => void;
 }
 
-const FOG_COLOR_HEX = 0x0b061d;
+const FOG_COLOR_HEX = 0x150b32;
 const FOG_DENSITY = 0.00125;
 
 // =========================================================================

@@ -56,9 +56,9 @@ export function createPostFx(
   // Tight selective anamorphic-feel bloom strictly on bright lights, windows & taillights.
   const bloom = new BloomEffect({
     mipmapBlur: true,
-    luminanceThreshold: 1.15,
+    luminanceThreshold: 0.95,
     luminanceSmoothing: 0.24,
-    intensity: quality === 'high' ? 0.54 : 0.42,
+    intensity: quality === 'high' ? 0.72 : 0.5,
     radius: 0.68,
     levels: quality === 'high' ? 7 : 5,
   });
@@ -117,13 +117,22 @@ export function createPostFx(
   composer.addPass(gradePass);
   composer.addPass(smaaPass);
 
+  // The composer only lets the last-added pass (SMAA) draw to screen. When SMAA is off,
+  // the grade pass must present the frame instead, otherwise Low quality renders black.
+  const syncOutputPass = () => {
+    gradePass.renderToScreen = !smaaPass.enabled;
+    smaaPass.renderToScreen = smaaPass.enabled;
+  };
+  syncOutputPass();
+
   let currentOffsetX = 0;
 
   const setQuality = (tier: QualityTier) => {
     currentQuality = tier;
-    bloom.intensity = tier === 'high' ? 0.54 : 0.42;
+    bloom.intensity = tier === 'high' ? 0.72 : 0.5;
     bloom.mipmapBlurPass.levels = tier === 'high' ? 7 : 5;
     smaaPass.enabled = tier === 'high';
+    syncOutputPass();
     composer.multisampling = 0;
     if (tier === 'low') {
       currentOffsetX = 0;

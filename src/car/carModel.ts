@@ -278,7 +278,7 @@ function createParticleGlowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
   grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.55)');
+  grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.3)');
   grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 64);
@@ -452,35 +452,51 @@ export function createCarModel(): CarModelHandle {
     })
   );
 
-  // --- 1. Main Sculpted Wedge Lower Hull (gloss black, beveled) ---
+  // --- 1. Main Sculpted Wedge Lower Hull (gloss metallic obsidian with bevels & tumblehome haunches) ---
   const coreProfile: Array<[number, number]> = [
-    [-2.20, 0.18],
-    [-2.18, 0.37],
-    [-2.13, 0.47],
-    [-1.42, 0.61],
-    [-0.82, 0.71],
+    [-2.22, 0.17],
+    [-2.20, 0.35],
+    [-2.14, 0.46],
+    [-1.44, 0.61],
+    [-0.84, 0.71],
     [0.05, 0.75],
-    [1.15, 0.79],
-    [2.13, 0.80],
+    [1.15, 0.80],
+    [2.10, 0.81],
     [2.21, 0.74],
-    [2.22, 0.36],
-    [2.08, 0.19],
-    [1.00, 0.17],
-    [-1.20, 0.16],
+    [2.23, 0.34],
+    [2.09, 0.18],
+    [1.00, 0.16],
+    [-1.20, 0.15],
   ];
   paintParts.push({
-    geo: extrudeSideProfile(coreProfile, 1.56, { thickness: 0.08, size: 0.035, segments: 3 }),
+    geo: extrudeSideProfile(coreProfile, 1.54, { thickness: 0.11, size: 0.055, segments: 5 }),
+  });
+
+  // Sculpted upper shoulder bevel deck (creates organic supercar tumblehome & coke-bottle reflection curve!)
+  const shoulderProfile: Array<[number, number]> = [
+    [-2.08, 0.46],
+    [-1.36, 0.625],
+    [-0.82, 0.72],
+    [0.10, 0.76],
+    [1.20, 0.815],
+    [2.08, 0.815],
+    [2.16, 0.77],
+    [2.10, 0.72],
+    [-2.04, 0.42],
+  ];
+  paintParts.push({
+    geo: extrudeSideProfile(shoulderProfile, 1.66, { thickness: 0.09, size: 0.045, segments: 4 }),
   });
 
   const hoodRidgeProfile: Array<[number, number]> = [
     [-2.08, 0.47],
-    [-1.35, 0.64],
-    [-0.80, 0.75],
+    [-1.35, 0.645],
+    [-0.80, 0.755],
     [-0.80, 0.68],
     [-2.05, 0.43],
   ];
   paintParts.push({
-    geo: extrudeSideProfile(hoodRidgeProfile, 0.86, { thickness: 0.04, size: 0.02, segments: 2 }),
+    geo: extrudeSideProfile(hoodRidgeProfile, 0.84, { thickness: 0.055, size: 0.028, segments: 3 }),
   });
 
   // --- 2. Flared Front & Rear Widebody Fender Arches ---
@@ -586,30 +602,38 @@ export function createCarModel(): CarModelHandle {
   }
   aPillarGeo.dispose();
 
-  // AMBER-YELLOW ROOF (#ffb020)
+  // DOMED SCULPTED AMBER-YELLOW ROOF (#ffb020) with smooth crown & black perimeter seal
   const roofProfile: Array<[number, number]> = [
-    [-0.22, 1.112],
-    [-0.08, 1.142],
-    [0.32, 1.146],
-    [0.72, 1.132],
-    [0.82, 1.104],
-    [0.76, 1.092],
-    [-0.18, 1.092],
+    [-0.24, 1.106],
+    [-0.14, 1.132],
+    [0.05, 1.150],
+    [0.34, 1.154],
+    [0.64, 1.142],
+    [0.80, 1.116],
+    [0.78, 1.092],
+    [-0.20, 1.092],
   ];
   const roofCap = new THREE.Mesh(
-    trackGeo(extrudeSideProfile(roofProfile, 1.18, { thickness: 0.06, size: 0.018, segments: 3 })),
+    trackGeo(extrudeSideProfile(roofProfile, 1.15, { thickness: 0.075, size: 0.032, segments: 4 })),
     roofAmber
   );
   bodyPivot.add(roofCap);
 
-  // Amber roof edge highlight trims
-  const railGeo = new THREE.BoxGeometry(0.024, 0.022, 0.96);
+  // Dark anodized roof drip rails & recessed seam
+  const sealGeo = new THREE.BoxGeometry(0.036, 0.028, 0.99);
   for (const side of [-1, 1]) {
-    emissiveParts.push({ geo: railGeo, matrix: makeTransform(side * 0.635, 1.124, 0.29), color: C_ROOF_TRIM });
+    carbonParts.push({ geo: sealGeo, matrix: makeTransform(side * 0.625, 1.118, 0.29) });
+  }
+  sealGeo.dispose();
+
+  // Subtle amber roof edge highlight trims
+  const railGeo = new THREE.BoxGeometry(0.02, 0.018, 0.94);
+  for (const side of [-1, 1]) {
+    emissiveParts.push({ geo: railGeo, matrix: makeTransform(side * 0.64, 1.126, 0.29), color: C_ROOF_TRIM });
   }
   railGeo.dispose();
-  const rearRoofTrimGeo = new THREE.BoxGeometry(1.26, 0.022, 0.028);
-  emissiveParts.push({ geo: rearRoofTrimGeo, matrix: makeTransform(0, 1.124, 0.78), color: C_ROOF_TRIM });
+  const rearRoofTrimGeo = new THREE.BoxGeometry(1.22, 0.016, 0.024);
+  emissiveParts.push({ geo: rearRoofTrimGeo, matrix: makeTransform(0, 1.126, 0.78), color: C_ROOF_TRIM });
   rearRoofTrimGeo.dispose();
 
   // Aero wing mirrors
@@ -625,87 +649,121 @@ export function createCarModel(): CarModelHandle {
   mirrorStalkGeo.dispose();
   mirrorTickGeo.dispose();
 
-  // --- 5. Classic 80s Rear Deck Louver Slats ---
-  const louverGeo = new THREE.BoxGeometry(1.16, 0.018, 0.115);
-  for (let i = 0; i < 7; i++) {
-    const t = i / 6;
+  // --- 5. Classic 80s Rear Deck Louver Slats (9 razor-thin angled slats) ---
+  const louverGeo = new THREE.BoxGeometry(1.16, 0.014, 0.095);
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
     carbonParts.push({
       geo: louverGeo,
-      matrix: makeTransform(0, 1.10 - t * 0.27, 0.82 + t * 0.90, 0.28),
+      matrix: makeTransform(0, 1.106 - t * 0.285, 0.80 + t * 0.94, 0.27),
     });
   }
   louverGeo.dispose();
 
-  const bayGlowGeo = new THREE.BoxGeometry(0.92, 0.018, 0.08);
+  const bayGlowGeo = new THREE.BoxGeometry(0.90, 0.016, 0.07);
   emissiveParts.push({ geo: bayGlowGeo, matrix: makeTransform(0, 0.835, 1.56), color: C_BAY_GLOW });
   bayGlowGeo.dispose();
 
-  // --- 6. Ducktail + Twin-Post Low Rear Wing + Endplates ---
+  // --- 6. Sculpted Ducktail + Cambered NACA Airfoil Wing + Machined Swan-Neck Uprights ---
   const ducktailProfile: Array<[number, number]> = [
-    [1.96, 0.80],
+    [1.94, 0.80],
     [2.24, 0.82],
-    [2.30, 0.90],
-    [2.24, 0.905],
-    [2.12, 0.84],
-    [1.96, 0.83],
+    [2.31, 0.91],
+    [2.24, 0.915],
+    [2.10, 0.845],
+    [1.94, 0.83],
   ];
   paintParts.push({
-    geo: extrudeSideProfile(ducktailProfile, 1.94, { thickness: 0.03, size: 0.012, segments: 2 }),
+    geo: extrudeSideProfile(ducktailProfile, 1.96, { thickness: 0.045, size: 0.018, segments: 3 }),
   });
 
-  // Swept-back wing uprights (+0.22 rad sweeps top rearward along fastback line)
-  const postGeo = new THREE.BoxGeometry(0.055, 0.23, 0.24);
+  // Tapered sculpted wing uprights (brushed gunmetal titanium feel)
+  const postGeo = new THREE.BoxGeometry(0.038, 0.25, 0.22);
   for (const side of [-1, 1]) {
-    carbonParts.push({ geo: postGeo, matrix: makeTransform(side * 0.56, 0.93, 2.06, 0.22) });
+    metalParts.push({ geo: postGeo, matrix: makeTransform(side * 0.56, 0.935, 2.07, 0.28), color: C_TITANIUM });
   }
   postGeo.dispose();
 
+  // True cambered airfoil wing blade cross-section
   const wingBladeProfile: Array<[number, number]> = [
-    [1.96, 1.035],
-    [2.12, 1.052],
-    [2.28, 1.078],
-    [2.27, 1.058],
-    [2.10, 1.028],
-    [1.96, 1.018],
+    [1.94, 1.038],
+    [2.02, 1.060],
+    [2.14, 1.076],
+    [2.27, 1.090],
+    [2.31, 1.084],
+    [2.27, 1.066],
+    [2.14, 1.044],
+    [2.02, 1.028],
+    [1.94, 1.028],
   ];
   paintParts.push({
-    geo: extrudeSideProfile(wingBladeProfile, 2.04, { thickness: 0.02, size: 0.008, segments: 2 }),
+    geo: extrudeSideProfile(wingBladeProfile, 2.08, { thickness: 0.024, size: 0.012, segments: 3 }),
   });
 
   const endplateProfile: Array<[number, number]> = [
-    [1.91, 0.96],
-    [2.29, 0.99],
-    [2.31, 1.135],
-    [1.96, 1.095],
+    [1.90, 0.955],
+    [2.31, 0.988],
+    [2.34, 1.142],
+    [1.96, 1.102],
   ];
-  const endplateGeo = extrudeSideProfile(endplateProfile, 0.028, { thickness: 0.006, size: 0.006, segments: 1 });
-  const endTrimGeo = new THREE.BoxGeometry(0.036, 0.018, 0.34);
+  const endplateGeo = extrudeSideProfile(endplateProfile, 0.024, { thickness: 0.008, size: 0.008, segments: 2 });
+  const endTrimGeo = new THREE.BoxGeometry(0.030, 0.014, 0.36);
   for (const side of [-1, 1]) {
-    paintParts.push({ geo: endplateGeo, matrix: makeTransform(side * 1.035, 0, 0) });
-    emissiveParts.push({ geo: endTrimGeo, matrix: makeTransform(side * 1.038, 1.11, 2.13, -0.11), color: C_ROOF_TRIM });
+    paintParts.push({ geo: endplateGeo, matrix: makeTransform(side * 1.052, 0, 0) });
+    emissiveParts.push({ geo: endTrimGeo, matrix: makeTransform(side * 1.055, 1.116, 2.15, -0.11), color: C_ROOF_TRIM });
   }
   endplateGeo.dispose();
   endTrimGeo.dispose();
 
-  // --- 7. Rear Fascia, Full-Width Segmented Tail-Light Bar, Sequential Pips & "AXL-88" Plate ---
-  const fasciaGeo = new THREE.BoxGeometry(1.96, 0.25, 0.08);
-  boreParts.push({ geo: fasciaGeo, matrix: makeTransform(0, 0.585, 2.255) });
+  // --- 7. Hyper-Detailed Rear Fascia: Continuous Tri-Blade Ruby LED Lightbar + Smoked Visor + Cooling Grilles ---
+  // Deep recessed dark smoked lens cavity spanning full rear width
+  const fasciaGeo = new THREE.BoxGeometry(2.02, 0.28, 0.09);
+  boreParts.push({ geo: fasciaGeo, matrix: makeTransform(0, 0.585, 2.25) });
   fasciaGeo.dispose();
 
-  // 18 segmented crimson LED bars merged into ONE tailRed draw call!
-  const segCount = 18;
-  const tailSegGeo = new THREE.BoxGeometry(0.078, 0.092, 0.036);
-  for (let i = 0; i < segCount; i++) {
-    const x = (i - (segCount - 1) * 0.5) * 0.099;
-    tailRedParts.push({ geo: tailSegGeo, matrix: makeTransform(x, 0.625, 2.295) });
-  }
-  tailSegGeo.dispose();
+  // Machined gunmetal horizontal surround bezel framing lightbar
+  const bezelTopGeo = new THREE.BoxGeometry(2.04, 0.022, 0.055);
+  metalParts.push({ geo: bezelTopGeo, matrix: makeTransform(0, 0.728, 2.275), color: C_TITANIUM });
+  metalParts.push({ geo: bezelTopGeo, matrix: makeTransform(0, 0.448, 2.275), color: C_TITANIUM });
+  bezelTopGeo.dispose();
 
-  const cornerAmberGeo = new THREE.BoxGeometry(0.088, 0.044, 0.04);
-  const revGeo = new THREE.BoxGeometry(0.11, 0.034, 0.038);
+  // 3 sleek continuous horizontal ruby LED laser blades (supersedes chunky square blocks!)
+  const upperBladeGeo = new THREE.BoxGeometry(1.94, 0.024, 0.036);
+  const midBladeGeo = new THREE.BoxGeometry(1.90, 0.034, 0.038);
+  const lowerBladeGeo = new THREE.BoxGeometry(1.86, 0.018, 0.034);
+  tailRedParts.push({ geo: upperBladeGeo, matrix: makeTransform(0, 0.668, 2.295) });
+  tailRedParts.push({ geo: midBladeGeo, matrix: makeTransform(0, 0.625, 2.297) });
+  tailRedParts.push({ geo: lowerBladeGeo, matrix: makeTransform(0, 0.582, 2.294) });
+  upperBladeGeo.dispose();
+  midBladeGeo.dispose();
+  lowerBladeGeo.dispose();
+
+  // Vertical dark smoked louver mullions slicing the continuous LED lightbar into precision optical chambers
+  const mullionGeo = new THREE.BoxGeometry(0.018, 0.132, 0.044);
+  for (let m = -8; m <= 8; m++) {
+    boreParts.push({ geo: mullionGeo, matrix: makeTransform(m * 0.114, 0.625, 2.304) });
+  }
+  mullionGeo.dispose();
+
+  // Recessed side intercooler radiator grille bars flanking the license plate
+  const grilleBarGeo = new THREE.BoxGeometry(0.42, 0.014, 0.04);
   for (const side of [-1, 1]) {
-    emissiveParts.push({ geo: cornerAmberGeo, matrix: makeTransform(side * 0.915, 0.525, 2.296), color: C_AMBER_LED });
-    reverseParts.push({ geo: revGeo, matrix: makeTransform(side * 0.72, 0.525, 2.295) });
+    for (let g = 0; g < 3; g++) {
+      carbonParts.push({ geo: grilleBarGeo, matrix: makeTransform(side * 0.72, 0.37 + g * 0.035, 2.285) });
+    }
+  }
+  grilleBarGeo.dispose();
+
+  // Center F1-style rain brake beacon tucked between the quad exhaust tunnels
+  const f1BeaconGeo = new THREE.BoxGeometry(0.095, 0.055, 0.036);
+  tailRedParts.push({ geo: f1BeaconGeo, matrix: makeTransform(0, 0.255, 2.312) });
+  f1BeaconGeo.dispose();
+
+  const cornerAmberGeo = new THREE.BoxGeometry(0.11, 0.032, 0.04);
+  const revGeo = new THREE.BoxGeometry(0.13, 0.028, 0.038);
+  for (const side of [-1, 1]) {
+    emissiveParts.push({ geo: cornerAmberGeo, matrix: makeTransform(side * 0.905, 0.525, 2.296), color: C_AMBER_LED });
+    reverseParts.push({ geo: revGeo, matrix: makeTransform(side * 0.71, 0.525, 2.295) });
   }
   cornerAmberGeo.dispose();
   revGeo.dispose();
@@ -931,7 +989,7 @@ export function createCarModel(): CarModelHandle {
     new THREE.Vector2(0.94, 0.5),
     new THREE.Vector2(rIn, 0.5),
   ];
-  const unitTyreGeo = trackGeo(new THREE.LatheGeometry(tyrePts, 28));
+  const unitTyreGeo = trackGeo(new THREE.LatheGeometry(tyrePts, 36));
   unitTyreGeo.rotateZ(Math.PI / 2);
 
   // Merged unit turbine rim (barrel + outer lip + 10 angled spokes + center hub)
@@ -973,7 +1031,7 @@ export function createCarModel(): CarModelHandle {
 
   const tyreMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x101218, roughness: 0.86, metalness: 0.08 }));
   const rimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x262c38, metalness: 0.88, roughness: 0.24, envMapIntensity: 1.5 })
+    new THREE.MeshStandardMaterial({ color: 0x8e99ad, metalness: 0.96, roughness: 0.16, envMapIntensity: 2.1 })
   );
   const rimAccentMat = trackMat(
     new THREE.MeshBasicMaterial({ color: new THREE.Color(0.18, 1.65, 2.05), toneMapped: false })
@@ -1275,9 +1333,11 @@ export function createCarModel(): CarModelHandle {
         tmpColor.setRGB(3.1 * fade, (1.55 * fade + 0.15) * fade, 0.28 * fade);
       } else {
         tmpQuat.identity();
-        const s = p.size * (0.7 + age * 1.45);
+        const s = p.size * (1.2 + age * 2.6);
         tmpScale.set(s, s * 0.65, 1);
-        tmpColor.setRGB(0.24 * fade, 0.58 * fade, 0.72 * fade);
+        // Faint mist that fades out before it reaches the chase camera (no floating blobs).
+        const mist = fade * Math.max(0, Math.min(1, (5.2 - tmpLocalPos.z) / 2.4)) * 0.3;
+        tmpColor.setRGB(0.34 * mist, 0.55 * mist, 0.7 * mist);
       }
 
       tmpMat.compose(tmpLocalPos, tmpQuat, tmpScale);

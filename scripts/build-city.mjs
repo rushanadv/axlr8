@@ -593,7 +593,11 @@ function main() {
   const rels = [];
   for (const el of raw.elements) {
     if (el.type === 'node') nodes.set(el.id, el);
-    else if (el.type === 'way') ways.set(el.id, el);
+    else if (el.type === 'way') {
+      // Overpass can return a way twice (tagged, then as an untagged relation member): never lose the tags.
+      const prev = ways.get(el.id);
+      ways.set(el.id, prev ? { ...prev, ...el, tags: el.tags ?? prev.tags } : el);
+    }
     else if (el.type === 'relation') rels.push(el);
   }
 

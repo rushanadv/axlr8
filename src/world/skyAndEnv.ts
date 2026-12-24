@@ -61,9 +61,9 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     // ----- Photoreal stormy Singapore night sky -----
     vec3 zenith = vec3(0.003, 0.005, 0.015);
     vec3 upperSky = vec3(0.008, 0.014, 0.032);
-    vec3 horizonViolet = vec3(0.058, 0.024, 0.115);   // restrained humid haze
-    vec3 horizonCyan = vec3(0.018, 0.058, 0.120);     // Marina Bay glow
-    vec3 horizonWarm = vec3(0.115, 0.058, 0.042);     // sodium port / CBD city-dome haze
+    vec3 horizonViolet = vec3(0.098, 0.036, 0.190);   // restrained humid haze
+    vec3 horizonCyan = vec3(0.026, 0.090, 0.190);     // Marina Bay glow
+    vec3 horizonWarm = vec3(0.165, 0.070, 0.090);     // sodium port / CBD city-dome haze
 
     float westBias = smoothstep(-0.1, -0.92, dir.x);
     float eastBias = smoothstep(-0.1, 0.9, dir.x);
@@ -90,8 +90,8 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
       vec3 cloudDark = vec3(0.004, 0.005, 0.014);
       vec3 underglow = mix(
-        vec3(0.115, 0.048, 0.125),
-        vec3(0.032, 0.088, 0.145),
+        vec3(0.215, 0.070, 0.235),
+        vec3(0.050, 0.150, 0.250),
         smoothstep(-0.55, 0.55, dir.x + dir.z * 0.25)
       );
       underglow = mix(underglow, vec3(0.135, 0.075, 0.040), westBias * 0.35 * c3);
@@ -228,7 +228,7 @@ export function buildSkyAndEnv(
   scene.environment = envRT.texture;
   scene.environmentIntensity = 1.2;
 
-  const neonFogColor = new THREE.Color(0x0b061d);
+  const neonFogColor = new THREE.Color(0x150b32);
   const greyFogColor = new THREE.Color(0x232a36);
   const fog = new THREE.FogExp2(neonFogColor.getHex(), 0.00125);
   scene.fog = fog;
