@@ -188,7 +188,7 @@ export class ChaseCamera {
         // The camera drifts 0.22 to each side, and the car is about five metres long
         blocked += Math.max(0, 0.22 + Math.atan(2.2 / d) - off) * (p.low ? 0.35 : 1);
       }
-      const reach = 9.4;
+      const reach = 10.8;
       const hit = this.grid?.raycastWalls(state.x, state.z, state.x + Math.sin(angle) * reach, state.z + Math.cos(angle) * reach, {
         includeBarriers: false,
         minBuildingHeight: 2.5,
@@ -212,11 +212,15 @@ export class ChaseCamera {
     const yaw = state.yaw + Math.PI - turn - side * drift;
     // From the chase position round the side of the car, never through it
     const angle = lerpAngle(this.chaseYaw, this.chaseYaw + wrapAngle(yaw - this.chaseYaw - side * 0.001), settle);
-    const dist = lerp(5.75, portrait ? 13 : 9.4, settle);
+    const dist = lerp(5.75, portrait ? 13 : 10.8, settle);
     this.tmpPos.set(state.x + Math.sin(angle) * dist, state.y + lerp(1.92, this.showcaseHeight, settle), state.z + Math.cos(angle) * dist);
     this.applyWallPullback(state, this.tmpPos);
-    // Aimed below the car, which lifts it clear of the keyboard
+    // Aimed below the car, which lifts it clear of the driving keys
     this.tmpLook.set(state.x, state.y + lerp(0.98, portrait ? -1.6 : -0.75, settle), state.z);
+    // and to the left of it, which moves it out from behind the sign
+    const aside = this.camera.aspect > 1.3 ? settle * 1.0 * this.camera.aspect * 0.72 : 0;
+    this.tmpLook.x -= Math.cos(angle) * aside;
+    this.tmpLook.z += Math.sin(angle) * aside;
     this.mode = 'chase';
     this.applyPose(this.tmpPos, this.tmpLook, lerp(this.curFov, 41, settle), 0);
   }

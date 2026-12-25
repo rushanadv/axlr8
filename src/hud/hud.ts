@@ -428,7 +428,7 @@ export class HudController {
     this.titleEl.hidden = true;
     this.resultsEl.hidden = true;
     this.menu.show({
-      lap: paused ? { street: this.lastCar?.streetName ?? this.cityData.route[0].street, timeMs: f?.lapTimeMs ?? 0, checkpoint: this.shownCheckpoint, total: this.cityData.checkpoints.length } : null,
+      lap: paused ? { street: this.lastCar?.streetName ?? this.cityData.route[0].street, timeMs: f?.lapTimeMs ?? 0, checkpoint: this.shownCheckpoint, total: this.cityData.checkpoints.length, x: this.lastCar?.x ?? this.cityData.route[0].x, z: this.lastCar?.z ?? this.cityData.route[0].z, yaw: this.lastCar?.yaw ?? 0 } : null,
       bestMs: this.bestMs,
     });
     this.callbacks.onMenu(true);

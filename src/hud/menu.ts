@@ -1,6 +1,7 @@
 import { CAR_SPECS } from '../car/specs';
 import { formatLapTime } from '../game/flow';
 import type { Options } from '../options';
+import circuits from '../landing/circuits.json';
 import { TRACKS, type TrackInfo } from '../tracks';
 import './menu.css';
 
@@ -19,64 +20,23 @@ export interface MenuCallbacks {
 
 export interface MenuFacts {
   /** Null when the menu was opened outside a lap. */
-  lap: { street: string; timeMs: number; checkpoint: number; total: number } | null;
+  lap: { street: string; timeMs: number; checkpoint: number; total: number; x: number; z: number; yaw: number } | null;
   bestMs: number | null;
 }
 
-type Action = 'close' | 'reset' | 'mute' | 'music' | 'hud' | 'quality';
+type Action = 'close' | 'reset';
 
-interface Key {
-  code?: string;
-  cap?: string;
-  does?: string;
-  /** Width in ordinary keys. */
-  w?: number;
-  action?: Action;
-}
-
-const blank = (n: number): Key[] => Array.from({ length: n }, () => ({}));
-const ROWS: Key[][] = [
-  [{ code: 'Escape', cap: 'Esc', does: 'Resume', action: 'close' }, ...blank(12), { w: 2 }],
-  [
-    { w: 1.5 },
-    { code: 'KeyQ', cap: 'Q', does: 'Graphics', action: 'quality' },
-    { code: 'KeyW', cap: 'W', does: 'Accelerate' },
-    {},
-    { code: 'KeyR', cap: 'R', does: 'Reset car', action: 'reset' },
-    ...blank(5),
-    { code: 'KeyP', cap: 'P', does: 'Music', action: 'music' },
-    ...blank(2),
-    { w: 1.5 },
-  ],
-  [
-    { w: 1.75 },
-    { code: 'KeyA', cap: 'A', does: 'Left' },
-    { code: 'KeyS', cap: 'S', does: 'Brake' },
-    { code: 'KeyD', cap: 'D', does: 'Right' },
-    ...blank(2),
-    { code: 'KeyH', cap: 'H', does: 'Display', action: 'hud' },
-    ...blank(5),
-    { code: 'Enter', cap: 'Enter', does: 'Start or resume', w: 2.25, action: 'close' },
-  ],
-  [
-    { w: 2.25 },
-    ...blank(6),
-    { code: 'KeyM', cap: 'M', does: 'Car sound', action: 'mute' },
-    ...blank(2),
-    { w: 1.75 },
-    { code: 'ArrowUp', cap: '↑', does: 'Accelerate' },
-    {},
-  ],
-  [
-    { w: 1.25 },
-    { w: 1.25 },
-    { w: 1.25 },
-    { code: 'Space', cap: 'Space', does: 'Handbrake, to slide the back', w: 6.25 },
-    ...blank(2),
-    { code: 'ArrowLeft', cap: '←', does: 'Left' },
-    { code: 'ArrowDown', cap: '↓', does: 'Brake' },
-    { code: 'ArrowRight', cap: '→', does: 'Right' },
-  ],
+/** The driving keys, laid out as they sit on the keyboard. Everything else has its key shown beside its option. */
+const DRIVING: ReadonlyArray<{ code: string; cap: string; does: string; at: string }> = [
+  { code: 'KeyW', cap: 'W', does: 'Go', at: 'w' },
+  { code: 'KeyA', cap: 'A', does: 'Left', at: 'a' },
+  { code: 'KeyS', cap: 'S', does: 'Brake', at: 's' },
+  { code: 'KeyD', cap: 'D', does: 'Right', at: 'd' },
+  { code: 'ArrowUp', cap: '↑', does: 'Go', at: 'u' },
+  { code: 'ArrowLeft', cap: '←', does: 'Left', at: 'l' },
+  { code: 'ArrowDown', cap: '↓', does: 'Brake', at: 'n' },
+  { code: 'ArrowRight', cap: '→', does: 'Right', at: 'r' },
+  { code: 'Space', cap: 'Space', does: 'Handbrake, to slide the back', at: 'space' },
 ];
 
 const TOUCH: ReadonlyArray<readonly [string, string]> = [
@@ -96,15 +56,45 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return e;
 }
 
-/** The pause screen, which is also the options screen when opened from the title. Everything is on one page, around the car. */
+const NS = 'http://www.w3.org/2000/svg';
+function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, parent?: Element): SVGElementTagNameMap[K] {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  parent?.append(e);
+  return e;
+}
+
+/** The lap as it would be drawn on a road sign: one thick white line. */
+function drawLap(id: string, pad: number): SVGSVGElement {
+  const p = (circuits.tracks as Record<string, { points: number[] }>)[id].points;
+  const xs = p.filter((_, i) => i % 2 === 0);
+  const zs = p.filter((_, i) => i % 2 === 1);
+  const [x, z] = [Math.min(...xs) - pad, Math.min(...zs) - pad];
+  const map = svg('svg', { viewBox: `${x} ${z} ${Math.max(...xs) - x + pad} ${Math.max(...zs) - z + pad}`, 'aria-hidden': 'true' });
+  svg('path', { d: `M${xs.map((v, i) => `${v} ${zs[i]}`).join('L')}Z`, class: 'lap-road', pathLength: 1 }, map);
+  return map;
+}
+
+/** Arrows as they are painted on direction signs. */
+const ARROWS = {
+  ahead: 'M12 2l8 9h-5v11H9V11H4z',
+  back: 'M3 9l8-7v4.5h3.5a7 7 0 010 14H8v-5h6a2.2 2.2 0 000-4.5h-3V16z',
+  left: 'M2 12l9-8v5h11v6H11v5z',
+  off: 'M21 3v11l-3.7-3.7L7 20.5 3.5 17 13.7 6.7 10 3z',
+  view: 'M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7zm0 11a4 4 0 110-8 4 4 0 010 8z',
+};
+
+/** The pause screen, which is also the options screen when opened from the title. A direction sign carries the lap and where to go next; the rest stands beside the car. */
 export class PauseMenu {
   readonly element = el('div', 'menu');
+  /** What lights up when a key is pressed, by key code. */
+  private readonly keys = new Map<string, HTMLElement>();
   private readonly heading = el('h2', '', 'Paused');
   private readonly facts = el('p', 'menu-facts');
-  private readonly closeBtn = this.button('Resume', 'menu-resume', () => this.act('close'));
+  private readonly closeBtn = this.way('Resume', 'ahead', 'Esc', () => this.act('close'), 'menu-resume');
+  private readonly you: SVGGElement;
   private readonly lapOnly: HTMLButtonElement[];
   private readonly introBtn: HTMLButtonElement;
-  private readonly keys = new Map<string, HTMLElement>();
   private readonly cars = new Map<string, HTMLButtonElement>();
   private readonly choices = new Map<string, HTMLButtonElement>();
   private readonly volume = el('input');
@@ -127,21 +117,33 @@ export class PauseMenu {
     const tracks = el('nav', 'menu-tracks');
     tracks.setAttribute('aria-label', 'Tracks');
     for (const t of TRACKS) {
-      const a = el('a', '', t.name);
+      const a = el('a');
       a.href = `./play.html?track=${t.id}`;
+      a.append(drawLap(t.id, 90), el('span', '', t.name));
       if (t.id === track.id) a.setAttribute('aria-current', 'page');
       tracks.append(a);
     }
 
+    const map = drawLap(track.id, 130);
+    map.classList.add('menu-map');
+    this.you = svg('g', { class: 'you' }, map);
+    svg('circle', { r: 60, class: 'you-ring' }, this.you);
+    svg('path', { d: 'M0-92L62 70 0 34-62 70z', class: 'you-arrow' }, this.you);
+
     const go = el('div', 'menu-go');
-    const restart = this.button('Restart lap', '', () => callbacks.onRestart());
-    const reset = this.button('Back to last checkpoint', '', () => this.act('reset'));
-    this.introBtn = this.button('Watch the map intro', '', () => callbacks.onReplayIntro());
-    const quit = this.button('Quit to title', '', () => callbacks.onTitle());
-    const all = el('a', '', 'All tracks and cars');
-    all.href = `./index.html#${track.id}`;
+    const restart = this.way('Restart lap', 'back', '', () => callbacks.onRestart());
+    const reset = this.way('Last checkpoint', 'left', 'R', () => this.act('reset'));
+    this.introBtn = this.way('Watch the map intro', 'view', '', () => callbacks.onReplayIntro());
+    const quit = this.way('Quit to title', 'off', '', () => callbacks.onTitle());
     this.lapOnly = [restart, reset, quit];
-    go.append(this.heading, this.facts, this.closeBtn, restart, reset, quit, this.introBtn, all);
+    const all = el('a', 'menu-all', 'Compare tracks and cars');
+    all.href = `./index.html#${track.id}`;
+    go.append(this.closeBtn, restart, reset, quit, this.introBtn);
+
+    const board = el('div', 'menu-sign');
+    const head = el('div', 'menu-head');
+    head.append(this.heading, this.facts);
+    board.append(head, map, go, tracks, all);
 
     // Options
     const options = el('section', 'menu-options');
@@ -172,11 +174,11 @@ export class PauseMenu {
     this.fullBtn = this.switchButton(() => void this.toggleFullscreen());
     options.append(
       this.option('Car', carRow),
-      this.option('Car sound', vol),
-      this.option('Graphics', this.segment('quality', [['high', 'High'], ['low', 'Low']], (v) => callbacks.onOptions({ quality: v as Options['quality'] }))),
+      this.option('Car sound', vol, 'M'),
+      this.option('Graphics', this.segment('quality', [['high', 'High'], ['low', 'Low']], (v) => callbacks.onOptions({ quality: v as Options['quality'] })), 'Q'),
       this.option('Speed', this.segment('units', [['kmh', 'km/h'], ['mph', 'mph']], (v) => callbacks.onOptions({ units: v as Options['units'] }))),
       this.option('Shake and blur', this.motionBtn),
-      this.option('Driving display', this.hudBtn),
+      this.option('Driving display', this.hudBtn, 'H'),
     );
     if (document.fullscreenEnabled) {
       options.append(this.option('Full screen', this.fullBtn));
@@ -184,7 +186,9 @@ export class PauseMenu {
     }
     this.setSwitch(this.fullBtn, false);
 
-    root.append(go, tracks, music, options, this.buildKeyboard(), this.buildTouch());
+    const side = el('div', 'menu-side');
+    side.append(music, options);
+    root.append(board, this.buildKeyboard(), this.buildTouch(), side);
 
     window.addEventListener('keydown', (e) => this.light(e.code, true));
     window.addEventListener('keyup', (e) => this.light(e.code, false));
@@ -194,11 +198,7 @@ export class PauseMenu {
   private act(action: Action): void {
     const c = this.callbacks;
     if (action === 'close') c.onClose();
-    else if (action === 'reset') c.onResetCar();
-    else if (action === 'mute') c.onToggleMute();
-    else if (action === 'music') c.onToggleMusic();
-    else if (action === 'hud') c.onToggleHud();
-    else c.onOptions({ quality: this.choices.get('quality-high')?.getAttribute('aria-pressed') === 'true' ? 'low' : 'high' });
+    else c.onResetCar();
   }
 
   private button(text: string, className: string, onClick: () => void): HTMLButtonElement {
@@ -208,7 +208,24 @@ export class PauseMenu {
     return b;
   }
 
-  private option(label: string, control: HTMLElement): HTMLElement {
+  /** A destination on the sign: arrow, name and, where there is one, its key. */
+  private way(text: string, arrow: keyof typeof ARROWS, key: string, onClick: () => void, className = ''): HTMLButtonElement {
+    const b = this.button('', `way ${className}`.trim(), onClick);
+    const icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+    svg('path', { d: ARROWS[arrow], 'fill-rule': 'evenodd' }, icon);
+    b.append(icon, el('span', '', text));
+    if (key) b.append(this.cap(key));
+    return b;
+  }
+
+  private cap(key: string): HTMLElement {
+    const k = el('kbd', '', key);
+    k.setAttribute('aria-hidden', 'true');
+    this.keys.set(key === 'Esc' ? 'Escape' : `Key${key}`, k);
+    return k;
+  }
+
+  private option(label: string, control: HTMLElement, key = ''): HTMLElement {
     const wrap = el('div', 'option');
     const name = el('span', 'option-name', label);
     name.id = `option-${label.toLowerCase().replaceAll(' ', '-')}`;
@@ -218,6 +235,7 @@ export class PauseMenu {
       control.setAttribute('aria-labelledby', name.id);
       if (control.contains(this.soundBtn)) this.soundBtn.setAttribute('aria-labelledby', name.id);
     }
+    if (key) name.append(this.cap(key));
     wrap.append(name, control);
     return wrap;
   }
@@ -248,25 +266,14 @@ export class PauseMenu {
 
   private buildKeyboard(): HTMLElement {
     const board = el('section', 'keyboard');
-    board.setAttribute('aria-label', 'Keyboard controls');
-    ROWS.forEach((row, n) => {
-      const line = el('div', 'key-row');
-      line.style.setProperty('--n', String(n));
-      for (const k of row) {
-        const drive = k.does !== undefined && !k.action;
-        const key = k.action ? this.button('', 'key', () => this.act(k.action!)) : el('div', 'key');
-        key.style.setProperty('--w', String((k.w ?? 1) * 4));
-        if (k.does) {
-          key.classList.add(drive ? 'key-drive' : 'key-act');
-          key.append(el('b', '', k.cap), el('span', '', k.does));
-          this.keys.set(k.code!, key);
-        } else {
-          key.setAttribute('aria-hidden', 'true');
-        }
-        line.append(key);
-      }
-      board.append(line);
-    });
+    board.setAttribute('aria-label', 'Driving keys');
+    for (const k of DRIVING) {
+      const key = el('div', 'key');
+      key.style.gridArea = k.at;
+      key.append(el('b', '', k.cap), el('span', '', k.does));
+      this.keys.set(k.code, key);
+      board.append(key);
+    }
     return board;
   }
 
@@ -301,9 +308,11 @@ export class PauseMenu {
   show(facts: MenuFacts): void {
     const { lap, bestMs } = facts;
     this.heading.textContent = lap ? 'Paused' : 'Options';
-    this.closeBtn.textContent = lap ? 'Resume' : 'Done';
+    this.closeBtn.querySelector('span')!.textContent = lap ? 'Resume' : 'Done';
     for (const b of this.lapOnly) b.hidden = !lap;
     this.introBtn.hidden = lap !== null; // it would throw the lap away
+    this.you.style.display = lap ? '' : 'none';
+    if (lap) this.you.setAttribute('transform', `translate(${lap.x} ${lap.z}) rotate(${(-lap.yaw * 180) / Math.PI})`);
     const best = bestMs === null ? '' : `Best lap ${formatLapTime(bestMs)}`;
     this.facts.replaceChildren();
     if (lap) {
