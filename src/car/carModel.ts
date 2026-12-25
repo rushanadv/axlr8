@@ -165,6 +165,9 @@ interface WheelSpec {
   isLeft: boolean;
 }
 
+/** The most the body leans in a turn (radians). */
+const LEAN = 0.034;
+
 /**
  * Two original designs with no real make, badge or logo: an 1980s-style wedge and a rounded fastback GT.
  * Nose at -Z, tail at +Z. Static parts are merged by material to keep draw calls low.
@@ -713,7 +716,7 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
       color: 0x5d6470,
       metalness: 0.88,
       roughness: 0.28,
-      emissive: new THREE.Color(0xff4e08),
+      emissive: new THREE.Color(0xff3204),
       emissiveIntensity: 0.0,
       toneMapped: false,
     })
@@ -744,12 +747,17 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
 
     group.position.set(state.x, state.y, state.z);
     group.rotation.set(0, state.yaw, 0);
-    bodyPivot.rotation.set(state.pitch, 0, state.roll, 'YXZ');
-    bodyPivot.position.y = state.heave;
+    // The body leans into its outer springs: that side sinks and the inner one stays where it was, so a turn never
+    // seems to lift the car. The lean itself tops out at about two degrees, as on a stiff sports car.
+    const lean = LEAN * Math.tanh(state.roll / (LEAN * 1.8));
+    bodyPivot.rotation.set(state.pitch, 0, lean, 'YXZ');
+    bodyPivot.position.y = state.heave - Math.abs(lean) * 0.85;
 
     // Update 4 instanced wheels (steer + spin + heat-glowing rotors)
-    brakeHeat += ((state.braking && state.speedAbs > 8 ? 1 : 0) - brakeHeat) * (1 - Math.exp(-5.0 * safeDt));
-    rotorMat.emissiveIntensity = brakeHeat * 2.25;
+    // Iron takes a long, fast stop to glow, and keeps the heat for a while. In daylight it is only a dull red.
+    const heating = state.braking && state.speedAbs > 18;
+    brakeHeat += ((heating ? 1 : 0) - brakeHeat) * (1 - Math.exp(-(heating ? 1.1 : 0.7) * safeDt));
+    rotorMat.emissiveIntensity = brakeHeat * brakeHeat * 0.5;
 
     for (let i = 0; i < 4; i++) {
       const w = wheelSpecs[i];

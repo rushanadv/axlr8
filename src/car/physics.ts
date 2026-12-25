@@ -628,6 +628,15 @@ export class CarPhysics {
       accelV += (push * v) / speedMag;
     }
 
+    // Stability control: a full key at speed would swing the nose round faster than the tyres can bend the path.
+    // Turning beyond what the grip can hold is braked away, gently in town and firmly on a fast road. The handbrake
+    // and a held drift switch it off.
+    if (u > 6 && !handbrake) {
+      const hold = (spec.gripFront * G + spec.aero * speedMag * speedMag * G) / speedMag;
+      const extra = Math.max(0, Math.abs(w) - hold * spec.esc);
+      accelW -= Math.sign(w) * extra * lerp(4, 16, fast) * (1 - this.drift) * (this.loose > 0 ? 0.35 : 1);
+    }
+
     // Spin control: damps the rotation only past the angle where a slide would become a spin
     const bodySlip = speedMag > 3 ? Math.atan2(v, Math.max(Math.abs(u), 2)) : 0;
     const spin = clamp((Math.abs(bodySlip) - 0.5) / 0.35, 0, 1);

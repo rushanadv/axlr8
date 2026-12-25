@@ -34,6 +34,8 @@ export interface CarSpec {
   /** How much wheel slip traction control allows, normally and once a slide is being held. */
   tcSlip: number;
   tcSlide: number;
+  /** How far the car may turn beyond its grip before stability control steps in (1 = not at all). */
+  esc: number;
   /** Drift angle (radians) with the wheel straight, and with it turned fully into the slide. */
   driftHold: number;
   driftMax: number;
@@ -66,6 +68,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     shift: 0.17,
     tcSlip: 0.17,
     tcSlide: 0.21,
+    esc: 1.12,
     driftHold: 0.42,
     driftMax: 0.68,
     driftPush: 8,
@@ -100,6 +103,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     shift: 0.08,
     tcSlip: 0.075,
     tcSlide: 0.12,
+    esc: 1.02,
     driftHold: 0.27,
     driftMax: 0.46,
     driftPush: 6,
