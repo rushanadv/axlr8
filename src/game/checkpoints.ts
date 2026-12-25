@@ -186,7 +186,7 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
     const off = c.halfWidth + 1.15;
     // Cloth streams away from the road, facing oncoming cars
     const yaw = Math.atan2(-c.tx, -c.tz) + (side > 0 ? 0 : Math.PI);
-    m.makeRotationY(yaw).setPosition(c.x - c.tz * side * off, 0.03, c.z + c.tx * side * off);
+    m.makeRotationY(yaw).setPosition(c.x - c.tz * side * off, (c.y ?? 0) + 0.03, c.z + c.tx * side * off);
     for (const mesh of [cloth, poles, feet]) mesh.setMatrixAt(k, m);
     cloth.setColorAt(k, FLAG_IDLE);
   });
@@ -235,7 +235,7 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
       castsShadow(block, LAYER_NEAR_CASTER);
       gantry.add(block);
     }
-    gantry.position.set(f.x, 0.03, f.z);
+    gantry.position.set(f.x, (f.y ?? 0) + 0.03, f.z);
     gantry.rotation.y = Math.atan2(-f.tx, -f.tz);
     group.add(gantry);
   }

@@ -18,6 +18,7 @@ export function smoothCircuit(route: RoutePoint[], routeLength: number): RoutePo
         ...b,
         x: spline(a.x, b.x, c.x, d.x, t),
         z: spline(a.z, b.z, c.z, d.z, t),
+        y: spline(a.y ?? 0, b.y ?? 0, c.y ?? 0, d.y ?? 0, t),
         s: b.s + (end - b.s) * t,
         halfWidth: b.halfWidth + (c.halfWidth - b.halfWidth) * t,
         curvature: b.curvature + (c.curvature - b.curvature) * t,
@@ -42,6 +43,7 @@ const RAIL_OFFSET = 0.42;
 export interface RailPoint {
   x: number;
   z: number;
+  y: number;
   /** Unit vector away from the road. */
   ox: number;
   oz: number;
@@ -52,7 +54,7 @@ export function railEdges(circuit: RoutePoint[]): RailPoint[][] {
   return [-1, 1].map((side) =>
     circuit.map((p) => {
       const d = side * (p.halfWidth + RAIL_OFFSET);
-      return { x: p.x - p.tz * d, z: p.z + p.tx * d, ox: -p.tz * side, oz: p.tx * side };
+      return { x: p.x - p.tz * d, z: p.z + p.tx * d, y: p.y ?? 0, ox: -p.tz * side, oz: p.tx * side };
     }),
   );
 }

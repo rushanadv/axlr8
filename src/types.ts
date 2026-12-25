@@ -93,9 +93,36 @@ export interface CityPolygon {
   name?: string;
 }
 
+/** Heights on a square grid, row by row from the north-west corner: base64 of 16-bit decimetres. */
+export interface HeightGrid {
+  x0: number;
+  z0: number;
+  cell: number;
+  cols: number;
+  rows: number;
+  heights: string;
+}
+
+/** Something the lap passes under. Distances are metres along the lap. */
+export type Structure =
+  | { kind: 'tunnel'; from: number; to: number }
+  | { kind: 'shed'; from: number; to: number }
+  | { kind: 'bridge'; at: number };
+
+/** Only mountain tracks have this; everywhere else the ground is flat. */
+export interface MountainData {
+  near: HeightGrid;
+  far: HeightGrid;
+  /** Mt Fuji and where its summit is, 28 km away. */
+  fuji: HeightGrid & { x: number; z: number };
+  structures: Structure[];
+}
+
 export interface RoutePoint {
   x: number;
   z: number;
+  /** Height of the road (m); missing on flat tracks. */
+  y?: number;
   /** Cumulative arc length in metres from start line. */
   s: number;
   /** Unit tangent along anticlockwise racing direction. */
@@ -115,6 +142,7 @@ export interface CheckpointDef {
   index: number;
   x: number;
   z: number;
+  y?: number;
   /** Tangent direction (forward through gate). */
   tx: number;
   tz: number;
@@ -173,6 +201,7 @@ export interface CityData {
   barriers: CityBarrier[];
   streets: StreetLabel[];
   details: StreetDetails;
+  mountain?: MountainData;
   /** Stats embedded by build-city.mjs for verification & diagnostics. */
   stats: {
     buildingCount: number;
@@ -215,6 +244,9 @@ export interface CarState {
   wheelSlip: number[];  // how far past its grip each tyre is: 1 = at the limit
   wheelLift: number[];  // height above its resting place (m)
   heave: number;        // body height above its resting place (m)
+  slopeX: number;       // rise of the road per metre toward +x
+  slopeZ: number;       // and toward +z
+  along: number;        // metres along the lap (mountain tracks only)
   surface: number;      // roughest surface under the car (see car/surface.ts)
   gear: number;        // 1..6 (or -1 reverse)
   rpm: number;         // 0..1 normalised within gear band

@@ -395,6 +395,7 @@ export function drawIntroMapOverlay(
   data: CityData,
   progress: number,
   title: string,
+  country: string,
 ): void {
   const rect = canvas.getBoundingClientRect();
   const w = Math.max(320, Math.round(rect.width || window.innerWidth));
@@ -659,7 +660,7 @@ export function drawIntroMapOverlay(
     ctx.font = '700 13px "Oxanium", ui-sans-serif, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(`${title}, Singapore`, pad + 24, pad + 21);
+    ctx.fillText(`${title}, ${country}`, pad + 24, pad + 21);
 
     ctx.fillStyle = '#475569';
     ctx.font = '600 10.5px "Oxanium", ui-sans-serif, sans-serif';

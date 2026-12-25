@@ -2,18 +2,14 @@ import { MusicPlayer } from './music/player';
 import './style.css';
 import { loadOptions, saveOptions } from './options';
 import * as THREE from 'three';
-import earcut from 'earcut';
 import type { CarInput, CarState, CityData, QualityTier } from './types';
-import { buildCityMeshes } from './world/cityMesh';
-import { buildLandmarks } from './world/landmarks';
-import { buildProps } from './world/props';
+import { buildCity } from './world/city';
 import { buildSkyAndEnv } from './world/skyAndEnv';
-import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, buildVegetation, createLeafAtlas } from './world/vegetation';
-import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, patchDaylight } from './world/atmosphere';
+import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, createLeafAtlas } from './world/vegetation';
+import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, sunUniforms } from './world/atmosphere';
 import { createCarModel, type CarModelHandle } from './car/carModel';
 import { railBarriers } from './game/circuit';
 import { buildRails } from './world/rails';
-import { buildStreet } from './world/street';
 import { SpatialGrid } from './car/spatialGrid';
 import { buildRacingLine } from './game/racingLine';
 import { CAR_SPECS } from './car/specs';
@@ -54,94 +50,18 @@ declare global {
   }
 }
 
-/**
- * Paved ground plane covering the city land bounds EXCEPT the real water polygons,
- * preventing any gap underneath buildings/parks while leaving bay water unobstructed.
- */
-function buildLandBaseMesh(data: CityData): THREE.Mesh {
-  const { minX, maxX, minZ, maxZ } = data.bounds;
-  const pad = 4600; // runs out into the haze, so the land never shows an edge
-  const outer = [
-    minX - pad, minZ - pad,
-    maxX + pad, minZ - pad,
-    maxX + pad, maxZ + pad,
-    minX - pad, maxZ + pad,
-  ];
-  const coords: number[] = [...outer];
-  const holeIndices: number[] = [];
-
-  for (const w of data.water) {
-    if (w.outer.length < 6) continue;
-    holeIndices.push(coords.length / 2);
-    for (let i = 0; i < w.outer.length; i += 2) {
-      coords.push(w.outer[i], w.outer[i + 1]);
-    }
+/** Height of the road averaged over a long stretch, so that a drone pass does not bob with every rise. */
+function flightHeight(data: CityData, f: number): number {
+  const n = data.route.length;
+  const reach = Math.round(n * 0.06);
+  const at = f * n;
+  let sum = 0;
+  for (let k = -reach; k < reach; k++) {
+    const i = Math.floor(at) + k + n;
+    const a = data.route[i % n].y ?? 0;
+    sum += a + ((data.route[(i + 1) % n].y ?? 0) - a) * (at % 1);
   }
-
-  const tris = earcut(coords, holeIndices.length > 0 ? holeIndices : undefined, 2);
-  const pos = new Float32Array((coords.length / 2) * 3);
-  const norm = new Float32Array((coords.length / 2) * 3);
-  for (let i = 0; i < coords.length / 2; i++) {
-    pos[i * 3] = coords[i * 2];
-    pos[i * 3 + 1] = -0.09;
-    pos[i * 3 + 2] = coords[i * 2 + 1];
-    norm[i * 3 + 1] = 1;
-  }
-
-  const idx: number[] = [];
-  for (let i = 0; i < tris.length; i += 3) {
-    const a = tris[i];
-    const b = tris[i + 1];
-    const c = tris[i + 2];
-    const ax = coords[a * 2];
-    const az = coords[a * 2 + 1];
-    const bx = coords[b * 2];
-    const bz = coords[b * 2 + 1];
-    const cx = coords[c * 2];
-    const cz = coords[c * 2 + 1];
-    const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
-    if (crossY >= 0) idx.push(a, b, c);
-    else idx.push(a, c, b);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  geo.setIndex(idx);
-  geo.computeBoundingSphere();
-
-  const mat = new THREE.MeshStandardMaterial({ color: 0x8f887c, roughness: 0.92 });
-  patchDaylight(mat, (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>
-      float gA = texture2D(uNoise, vDayPos.xz * 0.0065).a;
-      float gB = texture2D(uNoise, vDayPos.xz * 0.12).b;
-      vec2 pave = vDayPos.xz / 1.8;
-      vec2 pw = fwidth(pave);
-      vec2 joint = smoothstep(vec2(0.48) - pw, vec2(0.495), abs(fract(pave) - 0.5)) * (1.0 - smoothstep(0.2, 0.6, max(pw.x, pw.y)));
-      diffuseColor.rgb *= 0.72 + 0.40 * gB;
-      diffuseColor.rgb *= 1.0 - 0.22 * max(joint.x, joint.y);
-      // Banded paving: darker strips every few metres, the odd slab replaced
-      vec2 bandAt = abs(fract(vDayPos.xz / 10.8) - 0.5);
-      vec2 bw = fwidth(vDayPos.xz / 10.8);
-      vec2 bands = smoothstep(vec2(0.42) - bw, vec2(0.42) + bw, bandAt) * (1.0 - smoothstep(0.1, 0.4, max(bw.x, bw.y)));
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.66, 0.60, 0.56), max(bands.x, bands.y) * 0.8);
-      diffuseColor.rgb *= 0.93 + 0.14 * fract(sin(dot(floor(pave + 0.5), vec2(12.99, 78.23))) * 43758.5);
-      vec3 lawn = mix(vec3(0.075, 0.135, 0.030), vec3(0.15, 0.185, 0.055), texture2D(uNoise, vDayPos.xz * 0.03).b);
-      lawn *= 0.6 + 0.8 * texture2D(uNoise, vDayPos.xz * 0.4).g;
-      diffuseColor.rgb = mix(diffuseColor.rgb, lawn, smoothstep(0.46, 0.47, gA));
-      // Beyond the mapped square: tree cover and plots
-      float away = smoothstep(-40.0, 70.0, max(max(${minX.toFixed(1)} - vDayPos.x, vDayPos.x - ${maxX.toFixed(1)}), max(${minZ.toFixed(1)} - vDayPos.z, vDayPos.z - ${maxZ.toFixed(1)})));
-      vec3 far = mix(vec3(0.055, 0.095, 0.030), vec3(0.23, 0.22, 0.19), smoothstep(0.45, 0.62, texture2D(uNoise, vDayPos.xz * 0.0045).b));
-      diffuseColor.rgb = mix(diffuseColor.rgb, far, away);`,
-    );
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'landBaseSlab';
-  mesh.matrixAutoUpdate = false;
-  mesh.updateMatrix();
-  return mesh;
+  return sum / (2 * reach);
 }
 
 function getTitleFlyoverPose(
@@ -163,13 +83,13 @@ function getTitleFlyoverPose(
     return {
       position: [
         carState.x + Math.sin(ang) * dist,
-        h,
+        carState.y + h,
         carState.z + Math.cos(ang) * dist,
       ],
       // Aimed low so the car sits above the car picker
       lookAt: [
         carState.x - Math.sin(carState.yaw) * ahead,
-        2.1 - (dist + ahead) * 0.18,
+        carState.y + 2.1 - (dist + ahead) * 0.18,
         carState.z - Math.cos(carState.yaw) * ahead,
       ],
       fov: 54,
@@ -182,13 +102,13 @@ function getTitleFlyoverPose(
       const i = (f * data.route.length + data.route.length) % data.route.length;
       const a = data.route[Math.floor(i)];
       const b = data.route[(Math.floor(i) + 1) % data.route.length];
-      return [a.x + (b.x - a.x) * (i % 1), a.z + (b.z - a.z) * (i % 1)];
+      return [a.x + (b.x - a.x) * (i % 1), a.z + (b.z - a.z) * (i % 1), a.y ?? 0];
     };
     const f = (pass ? 0.52 : 0.02) + k * 0.1;
     const [x, z] = at(f);
-    const [lx, lz] = at(f + 0.09);
-    const h = pass ? 62 - k * 24 : 26 + k * 34;
-    return { position: [x, h, z], lookAt: [lx, 6, lz], fov: 58 };
+    const [lx, lz, ly] = at(f + 0.09);
+    const h = (pass ? 62 - k * 24 : 26 + k * 34) + flightHeight(data, f);
+    return { position: [x, h, z], lookAt: [lx, 6 + ly, lz], fov: 58 };
   } else if (cycle < 18) {
     // Sweeping waterfront glide from bay center toward Marina Bay Sands + ArtScience
     const k = (cycle - 9) / 9;
@@ -217,6 +137,14 @@ function getTitleFlyoverPose(
       fov: 56,
     };
   }
+}
+
+/** Stands the car on the road, tilted with it. */
+function setOnRoad(group: THREE.Object3D, s: CarState): void {
+  const sin = Math.sin(s.yaw);
+  const cos = Math.cos(s.yaw);
+  group.position.set(s.x, s.y, s.z);
+  group.rotation.set(Math.atan(-s.slopeX * sin - s.slopeZ * cos), s.yaw, Math.atan(s.slopeX * cos - s.slopeZ * sin), 'YXZ');
 }
 
 function readStored(key: string): string | null {
@@ -262,38 +190,35 @@ async function boot(): Promise<void> {
   camera.position.set(0, 650, 900);
 
   const skyEnv = buildSkyAndEnv(scene, renderer);
+  const skyLight = scene.environmentIntensity;
   const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
   sun.position.copy(SUN_DIR);
   scene.add(sun);
 
-  const cityMeshes = buildCityMeshes(data);
-  const landBase = buildLandBaseMesh(data);
   const leafAtlas = createLeafAtlas();
   camera.layers.enable(LAYER_MAIN_ONLY);
-  const landmarks = buildLandmarks(data.landmarks);
-  const props = buildProps(data);
-  const street = buildStreet(data, cityMeshes.fronts, props.lamps, track.banner);
-  const vegetation = buildVegetation(data, leafAtlas, street.keepOut, track.palms);
+  const place = data.mountain
+    ? (await import('./world/mountain')).buildMountain(data, leafAtlas, renderer)
+    : buildCity(data, leafAtlas, track);
+  if (place.viewDistance) camera.far = place.viewDistance;
   const rails = buildRails(data);
-  scene.add(cityMeshes.group, landBase, vegetation.group, landmarks.group, props.group, street.group, rails.group);
+  scene.add(place.group, rails.group);
 
-  const reflection = new PlanarReflection(renderer, { planeY: 0, scale: 0.5, maxDimension: 960 });
+  // The height data asks for its source to be shown as well
+  if (data.mountain) document.getElementById('osm-credit')!.textContent = '© OpenStreetMap contributors, heights: GSI Japan';
+  const reflection = new PlanarReflection(renderer, { planeY: data.mountain ? data.waterY : 0, scale: 0.5, maxDimension: 960 });
   reflection.mirrorCamera.layers.enable(LAYER_SECONDARY_VIEWS);
   reflection.setEnabled(quality === 'high');
-  // Flat ground at y <= 0 would block the mirrored camera's view up at the skyline
-  for (const name of ['parks', 'routeCurbsAndDecks']) {
-    const obj = cityMeshes.group.getObjectByName(name);
-    if (obj) reflection.addHidden(obj);
-  }
-  reflection.addHidden(landBase, street.group);
+  reflection.addHidden(...place.notReflected);
 
-  const road = buildRoadSystem(data, reflection);
+  const road = buildRoadSystem(data, reflection, place.ground);
   const bayWater = buildBayWater(data, reflection);
   scene.add(road.group, bayWater.group);
 
   let probeTick = false;
   const sunShadows = new SunShadows(renderer, leafAtlas);
-  sunShadows.bakeCity(scene);
+  sunShadows.bakeCity(scene, place.shadowArea);
+  place.afterShadows?.();
 
   const smoke = new TyreSmoke();
   smoke.setAmount(quality === 'high' ? 1 : 0.5);
@@ -302,7 +227,7 @@ async function boot(): Promise<void> {
   const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion);
 
   // Phase 2+ Car, spatial grid, physics, chase camera
-  const spatialGrid = new SpatialGrid(data.buildings, [...data.barriers, ...railBarriers(data)]);
+  const spatialGrid = new SpatialGrid([...data.buildings, ...(place.walls ?? [])], [...data.barriers, ...railBarriers(data)]);
   const carPhysics = new CarPhysics(data, spatialGrid);
   const racingLine = buildRacingLine(data.route);
   let car = CAR_SPECS.find((c) => c.id === (params.get('car') ?? readStored('axlr8.car'))) ?? CAR_SPECS[0];
@@ -313,12 +238,12 @@ async function boot(): Promise<void> {
   let titleStart = 0; // the title flyover opens on the car, and returns to it when you pick another
   const chaseCamera = new ChaseCamera(camera, spatialGrid);
   chaseCamera.setReducedMotion(reducedMotion);
+  if (place.ground) chaseCamera.setGround(place.ground);
 
   {
     scene.add(carModel.group);
     const s = carPhysics.getState();
-    carModel.group.position.set(s.x, s.y, s.z);
-    carModel.group.rotation.y = s.yaw;
+    setOnRoad(carModel.group, s);
     chaseCamera.snapToState(s);
   }
 
@@ -515,7 +440,7 @@ async function boot(): Promise<void> {
 
   let pausedFor = 0;
   let pausedTurn = 0.72;
-  const posts = [...vegetation.trunks, ...props.lamps, ...vegetation.shrubs.map((s) => ({ ...s, low: true }))];
+  const posts = place.posts;
   /** Seconds until the lap goes on, while the camera gets back behind the car. */
   let resumeIn = 0;
 
@@ -863,7 +788,7 @@ async function boot(): Promise<void> {
         fps: Number(fpsAvg.toFixed(1)),
         drawCalls: totalCalls,
         triangles: totalTris,
-        chunks: cityMeshes.chunkCount,
+        chunks: place.chunkCount,
         geometries: renderer.info.memory.geometries,
         textures: renderer.info.memory.textures,
         car: s
@@ -1011,8 +936,9 @@ async function boot(): Promise<void> {
     const interpState = carPhysics ? carPhysics.getInterpolatedState() : null;
 
     if (carModel && interpState) {
-      carModel.group.position.set(interpState.x, interpState.y, interpState.z);
-      carModel.group.rotation.y = interpState.yaw;
+      setOnRoad(carModel.group, interpState);
+      sunUniforms.uShelter.value = place.shelter?.(interpState.along) ?? 1;
+      scene.environmentIntensity = skyLight * sunUniforms.uShelter.value;
       carModel.update(interpState, dt);
     }
 
@@ -1042,9 +968,7 @@ async function boot(): Promise<void> {
     // Update animated world systems
     skyEnv.skyMesh.position.copy(camera.position);
     skyEnv.skyMesh.updateMatrix();
-    vegetation.update(elapsed, camera.position, quality === 'high');
-    street.update(camera.position);
-    landmarks.update(elapsed);
+    place.update(elapsed, camera, quality === 'high');
     checkpoints?.update(elapsed);
 
     if (interpState) {
@@ -1069,11 +993,11 @@ async function boot(): Promise<void> {
     camera.updateMatrixWorld();
     if (interpState) smoke.update(interpState, carModel.wheels, mode === 'paused' ? 0 : dt, camera);
     const focusCar = interpState && camera.position.distanceTo(carPosVec) < 60;
-    sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.z : camera.position.z, camera);
+    sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.y : (place.ground?.(camera.position.x, camera.position.z) ?? 0), focusCar ? carPosVec.z : camera.position.z, camera);
     // One cube face every other frame: car paint is curved enough to hide the lag
     probeTick = !probeTick;
     if (quality === 'high' && focusCar && probeTick) carModel.renderReflections(scene);
-    reflection.render(scene, camera);
+    if (place.showsWater?.(camera) ?? true) reflection.render(scene, camera);
     postFx.render(dt);
     totalCalls = renderer.info.render.calls;
     totalTris = renderer.info.render.triangles;
@@ -1093,14 +1017,10 @@ async function boot(): Promise<void> {
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
     motionMedia.removeEventListener('change', onMotionChange);
-    cityMeshes.dispose();
-    landmarks?.dispose();
-    props?.dispose();
+    place.dispose();
     skyEnv.dispose();
     road.dispose();
     bayWater?.dispose();
-    vegetation.dispose();
-    street.dispose();
     rails.dispose();
     leafAtlas.dispose();
     sunShadows.dispose();

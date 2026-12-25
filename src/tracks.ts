@@ -4,6 +4,7 @@ export interface TrackInfo {
   name: string;
   /** Map data file in public/. */
   file: string;
+  country: string;
   /** Lap length in km, as built from the map. */
   km: number;
   /** One line on what the lap is like. */
@@ -20,6 +21,7 @@ export const TRACKS: readonly TrackInfo[] = [
   {
     id: 'marina-bay',
     name: 'Marina Bay',
+    country: 'Singapore',
     file: 'city.json',
     km: 3.7,
     blurb: 'Two bridges and long waterfront straights.',
@@ -30,11 +32,23 @@ export const TRACKS: readonly TrackInfo[] = [
   {
     id: 'orchard',
     name: 'Orchard Road',
+    country: 'Singapore',
     file: 'orchard.json',
     km: 3.6,
     blurb: 'Flat out between the malls, tight on the way back.',
     about: 'Flat out down the shopping street under the rain trees. Penang Road and Somerset Road bring you back through the bends.',
     banner: 'ORCHARD ROAD',
+    palms: 0,
+  },
+  {
+    id: 'hakone',
+    name: 'Hakone',
+    country: 'Japan',
+    file: 'hakone.json',
+    km: 5.2,
+    blurb: 'A mountain lap: hairpins, a tunnel and a long climb from the lake.',
+    about: 'Down through the forest from the hot springs to Lake Ashi, then all the way back up. Hairpins, a tunnel, and Mt Fuji over the far ridge.',
+    banner: 'HAKONE',
     palms: 0,
   },
 ];

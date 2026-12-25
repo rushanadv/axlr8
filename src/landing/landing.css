@@ -1,7 +1,7 @@
 @import "@fontsource-variable/overpass/wght.css";
 @import "@fontsource/oxanium/700.css";
 
-/* Colours of a Singapore road: direction-sign green, road-marking yellow, asphalt, hazy sky. */
+/* Colours of the road: direction-sign green, road-marking yellow, asphalt, hazy sky. */
 :root {
   --sign: #006b3f;
   --sign-deep: #00492b;
@@ -73,7 +73,7 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
     repeating-linear-gradient(-60deg, transparent 0 15px, #a4adb0 15px 18px);
   filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.35));
 }
-.signs { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(8px, 1.2vw, 18px); max-width: 620px; }
+.signs { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.2vw, 18px); max-width: 940px; }
 .sign { position: relative; cursor: pointer; }
 .sign input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
 .sign span {
@@ -156,7 +156,7 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
 .lede { display: grid; gap: 14px; max-width: 62ch; margin-bottom: clamp(36px, 5vw, 72px); }
 /* --u is the size of one metre of road */
 .sheet {
-  --u: calc((100vw - 2 * var(--edge) - 60px) / 2650);
+  --u: calc((100vw - 2 * var(--edge) - 60px) / 3095);
   display: grid;
   grid-template-columns: auto auto;
   justify-content: space-between;
@@ -165,7 +165,7 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
   max-width: 1560px;
   margin-inline: auto;
 }
-@media (min-width: 1700px) { .sheet { --u: 0.57px; } }
+@media (min-width: 1700px) { .sheet { --u: 0.49px; } }
 .circuit { width: fit-content; }
 .circuit svg { display: block; overflow: visible; width: calc(var(--w) * var(--u)); height: calc(var(--h) * var(--u)); }
 .road { fill: none; stroke: var(--asphalt); stroke-width: 46; stroke-linejoin: round; }
@@ -221,6 +221,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-i
 
 @media (max-width: 860px) {
   .signs { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sign:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .sign span { min-height: 0; gap: 4px; padding: 15px 14px 10px; }
   .sign input:checked + span::after { display: none; }
   .sign input:checked + span { box-shadow: inset 0 0 0 4px var(--sign), inset 0 0 0 7px var(--mark), 0 8px 18px rgb(0 0 0 / 0.28); }

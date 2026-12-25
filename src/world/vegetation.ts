@@ -19,8 +19,8 @@ export interface VegetationHandle {
   dispose: () => void;
 }
 
-type Rand = () => number;
-function makeRand(seed: number): Rand {
+export type Rand = () => number;
+export function makeRand(seed: number): Rand {
   let s = seed >>> 0;
   return () => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
@@ -161,7 +161,7 @@ const LEAF_FRAG = /* glsl */ `
   }
 `;
 
-class CardBuilder {
+export class CardBuilder {
   pos: number[] = [];
   norm: number[] = [];
   uv: number[] = [];
@@ -204,7 +204,7 @@ class CardBuilder {
   }
 }
 
-function limb(points: THREE.Vector3[], r0: number, r1: number, sides: number, segments = 5): THREE.BufferGeometry {
+export function limb(points: THREE.Vector3[], r0: number, r1: number, sides: number, segments = 5): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(points);
   const g = new THREE.TubeGeometry(curve, segments, 1, sides, false);
   const p = g.attributes.position as THREE.BufferAttribute;
@@ -218,7 +218,7 @@ function limb(points: THREE.Vector3[], r0: number, r1: number, sides: number, se
   return g;
 }
 
-function mergeWood(parts: THREE.BufferGeometry[], tint: (y: number) => [number, number, number] = () => [1, 1, 1]): THREE.BufferGeometry {
+export function mergeWood(parts: THREE.BufferGeometry[], tint: (y: number) => [number, number, number] = () => [1, 1, 1]): THREE.BufferGeometry {
   const pos: number[] = [];
   const norm: number[] = [];
   const color: number[] = [];
@@ -250,7 +250,7 @@ interface TreeForm {
   clusters: number;
 }
 
-interface TreeGeo {
+export interface TreeGeo {
   wood: THREE.BufferGeometry;
   leaves: THREE.BufferGeometry;
   /** Same crown from fewer, larger cards, for trees in the distance and for shadows. */
@@ -261,7 +261,7 @@ interface TreeGeo {
 }
 
 /** Grows a broadleaf tree: limbs fork twice, and leaf masses gather where the twigs end. */
-function shadeTree(seed: number, form: TreeForm): TreeGeo {
+export function shadeTree(seed: number, form: TreeForm): TreeGeo {
   const rand = makeRand(seed);
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const lean = V((rand() - 0.5) * 0.7, 0, (rand() - 0.5) * 0.7);
@@ -376,7 +376,7 @@ function palmTree(seed: number): TreeGeo {
   return { wood: mergeWood(wood, bark), leaves: grow(22, 6), farLeaves: grow(14, 3), skylineLeaves: grow(11, 2), farWood: mergeWood(farWood, bark) };
 }
 
-function shrub(seed: number, tile: number): THREE.BufferGeometry {
+export function shrub(seed: number, tile: number): THREE.BufferGeometry {
   const rand = makeRand(seed);
   const cards = new CardBuilder();
   const core = new THREE.Vector3(0, -0.1, 0);
@@ -396,6 +396,25 @@ function shrub(seed: number, tile: number): THREE.BufferGeometry {
   return cards.build();
 }
 
+/** Rough bark with lichen, and moss where the rain runs. */
+export function barkMaterial(): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x75695a, roughness: 0.95, vertexColors: true });
+  patchDaylight(mat, (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      vec4 bark = texture2D(uNoise, vec2((vDayPos.x + vDayPos.z) * 1.6, vDayPos.y * 0.32));
+      diffuseColor.rgb *= 0.50 + 0.60 * bark.g + 0.35 * bark.b;
+      // Pale lichen in patches, and moss where the rain runs
+      vec4 patches = texture2D(uNoise, vec2(vDayPos.x + vDayPos.z, vDayPos.y) * 0.05);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.34, 0.29), smoothstep(0.55, 0.70, patches.b) * 0.55);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.13, 0.045), smoothstep(0.50, 0.75, patches.a) * 0.45);
+      diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 1.2, vObjPos.y);`,
+    );
+  });
+  return mat;
+}
+
 export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (x: number, z: number) => boolean, palmShare = 0): VegetationHandle {
   const group = new THREE.Group();
   group.name = 'vegetation';
@@ -409,20 +428,7 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
     fragmentShader: LEAF_FRAG,
     side: THREE.DoubleSide,
   });
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x75695a, roughness: 0.95, vertexColors: true });
-  patchDaylight(barkMat, (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>
-      vec4 bark = texture2D(uNoise, vec2((vDayPos.x + vDayPos.z) * 1.6, vDayPos.y * 0.32));
-      diffuseColor.rgb *= 0.50 + 0.60 * bark.g + 0.35 * bark.b;
-      // Pale lichen in patches, and moss where the rain runs
-      vec4 patches = texture2D(uNoise, vec2(vDayPos.x + vDayPos.z, vDayPos.y) * 0.05);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.34, 0.29), smoothstep(0.55, 0.70, patches.b) * 0.55);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.13, 0.045), smoothstep(0.50, 0.75, patches.a) * 0.45);
-      diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 1.2, vObjPos.y);`,
-    );
-  });
+  const barkMat = barkMaterial();
   disposables.push(leafMat, barkMat);
 
   const nearBuilding = (x: number, z: number, pad: number) =>

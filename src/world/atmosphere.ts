@@ -78,6 +78,10 @@ export const sunUniforms = {
   uCityShadowMat: { value: new THREE.Matrix4() },
   uNearShadow: { value: null as THREE.Texture | null },
   uNearShadowMat: { value: new THREE.Matrix4() },
+  /** Where the lap runs under cover, in metres: tunnel from and to, rock shed from and to. */
+  uCover: { value: new THREE.Vector4(-9, -9, -9, -9) },
+  /** Share of the sky's light where the car is. */
+  uShelter: { value: 1 },
 };
 
 /** Sky radiance, haze, sun shadows and a compact PBR sun+sky lighting model. */
@@ -219,6 +223,28 @@ export const DAYLIGHT_GLSL = /* glsl */ `
   }
 `;
 
+/** Light under the tunnel and the rock shed, for materials that know how far along the lap they are. */
+export const COVER_GLSL = /* glsl */ `
+  uniform vec4 uCover;
+  // Metres in from the nearer mouth of the tunnel (x) and of the shed (y); negative outside
+  vec2 underCover(float s) {
+    return min(vec2(s - uCover.x, s - uCover.z), vec2(uCover.y - s, uCover.w - s));
+  }
+  // Share of the sky's light that still gets in
+  float coverLight(float s) {
+    vec2 d = underCover(s);
+    return mix(1.0, 0.05, smoothstep(-3.0, 16.0, d.x)) * mix(1.0, 0.42, smoothstep(-2.0, 4.0, d.y));
+  }
+  // Lamps along both sides of the tunnel roof
+  vec3 tunnelLamps(float s, float aside, float below) {
+    float d = underCover(s).x;
+    if (d < 0.0) return vec3(0.0);
+    float along = (fract((s - uCover.x) / 9.0) - 0.5) * 9.0;
+    float r2 = along * along + aside * aside + below * below;
+    return vec3(1.0, 0.72, 0.40) * 26.0 / (6.0 + r2);
+  }
+`;
+
 /** Gives a three.js built-in material our sun shadows and haze. Safe to call once per material. */
 export function patchDaylight(
   mat: THREE.Material,
@@ -303,10 +329,14 @@ export class SunShadows {
   }
 
   /** Bake static shadows for the whole map (call once, after the world is built). */
-  bakeCity(scene: THREE.Scene): void {
+  bakeCity(scene: THREE.Scene, area?: { center: THREE.Vector3; across: number; up: number }): void {
     const cam = this.cityCam;
-    cam.position.copy(SUN_DIR).multiplyScalar(2600);
-    cam.lookAt(0, 0, 0);
+    const center = area?.center ?? new THREE.Vector3();
+    if (area) {
+      [cam.left, cam.right, cam.top, cam.bottom] = [-area.across, area.across, area.up, -area.up];
+    }
+    cam.position.copy(center).addScaledVector(SUN_DIR, 2600);
+    cam.lookAt(center);
     this.sync(cam, sunUniforms.uCityShadowMat.value);
     this.draw(scene, cam, this.cityRT, [[LAYER_CITY_CASTER, this.solid]]);
     this.draw(scene, cam, this.cityTreeRT, [
@@ -316,12 +346,13 @@ export class SunShadows {
   }
 
   /** Re-render the sharp map around the car, biased toward where the camera is looking. */
-  updateNear(scene: THREE.Scene, x: number, z: number, camera: THREE.Camera): void {
+  updateNear(scene: THREE.Scene, x: number, y: number, z: number, camera: THREE.Camera): void {
     const cam = this.nearCam;
     this.tmp.set(0, 0, -1).transformDirection(camera.matrixWorld);
     this.tmp.y = 0;
     if (this.tmp.lengthSq() > 1e-4) this.tmp.normalize().multiplyScalar(26);
     this.tmp.x += x;
+    this.tmp.y = y;
     this.tmp.z += z;
     cam.position.copy(this.tmp).addScaledVector(SUN_DIR, 200);
     cam.lookAt(this.tmp);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { railEdges, smoothCircuit, type RailPoint } from '../game/circuit';
 import { buildRacingLine } from '../game/racingLine';
 import type { CityData } from '../types';
-import { DAYLIGHT_GLSL, LAYER_NEAR_CASTER, patchDaylight, sunUniforms } from './atmosphere';
+import { COVER_GLSL, DAYLIGHT_GLSL, LAYER_NEAR_CASTER, patchDaylight, sunUniforms } from './atmosphere';
 import { LAYER_MAIN_ONLY } from './vegetation';
 
 export interface RailsHandle {
@@ -17,10 +17,10 @@ const THICK = 0.09;
 const CHUNK = 96; // points per mesh, so that the part of the lap out of view is skipped
 
 const GLASS_VERT = /* glsl */ `
-  attribute vec2 aRail; // metres along the lap, how hard to brake here (0..1)
+  attribute vec3 aRail; // metres along the lap, how hard to brake here (0..1), height above the road
   varying vec3 vWorldPos;
   varying vec3 vNormal;
-  varying vec2 vRail;
+  varying vec3 vRail;
   void main() {
     vWorldPos = position;
     vNormal = normal;
@@ -31,16 +31,17 @@ const GLASS_VERT = /* glsl */ `
 
 const GLASS_FRAG = /* glsl */ `
   ${DAYLIGHT_GLSL}
+  ${COVER_GLSL}
   uniform vec3 uCar;
   varying vec3 vWorldPos;
   varying vec3 vNormal;
-  varying vec2 vRail;
+  varying vec3 vRail;
 
   void main() {
     vec3 n = normalize(vNormal);
     vec3 v = normalize(cameraPosition - vWorldPos);
     if (!gl_FrontFacing) n = -n;
-    float h = (vWorldPos.y - ${FOOT.toFixed(2)}) / ${(TOP - FOOT).toFixed(2)};
+    float h = (vRail.z - ${FOOT.toFixed(2)}) / ${(TOP - FOOT).toFixed(2)};
     float s = vRail.x;
     float sFw = max(fwidth(s), 0.003);
 
@@ -52,7 +53,9 @@ const GLASS_FRAG = /* glsl */ `
     float fresnel = 0.05 + 0.5 * pow(1.0 - ndv, 3.0);
     vec3 sky = skyRadiance(normalize(reflect(-v, n) + vec3(0.0, 0.12, 0.0)));
     float sun = sunVisibility(vWorldPos, n);
-    vec3 light = skyIrradiance(n) + uSunColor * 0.10 * sun;
+    float open = coverLight(s);
+    vec3 light = skyIrradiance(n) * open + uSunColor * 0.10 * sun + tunnelLamps(s, 3.0, 4.5) * 0.12;
+    sky *= open;
 
     // Chevrons printed in the glass, pointing along the lap and turning red where the road asks for brakes
     float u = s + abs(h - 0.5) * 0.62;
@@ -130,8 +133,8 @@ export function buildRails(data: CityData): RailsHandle {
     edges.forEach((edge) => {
       const quad = (a: RailPoint, b: RailPoint, o0: number, y0: number, o1: number, y1: number, nx: number, ny: number, nz: number) => {
         const c = [
-          [a.x + a.ox * o0, y0, a.z + a.oz * o0], [b.x + b.ox * o0, y0, b.z + b.oz * o0],
-          [b.x + b.ox * o1, y1, b.z + b.oz * o1], [a.x + a.ox * o1, y1, a.z + a.oz * o1],
+          [a.x + a.ox * o0, a.y + y0, a.z + a.oz * o0], [b.x + b.ox * o0, b.y + y0, b.z + b.oz * o0],
+          [b.x + b.ox * o1, b.y + y1, b.z + b.oz * o1], [a.x + a.ox * o1, a.y + y1, a.z + a.oz * o1],
         ];
         // Wound so that the front of the face is the side its normal points to
         const ux = c[1][0] - c[0][0], uz = c[1][2] - c[0][2];
@@ -150,9 +153,9 @@ export function buildRails(data: CityData): RailsHandle {
         const h0 = asked(i);
         const h1 = asked((i + 1) % n);
         const corner = (e: RailPoint, y: number, s: number, hot: number) => {
-          gPos.push(e.x + e.ox * THICK * 0.5, y, e.z + e.oz * THICK * 0.5);
+          gPos.push(e.x + e.ox * THICK * 0.5, e.y + y, e.z + e.oz * THICK * 0.5);
           gNor.push(-e.ox, 0, -e.oz);
-          gRail.push(s, hot);
+          gRail.push(s, hot, y);
         };
         for (const [e, y, s, hot] of [[a, FOOT, s0, h0], [b, FOOT, s1, h1], [b, TOP, s1, h1], [a, FOOT, s0, h0], [b, TOP, s1, h1], [a, TOP, s0, h0]] as const) corner(e, y, s, hot);
 
@@ -174,7 +177,7 @@ export function buildRails(data: CityData): RailsHandle {
           const x = a.x + (b.x - a.x) * t + a.ox * (THICK + 0.02);
           const z = a.z + (b.z - a.z) * t + a.oz * (THICK + 0.02);
           const post = new THREE.BoxGeometry(0.06, TOP - FOOT, 0.05).toNonIndexed();
-          post.rotateY(Math.atan2(a.ox, a.oz)).translate(x, (TOP + FOOT) / 2, z);
+          post.rotateY(Math.atan2(a.ox, a.oz)).translate(x, a.y + (b.y - a.y) * t + (TOP + FOOT) / 2, z);
           mPos.push(...post.getAttribute('position').array);
           mNor.push(...post.getAttribute('normal').array);
           post.dispose();
@@ -185,7 +188,7 @@ export function buildRails(data: CityData): RailsHandle {
     const gg = new THREE.BufferGeometry();
     gg.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
     gg.setAttribute('normal', new THREE.Float32BufferAttribute(gNor, 3));
-    gg.setAttribute('aRail', new THREE.Float32BufferAttribute(gRail, 2));
+    gg.setAttribute('aRail', new THREE.Float32BufferAttribute(gRail, 3));
     const panels = new THREE.Mesh(gg, glass);
     panels.renderOrder = 4; // over the road paint, under tyre smoke
     panels.layers.set(LAYER_MAIN_ONLY);

@@ -230,7 +230,7 @@ export class Garage {
     const { innerWidth: w, innerHeight: h } = window;
     camera.setViewOffset(w, h, portrait ? 0 : -w * (h < 500 ? 0.13 : 0.09), portrait ? h * (blowing ? 0.11 : 0.06) : 0, w, h);
     camera.updateMatrixWorld();
-    this.shadows.updateNear(this.scene, 0, 0, camera);
+    this.shadows.updateNear(this.scene, 0, 0, 0, camera);
   }
 
   dispose(): void {

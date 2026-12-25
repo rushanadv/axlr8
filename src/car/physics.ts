@@ -2,6 +2,7 @@ import type { CarInput, CarState, CheckpointDef, CityData } from '../types';
 import { SpatialGrid, isInWater } from './spatialGrid';
 import { CAR_SPECS, type CarSpec } from './specs';
 import { ROAD, SURFACES, SurfaceMap } from './surface';
+import { RoadHeight } from '../game/roadHeight';
 
 export const FIXED_DT = 1 / 120;
 
@@ -68,6 +69,9 @@ function createInitialState(): CarState {
     wheelSlip: [0, 0, 0, 0],
     wheelLift: [0, 0, 0, 0],
     heave: 0,
+    slopeX: 0,
+    slopeZ: 0,
+    along: 0,
     surface: ROAD,
     gear: 1,
     rpm: 0.14,
@@ -103,6 +107,9 @@ function copyState(dst: CarState, src: CarState): void {
     dst.wheelLift[i] = src.wheelLift[i];
   }
   dst.heave = src.heave;
+  dst.slopeX = src.slopeX;
+  dst.slopeZ = src.slopeZ;
+  dst.along = src.along;
   dst.surface = src.surface;
   dst.gear = src.gear;
   dst.rpm = src.rpm;
@@ -158,6 +165,10 @@ export class CarPhysics {
   private rollVel = 0;
   private spool = 0;
   private readonly surfaces: SurfaceMap;
+  /** Null where the ground is flat. */
+  private readonly road: RoadHeight | null;
+  /** Vertical push from crests and dips (m/s^2). */
+  private roadPush = 0;
   private streetQueryCooldown = 0;
   private lastCheckpoint: CheckpointDef | null = null;
   private framePeakCollision = 0;
@@ -166,6 +177,7 @@ export class CarPhysics {
     this.cityData = cityData;
     this.grid = spatialGrid ?? new SpatialGrid(cityData.buildings, cityData.barriers);
     this.surfaces = new SurfaceMap(cityData);
+    this.road = cityData.mountain ? new RoadHeight(cityData) : null;
     this.prevState = createInitialState();
     this.currState = createInitialState();
     this.interpState = createInitialState();
@@ -212,6 +224,9 @@ export class CarPhysics {
       o.wheelLift[i] = lerp(p.wheelLift[i], c.wheelLift[i], alpha);
     }
     o.heave = lerp(p.heave, c.heave, alpha);
+    o.slopeX = lerp(p.slopeX, c.slopeX, alpha);
+    o.slopeZ = lerp(p.slopeZ, c.slopeZ, alpha);
+    o.along = c.along;
     o.surface = c.surface;
     o.gear = c.gear;
     o.rpm = lerp(p.rpm, c.rpm, alpha);
@@ -244,7 +259,25 @@ export class CarPhysics {
     this.gear = 1;
     while (this.gear < this.spec.gears.length && this.spec.gears[this.gear - 1] * 0.9 < speed) this.gear++;
     s.gear = this.gear;
+    this.settle(s);
     copyState(this.prevState, s);
+  }
+
+  /** Puts the car on the road's surface after it was moved by hand. */
+  private settle(s: CarState): void {
+    this.road?.forget();
+    this.roadPush = 0;
+    this.followRoad(s);
+  }
+
+  private followRoad(s: CarState): number {
+    if (!this.road) return 0;
+    const spot = this.road.at(s.x, s.z);
+    s.y = spot.y;
+    s.slopeX = spot.slopeX;
+    s.slopeZ = spot.slopeZ;
+    s.along = spot.s;
+    return spot.bend;
   }
 
   public setLastCheckpoint(cp: CheckpointDef): void {
@@ -258,7 +291,6 @@ export class CarPhysics {
 
     s.x = cp.x;
     s.z = cp.z;
-    s.y = 0;
     s.vx = 0;
     s.vz = 0;
     s.yaw = cp.yaw;
@@ -300,6 +332,7 @@ export class CarPhysics {
     this.accumulator = 0;
     this.framePeakCollision = 0;
     this.streetQueryCooldown = 0;
+    this.settle(s);
 
     copyState(this.prevState, s);
     copyState(this.interpState, s);
@@ -459,7 +492,7 @@ export class CarPhysics {
       load[l] += twist;
       load[l + 1] -= twist;
     }
-    let lift = -G;
+    let lift = -G - this.roadPush; // a crest drops away under the car, a dip pushes up into it
     let pitchPush = 0;
     let rollPush = 0;
     for (let i = 0; i < 4; i++) {
@@ -568,6 +601,8 @@ export class CarPhysics {
       s.wheelSpin[i] += (next * dt) / WHEEL_RADIUS;
       s.wheelLift[i] = ground[i] + (load[i] <= 0.01 ? -0.04 : 0);
     }
+    accelU -= G * (s.slopeX * fx + s.slopeZ * fz);
+    accelV -= G * (s.slopeX * rx + s.slopeZ * rz);
     accelU -= spec.drag * u * Math.abs(u) + (offRoadDrag + 0.12) * clamp(u / 2, -1, 1);
 
     // --- Body motion on the springs -----------------------------------------
@@ -657,6 +692,12 @@ export class CarPhysics {
       s.vz += nz * push + tz * scrape;
       s.angularVel = clamp(s.angularVel + (armN * push + armT * scrape) / YAW_INERTIA, -3.2, 3.2);
       hitIntensity = Math.max(hitIntensity, clamp(-vn / 24, 0.08, 1));
+    }
+
+    if (this.road) {
+      const bend = this.followRoad(s);
+      const along = s.vx * s.vx + s.vz * s.vz;
+      this.roadPush += (clamp(along * bend, -5.5, 5.5) - this.roadPush) * (1 - Math.exp(-14 * dt));
     }
 
     // Recompute final local telemetry

@@ -58,6 +58,11 @@ export class ChaseCamera {
   /** How far the car has pulled ahead of (+) or closed on (-) the camera, in metres. */
   private surge = 0;
   private lastSpeed = 0;
+  /** Slope under the car, eased so that the view does not nod at every change. */
+  private slopeX = 0;
+  private slopeZ = 0;
+  /** Height of the land, on tracks that have hills. */
+  private ground: ((x: number, z: number) => number) | null = null;
   private impactShake = 0;
   private lastAppliedPos = new THREE.Vector3();
   private lastAppliedLook = new THREE.Vector3();
@@ -79,6 +84,10 @@ export class ChaseCamera {
     this.grid = grid;
   }
 
+  public setGround(ground: (x: number, z: number) => number): void {
+    this.ground = ground;
+  }
+
   public setReducedMotion(flag: boolean): void {
     this.reducedMotion = flag;
   }
@@ -96,6 +105,8 @@ export class ChaseCamera {
     this.impactShake = 0;
     this.surge = 0;
     this.lastSpeed = state.speed;
+    this.slopeX = state.slopeX;
+    this.slopeZ = state.slopeZ;
     this.computeDesiredChase(state, this.camPos, this.camLook);
     this.curFov = this.computeTargetFov(state);
     this.applyWallPullback(state, this.camPos);
@@ -250,6 +261,10 @@ export class ChaseCamera {
     const surgeTarget = this.reducedMotion ? 0 : accel * 0.022;
     this.surge += (surgeTarget - this.surge) * (1 - Math.exp(-3.2 * safeDt));
 
+    const lean = 1 - Math.exp(-5 * safeDt);
+    this.slopeX += (state.slopeX - this.slopeX) * lean;
+    this.slopeZ += (state.slopeZ - this.slopeZ) * lean;
+
     // The pose is rebuilt from the car every frame: no positional lag, so it never trails off at speed
     this.computeDesiredChase(state, this.camPos, this.camLook);
     this.curFov = lerp(this.curFov, this.computeTargetFov(state), 1 - Math.exp(-2.5 * safeDt));
@@ -303,8 +318,9 @@ export class ChaseCamera {
     const fx = -Math.sin(this.chaseYaw);
     const fz = -Math.cos(this.chaseYaw);
     const dist = 5.75 + this.surge;
-    outPos.set(state.x - fx * dist, state.y + 1.92, state.z - fz * dist);
-    outLook.set(state.x + fx * 9, state.y + 0.98, state.z + fz * 9);
+    const grade = this.slopeX * fx + this.slopeZ * fz;
+    outPos.set(state.x - fx * dist, state.y + 1.92 - grade * dist, state.z - fz * dist);
+    outLook.set(state.x + fx * 9, state.y + 0.98 + grade * 9, state.z + fz * 9);
   }
 
   private applyWallPullback(state: CarState, pos: THREE.Vector3): void {
@@ -324,10 +340,11 @@ export class ChaseCamera {
         pos.z = state.z + dz * scale;
         // Raise slightly if squeezed close to a building facade so the car stays unobstructed
         const squeeze = clamp(1 - scale, 0, 1);
-        pos.y = Math.max(pos.y, 2.0 + squeeze * 1.45);
+        pos.y = Math.max(pos.y, state.y + 2.0 + squeeze * 1.45);
       }
     }
-    if (pos.y < 0.75) pos.y = 0.75;
+    const floor = this.ground ? Math.max(state.y - 6, this.ground(pos.x, pos.z)) : 0;
+    if (pos.y < floor + 0.75) pos.y = floor + 0.75;
   }
 
   private applyPose(pos: THREE.Vector3, look: THREE.Vector3, fov: number, roll: number): void {

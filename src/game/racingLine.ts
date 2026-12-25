@@ -56,7 +56,9 @@ export function buildRacingLine(route: RoutePoint[], lateralG = 1.15, brakeG = 0
   for (let k = 2 * n - 1; k >= 0; k--) {
     const i = k % n;
     const next = speed[(i + 1) % n];
-    speed[i] = Math.min(speed[i], Math.sqrt(next * next + 2 * brakeG * 9.81 * seg[i]));
+    // Going down a hill, some of the brakes' force only holds the car back against it
+    const grade = ((route[(i + 1) % n].y ?? 0) - (route[i].y ?? 0)) / Math.max(1, seg[i]);
+    speed[i] = Math.min(speed[i], Math.sqrt(next * next + 2 * (brakeG + grade) * 9.81 * seg[i]));
   }
   return { offset, x, z, speed };
 }

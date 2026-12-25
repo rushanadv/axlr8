@@ -55,7 +55,7 @@ for (const track of TRACKS) {
     let top = 0;
     let past = 0;
     const at: number[] = [];
-    while (t < 200 && prog < n) {
+    while (t < 400 && prog < n) {
       const s = p.getState();
       let b = 0;
       let bs = Infinity;
@@ -110,6 +110,8 @@ for (const track of TRACKS) {
     laps,
     // x east, y south, metres; every other sample is enough at this size
     points: route.filter((_, i) => i % 2 === 0).flatMap((p) => [Math.round(p.x), Math.round(p.z)]),
+    // Heights, where the lap has any: the landing page draws its climbs
+    ...(data.mountain ? { heights: route.filter((_, i) => i % 2 === 0).map((p) => Math.round(p.y!)) } : {}),
     times: passed.filter((_, i) => i % 2 === 0).map((t) => Math.round(t * 10) / 10),
     streets: streets.filter((s) => s.name && s.to - s.from > 5).map((s) => ({ name: s.name, at: Math.round((s.from + s.to) / 4), length: (s.to - s.from) * 8 })),
   };

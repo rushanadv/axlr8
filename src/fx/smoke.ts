@@ -69,9 +69,10 @@ function billowAtlas(): THREE.DataTexture {
 const VERT = /* glsl */ `
   attribute vec4 aPuff; // centre, width
   attribute vec4 aLook; // turn, seed, opacity, age 0..1
-  attribute float aDust;
+  attribute vec2 aDust; // dust or smoke, height of the road under it
   varying vec2 vUv;
   varying vec3 vWorld;
+  varying float vAbove;
   varying vec4 vLook;
   varying float vDust;
   varying float vSun;
@@ -85,11 +86,12 @@ const VERT = /* glsl */ `
     vec3 px = right * c + up * s;
     vec3 py = up * c - right * s;
     vWorld = aPuff.xyz + (px * position.x + py * position.y) * aPuff.w;
+    vAbove = vWorld.y - aDust.y;
     vFrame = mat3(px, py, normalize(cross(right, up)));
     float tile = floor(aLook.y * 4.0);
     vUv = (uv + vec2(mod(tile, 2.0), floor(tile / 2.0))) * 0.5;
     vLook = aLook;
-    vDust = aDust;
+    vDust = aDust.x;
     vWidth = aPuff.w;
     // Smoke drifting out of a building's shade lights up
     vSun = sunVisibility(aPuff.xyz + vec3(0.0, 0.3 * aPuff.w, 0.0), vec3(0.0));
@@ -99,8 +101,10 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   uniform sampler2D uBillow;
+  uniform float uShelter;
   varying vec2 vUv;
   varying vec3 vWorld;
+  varying float vAbove;
   varying vec4 vLook;
   varying float vDust;
   varying float vSun;
@@ -117,7 +121,7 @@ const FRAG = /* glsl */ `
     float body = t.r * t.r * (3.0 - 2.0 * t.r);
     float thick = smoothstep(0.0, 1.0, mix(t.r, body, 0.6) * 1.3 - n * (0.22 + 0.6 * age));
     float a = thick * vLook.z;
-    a *= smoothstep(0.0, 0.10 + 0.14 * vWidth, vWorld.y); // no hard line where it meets the road
+    a *= smoothstep(0.0, 0.10 + 0.14 * vWidth, vAbove); // no hard line where it meets the road
     if (a < 0.004) discard;
 
     vec3 bump = vec3((t.gb * 2.0 - 1.0) * 0.5, 0.0);
@@ -128,8 +132,8 @@ const FRAG = /* glsl */ `
     // Light soaks in, so the dark side never goes black, and thin edges glow against the sun
     float wrap = clamp((dot(nrm, uSunDir) + 0.8) / 1.8, 0.0, 1.0);
     float through = pow(max(dot(-v, uSunDir), 0.0), 5.0) * (1.0 - thick) * 0.7;
-    float deep = mix(1.0, 0.72, thick * (1.0 - smoothstep(0.0, 0.9 * vWidth, vWorld.y)));
-    vec3 col = albedo * (uSunColor * 0.3183 * vSun * (wrap * 0.8 + through) + skyIrradiance(nrm) * 0.95) * deep;
+    float deep = mix(1.0, 0.72, thick * (1.0 - smoothstep(0.0, 0.9 * vWidth, vAbove)));
+    vec3 col = albedo * (uSunColor * 0.3183 * vSun * (wrap * 0.8 + through) + skyIrradiance(nrm) * 0.95 * uShelter) * deep;
     gl_FragColor = vec4(aerial(col, vWorld), a);
   }
 `;
@@ -138,6 +142,8 @@ interface Puff {
   x: number;
   y: number;
   z: number;
+  /** Height of the road where it was made. */
+  floor: number;
   vx: number;
   vy: number;
   vz: number;
@@ -160,7 +166,7 @@ export class TyreSmoke {
   private readonly spare: Puff[] = [];
   private readonly puffAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
   private readonly lookAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
-  private readonly dustAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
+  private readonly dustAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 2), 2);
   private readonly heat = [0, 0, 0, 0];
   private readonly due = [0, 0, 0, 0];
   private readonly lastX = [NaN, NaN, NaN, NaN];
@@ -224,6 +230,7 @@ export class TyreSmoke {
       const w = wheels[i];
       const x = car.x + w.x * cos + w.z * sin;
       const z = car.z - w.x * sin + w.z * cos;
+      const floor = car.y + (x - car.x) * car.slopeX + (z - car.z) * car.slopeZ;
       const px = Math.hypot(x - this.lastX[i], z - this.lastZ[i]) < 6 ? this.lastX[i] : x;
       const pz = px === x ? z : this.lastZ[i];
       this.lastX[i] = x;
@@ -244,7 +251,8 @@ export class TyreSmoke {
         const throwOut = 0.3 + Math.random() * 1.1;
         this.add({
           x: px + (x - px) * f + (Math.random() - 0.5) * 0.22,
-          y: 0.1 + Math.random() * 0.12,
+          y: floor + 0.1 + Math.random() * 0.12,
+          floor,
           z: pz + (z - pz) * f + (Math.random() - 0.5) * 0.22,
           // The car's wake drags new smoke along behind it
           vx: car.vx * 0.26 + Math.cos(kick) * throwOut,
@@ -310,7 +318,7 @@ export class TyreSmoke {
       if (opacity < 0.006) continue;
       this.puffAttr.setXYZW(i, p.x, p.y + size * 0.26, p.z, size * 1.35);
       this.lookAttr.setXYZW(i, p.turn, p.seed, opacity, age);
-      this.dustAttr.setX(i, p.dust);
+      this.dustAttr.setXY(i, p.dust, p.floor);
       i++;
     }
     this.mesh.geometry.instanceCount = i;

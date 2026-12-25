@@ -500,7 +500,7 @@ export class HudController {
 
   setIntroProgress(progress: number): void {
     this.introCanvas.hidden = false;
-    drawIntroMapOverlay(this.introCanvas, this.cityData, progress, this.track.name);
+    drawIntroMapOverlay(this.introCanvas, this.cityData, progress, this.track.name, this.track.country);
   }
 
   setCountdown(step: number, goActive = false): void {

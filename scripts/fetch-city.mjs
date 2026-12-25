@@ -92,7 +92,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchFromEndpoint(endpoint, query, attemptTimeoutMs) {
+async function fetchFromEndpoint(endpoint, query, attemptTimeoutMs, atLeast) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
   try {
@@ -121,7 +121,7 @@ async function fetchFromEndpoint(endpoint, query, attemptTimeoutMs) {
     } catch {
       throw new Error(`Invalid JSON response (${text.slice(0, 120).replace(/\s+/g, ' ')})`);
     }
-    if (!Array.isArray(json.elements) || json.elements.length < 100) {
+    if (!Array.isArray(json.elements) || json.elements.length < atLeast) {
       throw new Error(`Unexpectedly small elements array (${json.elements?.length ?? 0})`);
     }
     if (json.remark && /timeout|out of memory|error/i.test(json.remark)) {
@@ -133,7 +133,7 @@ async function fetchFromEndpoint(endpoint, query, attemptTimeoutMs) {
   }
 }
 
-async function download(outFile, query) {
+async function download(outFile, query, atLeast = 100) {
   if (!FORCE && fs.existsSync(outFile)) {
     const stat = fs.statSync(outFile);
     if (stat.size > 10000) {
@@ -163,7 +163,7 @@ async function download(outFile, query) {
       console.log(`[fetch-city] Round ${round + 1}/${maxRounds} -> ${endpoint}`);
       try {
         const started = Date.now();
-        const data = await fetchFromEndpoint(endpoint, query, timeoutMs);
+        const data = await fetchFromEndpoint(endpoint, query, timeoutMs, atLeast);
         const elapsed = ((Date.now() - started) / 1000).toFixed(1);
         const payload = {
           ...data,
@@ -196,4 +196,5 @@ async function download(outFile, query) {
 }
 
 await download(OUT_FILE, buildQuery(FETCH_BBOX));
-await download(DETAILS_FILE, buildDetailsQuery(FETCH_BBOX));
+// Mountain roads have few signals or benches to map
+if (!TRACK.mountain) await download(DETAILS_FILE, buildDetailsQuery(FETCH_BBOX));

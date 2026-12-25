@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DAYLIGHT_GLSL, patchDaylight, sunUniforms } from '../world/atmosphere';
+import { COVER_GLSL, DAYLIGHT_GLSL, patchDaylight, sunUniforms } from '../world/atmosphere';
 import type { CityData, CityRoad, RoutePoint } from '../types';
 import type { PlanarReflection } from './planarReflection';
 import { CIRCUIT_DETAIL, smoothCircuit } from '../game/circuit';
@@ -15,6 +15,7 @@ const ROAD_VERT = /* glsl */ `
   attribute vec4 aRoadMeta; // x: isRoute (1/0), y: halfWidth (m), z: curvature (rad/m), w: isBridge (1/0)
 
   attribute vec3 aLine;     // racing line offset from centre (m), rubber laid down (0..1), marked half-width (m)
+                            // on side roads x is the order they are drawn in
 
   varying vec3 vWorldPos;
   varying vec2 vRoadUv;     // x: -1..1 across width, y: arc length s (m)
@@ -29,13 +30,15 @@ const ROAD_VERT = /* glsl */ `
     vLine = aLine;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
     // Streets overlap at junctions: draw them in a fixed order instead of letting them flicker
-    gl_Position.z -= position.y * 4.0e-4 * gl_Position.w;
+    gl_Position.z -= (aRoadMeta.x > 0.5 ? 0.035 : aLine.x) * 4.0e-4 * gl_Position.w;
   }
 `;
 
 const ROAD_FRAG = /* glsl */ `
   ${DAYLIGHT_GLSL}
+  ${COVER_GLSL}
   uniform float uRouteLength;
+  uniform float uCountry;   // 1 on mountain roads, which are marked and patched differently
   uniform vec3 uCarPos;
   uniform float uCarYaw;
 
@@ -81,7 +84,7 @@ const ROAD_FRAG = /* glsl */ `
     vec4 along = texture2D(uNoise, vec2(x * 0.11, s * 0.0035));   // stretched the way traffic runs
 
     // Asphalt: pale stones in dark binder, laid in lane-wide strips by the paver
-    float lane = vLine.z > 6.0 ? vLine.z / 3.0 : halfW; // three lanes each side of the middle
+    float lane = uCountry > 0.5 ? (isRoute > 0.5 ? 3.4 : halfW) : vLine.z > 6.0 ? vLine.z / 3.0 : halfW; // three lanes each side of the middle
     float strip = floor((x + halfW) / lane);
     vec3 albedo = mix(vec3(0.078, 0.078, 0.079), vec3(0.108, 0.105, 0.101), big.a * 0.65 + mid.b * 0.35);
     albedo *= 0.94 + 0.12 * hash12(vec2(strip, floor(s / 170.0)));
@@ -133,24 +136,33 @@ const ROAD_FRAG = /* glsl */ `
     albedo = mix(albedo, vec3(0.020, 0.020, 0.021), rubber);
     rough = mix(rough, 0.62, rubber);
 
+    // Red-brown high-grip bars through the hairpins of a mountain road, and on the way into them
+    if (uCountry > 0.5 && isRoute > 0.5) {
+      float bendy = smoothstep(0.014, 0.024, abs(vRoadMeta.z));
+      float bars = smoothstep(0.5 - sFw, 0.5 + sFw, abs(fract(s / 3.2) - 0.5) * 2.0);
+      float grip = bendy * mix(bars, 0.5, smoothstep(0.4, 1.2, sFw)) * (1.0 - smoothstep(lane * 2.0 - 0.25, lane * 2.0 - 0.2, ax));
+      albedo = mix(albedo, vec3(0.118, 0.066, 0.052) * (0.55 + 0.8 * stones), grip * (0.55 - 0.35 * rubber) * smoothstep(0.15, 0.4, stones * 0.6 + big.b * 0.4));
+    }
+
     // Paint
     vec3 paint = vec3(0.62, 0.61, 0.58);
     float mask = 0.0;
     if (isRoute > 0.5) {
-      // Singapore's double yellow kerb lines
-      float yellow = max(band(ax, halfW - 0.62, 0.05, xFw), band(ax, halfW - 0.84, 0.05, xFw));
+      // Singapore's double yellow kerb lines; in Japan a solid yellow line down the middle bans overtaking
+      float yellow = uCountry > 0.5 ? band(ax, 0.16, 0.06, xFw) : max(band(ax, halfW - 0.62, 0.05, xFw), band(ax, halfW - 0.84, 0.05, xFw));
       paint = mix(paint, vec3(0.60, 0.37, 0.035), yellow);
       mask = yellow;
       // 2.75 m lane dashes, 5.5 m gaps
       float dash = abs(fract(s / 8.25) - 0.5) * 8.25;
       dash = 1.0 - smoothstep(1.375 - sFw, 1.375 + sFw, dash);
       float lines = max(max(band(ax, lane, 0.06, xFw), band(ax, lane * 2.0, 0.06, xFw)), band(ax, 0.0, 0.06, xFw)) * dash;
+      if (uCountry > 0.5) lines = max(band(ax, lane, 0.055, xFw) * dash, band(ax, lane * 2.0, 0.075, xFw));
 
       // Straight-ahead arrows in the middle lanes
       vec2 a = vec2(ax - lane * 0.5, mod(s, 187.0) - 90.0);
       float shaft = band(a.x, 0.0, 0.085, xFw) * step(0.0, a.y) * step(a.y, 2.7);
       float head = step(2.6, a.y) * step(a.y, 4.5) * (1.0 - smoothstep(-xFw, xFw, abs(a.x) - 0.40 * (4.5 - a.y) / 1.9));
-      lines = max(lines, max(shaft, head));
+      if (uCountry < 0.5) lines = max(lines, max(shaft, head));
 
       float back = uRouteLength - s;
       if (back < 62.0 && back > 0.6) {
@@ -201,7 +213,7 @@ const ROAD_FRAG = /* glsl */ `
     float mh = hash12(mc);
     vec2 mp = vec2(x - (mh - 0.5) * halfW * 1.1, s - (mc.x + 0.2 + 0.6 * hash12(mc + 5.0)) * 53.0);
     float ml = length(mp);
-    if (ml < 0.6 && mh > 0.3 && isBridge < 0.5) {
+    if (ml < 0.6 && mh > 0.3 && isBridge < 0.5 && uCountry < 0.5) {
       float px = max(xFw, sFw);
       float lid = 1.0 - smoothstep(0.31, 0.31 + px, ml);
       vec2 stud = abs(fract(mp / 0.055) - 0.5);
@@ -231,11 +243,13 @@ const ROAD_FRAG = /* glsl */ `
       vec2 o = max(q - vec2(0.80, 2.02), 0.0);
       ao *= 1.0 - 0.86 * exp(-dot(o, o) * 9.0);
     }
-    vec3 col = daylight(albedo, n, v, rough, 0.04, vis, ao);
+    float open = isRoute > 0.5 ? coverLight(s) : 1.0;
+    vec3 col = daylight(albedo, n, v, rough, 0.04, vis, ao * open);
+    if (open < 0.9) col += albedo * ao * 1.7 * tunnelLamps(s, ax - 5.0, 6.0);
 
     // Dry tarmac still picks up the sky at a low angle, more so where it is polished
     float graze = pow(1.0 - max(v.y, 0.0), 6.0);
-    col = mix(col, skyRadiance(normalize(vec3(-v.x, max(v.y, 0.04) + 0.10, -v.z))), graze * (0.14 + 0.10 * track + 0.14 * rubber) * ao);
+    col = mix(col, skyRadiance(normalize(vec3(-v.x, max(v.y, 0.04) + 0.10, -v.z))), graze * (0.14 + 0.10 * track + 0.14 * rubber) * ao * open);
 
     gl_FragColor = vec4(min(max(aerial(col, vWorldPos), 0.0), vec3(20.0)), 1.0);
     #include <tonemapping_fragment>
@@ -290,7 +304,7 @@ function buildRouteGeometry(route: RoutePoint[], routeLength: number, y: number)
     for (let c = 0; c <= COLUMNS; c++) {
       const across = (c / COLUMNS) * 2 - 1;
       // Right vector matching src/types.ts: forward (tx, tz) -> right (-tz, tx).
-      positions.push(pt.x - pt.tz * hw * across, y, pt.z + pt.tx * hw * across);
+      positions.push(pt.x - pt.tz * hw * across, y + (pt.y ?? 0), pt.z + pt.tx * hw * across);
       normals.push(0, 1, 0);
       uvs.push(across, s);
       meta.push(1, hw, pt.curvature, pt.bridge ? 1 : 0);
@@ -392,11 +406,12 @@ function buildBridgeSkirtGeometry(route: RoutePoint[], topY: number, bottomY: nu
 }
 
 /** Merge all secondary drivable (non-route, non-elevated) road polylines into one draw call. */
-function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number): THREE.BufferGeometry | null {
+function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number, ground?: (x: number, z: number) => number): THREE.BufferGeometry | null {
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
   const meta: number[] = [];
+  const order: number[] = [];
   const indices: number[] = [];
 
   for (const [index, road] of roads.entries()) {
@@ -467,8 +482,10 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number): THREE.Bu
       }
 
       const off = hw * miter;
-      positions.push(x - rx * off, y, z - rz * off);
-      positions.push(x + rx * off, y, z + rz * off);
+      const h = y + (ground ? ground(x, z) + 0.13 : 0);
+      positions.push(x - rx * off, h, z - rz * off);
+      positions.push(x + rx * off, h, z + rz * off);
+      order.push(y, 0, 0, y, 0, 0);
       normals.push(0, 1, 0, 0, 1, 0);
       uvs.push(-1, s, 1, s);
       meta.push(0, hw, 0, isBridge, 0, hw, 0, isBridge);
@@ -490,7 +507,7 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number): THREE.Bu
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('aRoadMeta', new THREE.Float32BufferAttribute(meta, 4));
-  geo.setAttribute('aLine', new THREE.Float32BufferAttribute(new Float32Array(positions.length), 3));
+  geo.setAttribute('aLine', new THREE.Float32BufferAttribute(order, 3));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
   return geo;
@@ -499,6 +516,7 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number): THREE.Bu
 export function buildRoadSystem(
   data: CityData,
   reflection: PlanarReflection,
+  ground?: (x: number, z: number) => number,
 ): RoadSystem {
   const group = new THREE.Group();
   group.name = 'RoadSystem';
@@ -508,6 +526,7 @@ export function buildRoadSystem(
     uRouteLength: { value: Math.max(data.routeLength, 1) },
     uCarPos: { value: new THREE.Vector3(0, -100, 0) },
     uCarYaw: { value: 0 },
+    uCountry: { value: data.mountain ? 1 : 0 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -553,7 +572,7 @@ export function buildRoadSystem(
   }
 
   const secondaryRoads = data.roads.filter((r) => r.drivable && !r.isRoute && !r.elevated);
-  const secondaryGeo = buildSecondaryRoadsGeometry(secondaryRoads, 0.01);
+  const secondaryGeo = buildSecondaryRoadsGeometry(secondaryRoads, 0.01, ground);
   if (secondaryGeo) {
     geos.push(secondaryGeo);
     const secMesh = new THREE.Mesh(secondaryGeo, material);
