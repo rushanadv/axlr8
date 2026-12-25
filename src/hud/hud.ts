@@ -4,8 +4,9 @@ import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
 import { PauseMenu } from './menu';
 import type { NowPlaying } from '../music/player';
 import type { Options } from '../options';
+import { Climb } from './climb';
 import { drawIntroMapOverlay, Minimap } from './minimap';
-import { Tachometer } from './tachometer';
+import { Dial } from './dial';
 import type { TrackInfo } from '../tracks';
 import { TouchControls } from './touch';
 import './hud.css';
@@ -34,6 +35,7 @@ export class HudController {
   private readonly cityData: CityData;
   private readonly callbacks: HudCallbacks;
   private readonly minimap: Minimap;
+  private readonly climb: Climb | null;
   private readonly touch: TouchControls;
 
   private readonly introCanvas: HTMLCanvasElement;
@@ -48,16 +50,13 @@ export class HudController {
   private readonly bestLineEl: HTMLDivElement;
   private readonly deltaToastEl: HTMLDivElement;
   private readonly streetEl: HTMLDivElement;
-  private readonly speedEl: HTMLSpanElement;
-  private readonly gearEl: HTMLSpanElement;
   private readonly driftBadgeEl: HTMLDivElement;
-  private readonly tach: Tachometer;
+  private readonly dial: Dial;
   private readonly hintsEl: HTMLDivElement;
 
   readonly menu: PauseMenu;
   private readonly musicEl = document.createElement('div');
   private units: Options['units'] = 'kmh';
-  private readonly unitEl: HTMLSpanElement;
   private bestMs: number | null = null;
   private shownCheckpoint = 1;
   private lastFlow: FlowSnapshot | null = null;
@@ -88,6 +87,7 @@ export class HudController {
     this.callbacks = callbacks;
 
     this.minimap = new Minimap(cityData);
+    this.climb = cityData.mountain ? new Climb(cityData) : null;
     this.touch = new TouchControls();
     if (this.touch.isTouchCapable()) {
       this.root.classList.add('hud-root-touch');
@@ -252,24 +252,8 @@ export class HudController {
     this.driftBadgeEl.className = 'hud-drift-badge';
     this.driftBadgeEl.textContent = 'DRIFT';
 
-    this.tach = new Tachometer();
-    const speedBlock = document.createElement('div');
-    speedBlock.className = 'hud-speed-block';
-    this.gearEl = document.createElement('span');
-    this.gearEl.className = 'hud-gear';
-    this.gearEl.textContent = '1';
-    this.speedEl = document.createElement('span');
-    this.speedEl.className = 'hud-speed-num';
-    this.speedEl.textContent = '0';
-    this.unitEl = document.createElement('span');
-    this.unitEl.className = 'hud-speed-unit';
-    this.unitEl.textContent = 'KM/H';
-    speedBlock.append(this.gearEl, this.speedEl, this.unitEl);
-    const dial = document.createElement('div');
-    dial.className = 'hud-dial';
-    dial.append(this.tach.element, speedBlock);
-
-    br.append(this.driftBadgeEl, dial);
+    this.dial = new Dial();
+    br.append(this.driftBadgeEl, this.dial.element);
 
     // Subtle keycap hints (auto-fades after 6 s or once player accelerates)
     this.hintsEl = document.createElement('div');
@@ -280,6 +264,7 @@ export class HudController {
       '<span><kbd>R</kbd>Reset</span>';
 
     this.racingEl.append(tl, tc, tr, this.minimap.element, br, this.hintsEl);
+    if (this.climb) this.racingEl.append(this.climb.element);
 
     // 5. Pause and options screen
     this.menu = new PauseMenu(track, music, {
@@ -476,7 +461,7 @@ export class HudController {
 
   setOptions(o: Options, motion: boolean): void {
     this.units = o.units;
-    this.unitEl.textContent = o.units === 'mph' ? 'MPH' : 'KM/H';
+    this.dial.setUnits(o.units);
     this.menu.setOptions(o, motion);
   }
 
@@ -574,14 +559,7 @@ export class HudController {
     }
 
     // Speed over the ground, gear and revs
-    this.tach.update(car.rpm);
-    const kmh = Math.max(0, this.speed(car.speedKmh));
-    this.speedEl.textContent = String(kmh);
-
-    const gearText = car.gear < 0 ? 'R' : String(Math.max(1, car.gear));
-    this.gearEl.textContent = gearText;
-    this.gearEl.classList.toggle('is-rev', car.gear < 0);
-
+    this.dial.update({ kmh: car.speedKmh, rev: car.rpm, gear: car.gear });
     this.driftBadgeEl.classList.toggle('is-active', car.drifting && car.speedKmh > 18);
 
 
@@ -601,6 +579,7 @@ export class HudController {
 
     // Update Canvas2D rotating minimap
     this.minimap.update(car, checkpoints, nextIndex, nowSec);
+    this.climb?.update(car);
   }
 
   showSplitToast(deltaMs: number | null, splitMs: number): void {
@@ -666,7 +645,7 @@ export class HudController {
 
   setCar(id: string): void {
     const spec = CAR_SPECS.find((c) => c.id === id);
-    if (spec) this.tach.setCar(spec);
+    if (spec) this.dial.setCar(spec);
     this.menu.setCar(id);
     for (const [key, btn] of this.carButtons) btn.setAttribute('aria-pressed', String(key === id));
   }
@@ -723,6 +702,7 @@ export class HudController {
       this.toastTimeout = null;
     }
     this.minimap.dispose();
+    this.dial.dispose();
     this.touch.dispose();
     this.introCanvas.remove();
     this.titleEl.remove();

@@ -458,8 +458,8 @@
   position: fixed;
   left: max(18px, env(safe-area-inset-left));
   bottom: max(18px, env(safe-area-inset-bottom));
-  width: 172px;
-  height: 172px;
+  width: 194px;
+  height: 194px;
   border-radius: 50%;
   pointer-events: none;
   filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
@@ -493,50 +493,24 @@
 }
 
 .hud-dial {
-  position: relative;
-  width: 210px;
-  height: 210px;
-}
-
-.hud-tach {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: 236px;
+  height: 236px;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.4));
 }
 
-.hud-speed-block {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+/* Height profile of a mountain lap, beside the minimap */
+.hud-climb {
+  position: fixed;
+  left: calc(max(18px, env(safe-area-inset-left)) + 206px);
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: 196px;
+  height: 74px;
+  pointer-events: none;
 }
 
-.hud-gear {
-  font-size: 1.15em;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--amber);
-}
-
-.hud-gear.is-rev {
-  color: var(--warn);
-}
-
-.hud-speed-num {
-  font-size: 3.1em;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.hud-speed-unit {
-  font-size: 0.68em;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  color: var(--ink-dim);
+.hud-root-touch .hud-climb {
+  display: none;
 }
 
 /* Auto-fading keycap hint strip (first 6s of lap) */
@@ -862,9 +836,8 @@
 }
 
 .hud-root-touch .hud-dial {
-  width: 122px;
-  height: 122px;
-  font-size: 9.5px;
+  width: 128px;
+  height: 128px;
 }
 
 .hud-root-touch .hud-btn-compact {
@@ -877,6 +850,10 @@
 }
 
 @media (max-width: 960px) {
+  .hud-climb {
+    display: none;
+  }
+
   .hud-tr .hud-btn-label {
     display: none;
   }
@@ -954,9 +931,8 @@
   }
 
   .hud-dial {
-    width: 150px;
-    height: 150px;
-    font-size: 11.5px;
+    width: 160px;
+    height: 160px;
   }
 
   .hud-hints {

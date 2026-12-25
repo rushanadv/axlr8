@@ -1,3 +1,4 @@
+import { HeightField } from '../game/heightField';
 import type { CarState, CheckpointDef, CityData, FlatRing, RoutePoint } from '../types';
 
 function traceRing(
@@ -30,6 +31,9 @@ function isReducedMotion(): boolean {
   }
 }
 
+/** How far below the middle the car sits, as a share of the map's height: most of what matters is in front. */
+const AHEAD = 0.2;
+
 export class Minimap {
   readonly element: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -38,7 +42,7 @@ export class Minimap {
   private readonly baseScale: number;
   private readonly originX: number;
   private readonly originZ: number;
-  private readonly worldPerCssPx = 4.6; // ~900m diameter visible on 196px minimap
+  private readonly worldPerCssPx = 3.3; // about 600 m across at full size
   private cssWidth = 176;
   private cssHeight = 176;
   private dpr = 1;
@@ -63,7 +67,7 @@ export class Minimap {
     const maxZ = data.bounds.maxZ + pad;
     const worldW = Math.max(100, maxX - minX);
     const worldH = Math.max(100, maxZ - minZ);
-    const maxPx = 1024;
+    const maxPx = 2048;
     this.baseScale = Math.min(maxPx / worldW, maxPx / worldH);
     this.originX = minX;
     this.originZ = minZ;
@@ -84,6 +88,8 @@ export class Minimap {
     const my = (z: number) => (z - this.originZ) * this.baseScale;
 
     bctx.clearRect(0, 0, this.baseCanvas.width, this.baseCanvas.height);
+
+    this.paintHills(bctx);
 
     // Subtle park silhouettes
     bctx.fillStyle = 'rgba(104, 140, 78, 0.55)';
@@ -111,7 +117,7 @@ export class Minimap {
     }
 
     // Subtle building footprints for unmistakable real-city shape
-    bctx.fillStyle = 'rgba(150, 152, 150, 0.32)';
+    bctx.fillStyle = 'rgba(196, 198, 194, 0.42)';
     for (const b of this.data.buildings) {
       if (b.minHeight > 4 || b.height < 6) continue;
       bctx.beginPath();
@@ -124,7 +130,7 @@ export class Minimap {
     bctx.lineJoin = 'round';
     for (const r of this.data.roads) {
       if (r.isRoute || r.elevated || r.points.length < 4) continue;
-      bctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      bctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
       bctx.lineWidth = Math.max(1, Math.min(3.5, r.width * this.baseScale * 0.72));
       bctx.beginPath();
       bctx.moveTo(mx(r.points[0]), my(r.points[1]));
@@ -172,6 +178,63 @@ export class Minimap {
       bctx.lineTo(mx(p0.x + rx * half), my(p0.z + rz * half));
       bctx.stroke();
     }
+  }
+
+  /** Hillsides lit from the north-west, as on a walking map. */
+  private paintHills(ctx: CanvasRenderingContext2D): void {
+    const grid = this.data.mountain?.near;
+    if (!grid) return;
+    const land = new HeightField(grid);
+    const { x0, z0, cell, cols, rows } = grid;
+    const tile = document.createElement('canvas');
+    tile.width = cols;
+    tile.height = rows;
+    const c = tile.getContext('2d')!;
+    const image = c.createImageData(cols, rows);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const [x, z] = [x0 + i * cell, z0 + j * cell];
+        const sx = land.at(x + cell, z) - land.at(x - cell, z);
+        const sz = land.at(x, z + cell) - land.at(x, z - cell);
+        const light = Math.max(0, Math.min(1, 0.5 + (sx + sz) * 0.045));
+        const high = Math.max(0, Math.min(1, land.at(x, z) / 260));
+        image.data.set([52 + 62 * light + 26 * high, 68 + 70 * light + 14 * high, 50 + 46 * light + 22 * high, 235], (j * cols + i) * 4);
+      }
+    }
+    c.putImageData(image, 0, 0);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(tile, (x0 - cell / 2 - this.originX) * this.baseScale, (z0 - cell / 2 - this.originZ) * this.baseScale, cols * cell * this.baseScale, rows * cell * this.baseScale);
+  }
+
+  /** The stretch of road from the car to the next checkpoint. */
+  private traceAhead(ctx: CanvasRenderingContext2D, target: CheckpointDef, scale: number): void {
+    const { route, routeLength } = this.data;
+    const n = route.length;
+    let near = 0;
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      const d = (route[i].x - this.smoothX) ** 2 + (route[i].z - this.smoothZ) ** 2;
+      if (d < best) {
+        best = d;
+        near = i;
+      }
+    }
+    const left = (((target.s - route[near].s) % routeLength) + routeLength) % routeLength;
+    // Past the checkpoint, or facing back along most of the lap: nothing useful to show
+    if (left > routeLength * 0.4) return;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let k = 1; k < n; k++) {
+      const p = route[(near + k) % n];
+      if ((((p.s - route[near].s) % routeLength) + routeLength) % routeLength > left) break;
+      ctx.lineTo((p.x - this.smoothX) * scale, (p.z - this.smoothZ) * scale);
+    }
+    ctx.lineTo((target.x - this.smoothX) * scale, (target.z - this.smoothZ) * scale);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffb020';
+    ctx.stroke();
   }
 
   resize(): void {
@@ -230,16 +293,9 @@ export class Minimap {
     ctx.fillStyle = 'rgba(38, 42, 44, 0.86)';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle concentric range ring
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.55, 0, Math.PI * 2);
-    ctx.stroke();
-
     // Rotate by +yaw so forward (-sin(yaw), -cos(yaw)) points straight UP (0, -1)
     ctx.save();
-    ctx.translate(cx, cy + h * 0.08);
+    ctx.translate(cx, cy + h * AHEAD);
     ctx.rotate(yaw);
 
     // Draw pre-rendered static world map
@@ -253,6 +309,9 @@ export class Minimap {
       this.baseCanvas.width * srcScale,
       this.baseCanvas.height * srcScale,
     );
+
+    const target = checkpoints.find((c) => c.index === nextIndex);
+    if (target) this.traceAhead(ctx, target, drawScale);
 
     // Draw checkpoints in rotated world coordinates
     let nextCp: CheckpointDef | null = null;
@@ -295,7 +354,7 @@ export class Minimap {
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
       const rx = (dx * cosY - dz * sinY) * drawScale;
-      const rz = (dx * sinY + dz * cosY) * drawScale;
+      const rz = (dx * sinY + dz * cosY) * drawScale + h * AHEAD;
       const dist = Math.hypot(rx, rz);
       if (dist > radius - 16) {
         const ang = Math.atan2(rz, rx);
@@ -319,19 +378,19 @@ export class Minimap {
     // Soft radial edge vignette inside minimap
     const vig = ctx.createRadialGradient(cx, cy, radius * 0.65, cx, cy, radius);
     vig.addColorStop(0, 'rgba(16, 18, 20, 0)');
-    vig.addColorStop(1, 'rgba(16, 18, 20, 0.65)');
+    vig.addColorStop(1, 'rgba(16, 18, 20, 0.42)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
     // Centered player wedge arrow pointing straight UP
     const px = cx;
-    const py = cy + h * 0.08;
+    const py = cy + h * AHEAD;
     ctx.save();
     ctx.translate(px, py);
-    // Soft halo
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    // Dark disc, so that the arrow stands out from the road under it
+    ctx.fillStyle = 'rgba(12, 14, 16, 0.85)';
     ctx.beginPath();
-    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
     ctx.fill();
 
     // Crisp arrow body
@@ -386,8 +445,8 @@ export class Minimap {
 
 /**
  * Draws the 2.0-second intro overlay:
- * Starts as a flat, crisp, plain top-down cartographic map of real Singapore OSM data
- * (Marina Bay water, parks, streets, building blocks, highlighted circuit loop, key labels),
+ * Starts as a flat, crisp, plain top-down map of the track's real OSM data
+ * (water, parks, streets, building blocks, highlighted circuit loop, key labels),
  * then zooms toward the start line and snaps cleanly into the 3D city.
  */
 export function drawIntroMapOverlay(
@@ -485,7 +544,7 @@ export function drawIntroMapOverlay(
     ctx.fill('evenodd');
   }
 
-  // Water polygons (Marina Bay + Singapore River + Marina Channel)
+  // Water polygons 
   ctx.fillStyle = waterColor;
   ctx.strokeStyle = waterShore;
   ctx.lineWidth = Math.max(0.8 / scale, 2.2);
