@@ -157,6 +157,59 @@ export class ChaseCamera {
     this.applyPose(this.tmpPos, this.tmpLook, fov, 0);
   }
 
+  private showcaseHeight = 1.35;
+
+  /**
+   * Where to look at the parked car from: an angle off its nose, positive on its right. `side` is where there is more
+   * room (+1 right, -1 left). Angles with a trunk, lamp post, hedge or wall in front of the car are passed over;
+   * when none is clear the camera goes up, to look over whatever is there.
+   */
+  public pickShowcase(state: CarState, side: number, posts: ReadonlyArray<{ x: number; z: number; low?: boolean }>): number {
+    const near = posts.filter((p) => Math.hypot(p.x - state.x, p.z - state.z) < 11);
+    let best = side * 0.72;
+    let least = Infinity;
+    for (const turn of [0.72, 0.5, 0.95, -0.72, -0.5, -0.95, 0.28, -0.28, 1.25, -1.25].map((a) => a * side)) {
+      const angle = state.yaw + Math.PI - turn;
+      let blocked = 0;
+      for (const p of near) {
+        const d = Math.max(1, Math.hypot(p.x - state.x, p.z - state.z));
+        const off = Math.abs(wrapAngle(Math.atan2(p.x - state.x, p.z - state.z) - angle));
+        // The camera drifts 0.22 to each side, and the car is about five metres long
+        blocked += Math.max(0, 0.22 + Math.atan(2.2 / d) - off) * (p.low ? 0.35 : 1);
+      }
+      const reach = 9.4;
+      const hit = this.grid?.raycastWalls(state.x, state.z, state.x + Math.sin(angle) * reach, state.z + Math.cos(angle) * reach, {
+        includeBarriers: false,
+        minBuildingHeight: 2.5,
+      });
+      if (hit && hit.t < 1) blocked += 1.5 * (1 - hit.t);
+      if (blocked < least - 0.02) {
+        least = blocked;
+        best = turn;
+      }
+    }
+    this.showcaseHeight = least > 0.12 ? 4.2 : 1.35;
+    return best;
+  }
+
+  /** The pause screen's view: swings round to the front of the car and drifts there. `t` is seconds since pausing. */
+  public setShowcase(state: CarState, turn: number, t: number): void {
+    const side = Math.sign(turn);
+    const portrait = this.camera.aspect < 1;
+    const settle = this.reducedMotion ? 1 : 1 - Math.pow(1 - clamp(t / 1.1, 0, 1), 4);
+    const drift = this.reducedMotion ? 0 : Math.sin(t * 0.16) * 0.22;
+    const yaw = state.yaw + Math.PI - turn - side * drift;
+    // From the chase position round the side of the car, never through it
+    const angle = lerpAngle(this.chaseYaw, this.chaseYaw + wrapAngle(yaw - this.chaseYaw - side * 0.001), settle);
+    const dist = lerp(5.75, portrait ? 13 : 9.4, settle);
+    this.tmpPos.set(state.x + Math.sin(angle) * dist, state.y + lerp(1.92, this.showcaseHeight, settle), state.z + Math.cos(angle) * dist);
+    this.applyWallPullback(state, this.tmpPos);
+    // Aimed below the car, which lifts it clear of the keyboard
+    this.tmpLook.set(state.x, state.y + lerp(0.98, portrait ? -1.6 : -0.75, settle), state.z);
+    this.mode = 'chase';
+    this.applyPose(this.tmpPos, this.tmpLook, lerp(this.curFov, 41, settle), 0);
+  }
+
   public beginBlendToChase(duration = 0.85): void {
     if (this.hasApplied) {
       this.blendFromPos.copy(this.lastAppliedPos);

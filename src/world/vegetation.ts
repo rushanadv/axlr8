@@ -11,6 +11,9 @@ export const LAYER_SECONDARY_VIEWS = 6;
 
 export interface VegetationHandle {
   group: THREE.Group;
+  /** Where the trunks and the shrubs stand. */
+  trunks: Array<{ x: number; z: number }>;
+  shrubs: Array<{ x: number; z: number }>;
   update: (time: number, eye: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -565,8 +568,11 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
   };
   updateLod(new THREE.Vector3(0, 1e4, 0)); // the one-off city shadow bake uses the light version
 
+  const spot = (m: THREE.Matrix4) => ({ x: m.elements[12], z: m.elements[14] });
   return {
     group,
+    trunks: trees.flat().map(spot),
+    shrubs: shrubs.flat().map(spot),
     update: (t, eye) => {
       uTime.value = t;
       updateLod(eye);
