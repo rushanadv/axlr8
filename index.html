@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/src/landing/landing.css" />
   </head>
   <body>
-    <a class="skip" href="#lap">Skip to the laps</a>
+    <a class="skip" href="#places">Skip to the map</a>
 
     <header class="hero" id="top">
       <div class="footage" id="footage" aria-hidden="true">
@@ -32,7 +32,6 @@
       <div class="bar">
         <p class="wordmark">axlr8</p>
         <nav aria-label="On this page">
-          <a href="#lap">The laps</a>
           <a href="#places">The map</a>
           <a href="#cars">The cars</a>
           <a href="#driving">How to drive</a>
@@ -58,28 +57,6 @@
     </header>
 
     <main>
-      <section class="lap" id="lap" aria-labelledby="lap-title">
-        <div class="stage">
-          <canvas id="model" role="img" aria-label="A scale model of the streets around the lap"></canvas>
-          <div class="lede">
-            <h2 id="lap-title"><span class="if-motion">Scroll to drive the lap</span><span class="if-still">The lap, in miniature</span></h2>
-            <p>Every building stands where it does on the map. The car keeps the pace of a real lap in the game.</p>
-          </div>
-          <div class="board">
-            <p class="street" id="street"></p>
-            <p class="speed"><b id="lap-speed">0</b> km/h</p>
-            <p class="clock"><span id="lap-clock"></span><span id="lap-height" hidden></span></p>
-          </div>
-          <div class="foot">
-            <fieldset>
-              <legend>Three laps, drawn to the same scale</legend>
-              <div class="tray" id="tray"></div>
-            </fieldset>
-            <button class="motion" type="button">Pause motion</button>
-          </div>
-        </div>
-      </section>
-
       <section class="places" id="places" aria-labelledby="places-title">
         <div class="table" id="table">
           <img class="map" id="map" alt="" width="1600" height="900" loading="lazy" />

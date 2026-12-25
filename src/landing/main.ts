@@ -1,6 +1,5 @@
 import { TRACKS, type TrackInfo } from '../tracks';
 import { CARS, CIRCUITS, FIGURES, lapTime } from './data';
-import { Stage } from './stage';
 import { buildStrip } from './strip';
 import { Places } from './places';
 import { readyGame } from './readyGame';
@@ -81,7 +80,6 @@ function selectTrack(next: TrackInfo, remember = true): void {
   $<HTMLInputElement>(`#sign-${track.id}`).checked = true;
   if (remember) history.replaceState(null, '', `#${track.id}`);
   refreshLinks();
-  stage.choose(track.id);
   places.show(track);
   if (changed || !video) showFootage();
 }
@@ -108,7 +106,6 @@ addEventListener('hashchange', () => {
   if (t) selectTrack(t, false);
 });
 const places = new Places();
-const stage = new Stage(track.id, moving, () => reduce.matches, (id) => selectTrack(TRACKS.find((t) => t.id === id)!));
 
 for (const c of CARS) {
   const f = FIGURES[c.id];
@@ -134,7 +131,6 @@ function selectCar(id: string): void {
     const on = el.querySelector('input')!.value === id;
     el.querySelector('i')!.textContent = on ? 'Selected' : 'Choose';
   }
-  stage.setCar(id);
   refreshLinks();
 }
 buildStrip($('#strip'), $<HTMLButtonElement>('#run'), () => reduce.matches);
@@ -147,15 +143,14 @@ addEventListener('keyup', press);
 addEventListener('blur', () => caps.forEach((k) => k.classList.remove('is-down')));
 
 // ---- Motion -------------------------------------------------------------------------------------
-const buttons = document.querySelectorAll<HTMLButtonElement>('.motion');
+const motion = $<HTMLButtonElement>('.motion');
 function setMoving(on: boolean): void {
   moving = on;
-  for (const b of buttons) b.textContent = on ? 'Pause motion' : 'Play motion';
+  motion.textContent = on ? 'Pause motion' : 'Play motion';
   if (on && !video) showFootage();
   playIfSeen();
-  stage.setMoving(on);
 }
-for (const b of buttons) b.addEventListener('click', () => setMoving(!moving));
+motion.addEventListener('click', () => setMoving(!moving));
 reduce.addEventListener('change', () => setMoving(!reduce.matches));
 
 selectCar(car);

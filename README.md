@@ -79,7 +79,6 @@ node scripts/build-city.mjs orchard   # write public/orchard.json
 node scripts/check-map.mjs orchard    # check geometry, draw .cache/map-check-orchard.svg
 npm run lap-data                      # simulate laps and refresh the landing page's figures
 npm run landing-maps                  # redraw the landing page's flat maps
-npm run landing-models                # cut the landing page's scale models out of the maps again
 npm run airflow                       # blow air over both cars again after changing their shape (5 minutes)
 ```
 
@@ -90,7 +89,7 @@ node scripts/fetch-heights.mjs hakone   # height tiles from the Geospatial Infor
 node scripts/build-mountain.mjs hakone  # write public/hakone.json, draw .cache/map-hakone.svg
 ```
 
-Leave the track out for Marina Bay. A new track also needs an entry in `src/tracks.ts`, and a clip, poster, scale model, flat map and overhead picture in `public/landing/`.
+Leave the track out for Marina Bay. A new track also needs an entry in `src/tracks.ts`, and a clip, poster, flat map and overhead picture in `public/landing/`.
 
 ## What is real and what is not
 
