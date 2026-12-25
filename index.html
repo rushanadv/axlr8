@@ -11,22 +11,33 @@
     <meta property="og:type" content="website" />
     <meta property="og:title" content="axlr8: race on real roads in your browser" />
     <meta property="og:description" content="Three real circuits, two cars, nothing to install." />
-    <meta property="og:image" content="https://axlr8.top/landing/marina-bay.jpg" />
-    <meta property="og:image:width" content="1280" />
-    <meta property="og:image:height" content="720" />
+    <meta property="og:image" content="https://axlr8.top/landing/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23006b3f'/%3E%3Cpath d='M6 23L16 7l10 16h-5l-5-8.5L11 23z' fill='%23fff'/%3E%3C/svg%3E" />
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"VideoGame","name":"axlr8","url":"https://axlr8.top/","description":"A free driving game on real roads in Singapore and Japan, built from OpenStreetMap.","genre":"Racing","gamePlatform":"Web browser","applicationCategory":"Game","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+    </script>
     <link rel="stylesheet" href="/src/landing/landing.css" />
   </head>
   <body>
-    <a class="skip" href="#circuits">Skip to the circuits</a>
+    <a class="skip" href="#lap">Skip to the laps</a>
 
     <header class="hero" id="top">
       <div class="footage" id="footage" aria-hidden="true">
         <img src="/landing/marina-bay.jpg" alt="" width="1280" height="720" fetchpriority="high" />
       </div>
 
-      <p class="wordmark">axlr8</p>
+      <div class="bar">
+        <p class="wordmark">axlr8</p>
+        <nav aria-label="On this page">
+          <a href="#lap">The laps</a>
+          <a href="#cars">The cars</a>
+          <a href="#driving">How to drive</a>
+          <a href="https://github.com/rushanadv/axlr8">Source on GitHub</a>
+        </nav>
+      </div>
 
       <fieldset class="gantry" id="gantry">
         <legend class="sr">Choose a track</legend>
@@ -35,45 +46,68 @@
 
       <div class="pitch">
         <h1>Race on real roads in Singapore and Japan</h1>
-        <p class="about" id="about" aria-live="polite">Cross the Esplanade Bridge, run past the towers on Collyer Quay, then swing round Marina Bay Sands and back over the water.</p>
-        <a class="go" id="go" href="./play.html?track=marina-bay">Race Marina Bay</a>
-        <p class="terms">Free, and it runs in this browser. Keyboard or touch.</p>
+        <div class="start">
+          <p class="about" id="about" aria-live="polite">Cross the Esplanade Bridge, run past the towers on Collyer Quay, then swing round Marina Bay Sands and back over the water.</p>
+          <a class="go" data-go href="./play.html?track=marina-bay"><span>Race Marina Bay</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 9h-5v11H9V11H4z" /></svg></a>
+          <p class="terms">Free, and it runs in this browser. Keyboard or touch.</p>
+        </div>
       </div>
 
       <button class="motion" type="button">Pause motion</button>
     </header>
 
     <main>
-      <section class="circuits" id="circuits" aria-labelledby="circuits-title">
-        <div class="lede">
-          <h2 id="circuits-title">Three laps, drawn to the same scale</h2>
-          <p>Each line is the road you drive, taken from the map. The red car is running the Meridian GT’s lap in real time.</p>
-          <button class="motion" type="button">Pause motion</button>
+      <section class="lap" id="lap" aria-labelledby="lap-title">
+        <div class="stage">
+          <canvas id="model" role="img" aria-label="A scale model of the streets around the lap"></canvas>
+          <div class="lede">
+            <h2 id="lap-title"><span class="if-motion">Scroll to drive the lap</span><span class="if-still">The lap, in miniature</span></h2>
+            <p>Every building stands where it does on the map. The car keeps the pace of a real lap in the game.</p>
+          </div>
+          <div class="board">
+            <p class="street" id="street"></p>
+            <p class="speed"><b id="lap-speed">0</b> km/h</p>
+            <p class="clock"><span id="lap-clock"></span><span id="lap-height" hidden></span></p>
+          </div>
+          <div class="foot">
+            <fieldset>
+              <legend>Three laps, drawn to the same scale</legend>
+              <div class="tray" id="tray"></div>
+            </fieldset>
+            <button class="motion" type="button">Pause motion</button>
+          </div>
         </div>
-        <div class="sheet" id="sheet"></div>
       </section>
 
-      <section class="cars" aria-labelledby="cars-title">
-        <h2 id="cars-title">Pick a car</h2>
+      <section class="cars" id="cars" aria-labelledby="cars-title">
+        <div class="cars-head">
+          <h2 id="cars-title">One grips.<br />One slides.</h2>
+          <p>Both cars from a standstill over 400 m, in real time, as the game’s own physics drives them.</p>
+          <button class="again" id="run" type="button">Run it</button>
+        </div>
+        <div class="strip" id="strip"></div>
+        <ol class="marks" aria-hidden="true"><li>0</li><li>100</li><li>200</li><li>300</li><li>400 m</li></ol>
         <fieldset class="garage" id="garage">
           <legend class="sr">Choose a car</legend>
         </fieldset>
-        <p class="note">Times are from the game’s own physics on a flat road, and from a computer driver’s clean lap. You can beat them.</p>
-        <p class="note"><a id="to-garage" href="./play.html?track=marina-bay&amp;garage">Look round the cars in the garage</a>, and see how the air flows over each one.</p>
+        <p class="note">Lap times are a computer driver’s clean lap. You can beat them. <a id="to-garage" href="./play.html?track=marina-bay&amp;garage">Look round the cars in the garage</a>, and see how the air flows over each one.</p>
       </section>
 
-      <section class="driving" aria-labelledby="driving-title">
+      <section class="driving" id="driving" aria-labelledby="driving-title">
         <div>
           <h2 id="driving-title">How to drive</h2>
-          <dl class="keys">
-            <div><dt><kbd>W</kbd> or <kbd>↑</kbd></dt><dd>Accelerate</dd></div>
-            <div><dt><kbd>S</kbd> or <kbd>↓</kbd></dt><dd>Brake, then reverse</dd></div>
-            <div><dt><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></dt><dd>Steer</dd></div>
-            <div><dt><kbd>Space</kbd></dt><dd>Handbrake, for tight corners</dd></div>
-            <div><dt><kbd>R</kbd></dt><dd>Back to the last checkpoint</dd></div>
-            <div><dt><kbd>P</kbd></dt><dd>Play or pause your music</dd></div>
-            <div><dt><kbd>Esc</kbd></dt><dd>Pause, options and music</dd></div>
-          </dl>
+          <div class="board-keys">
+            <p class="try">Press a key and it lights up here.</p>
+            <dl class="keys">
+              <div><dt><kbd data-key="KeyW">W</kbd> or <kbd data-key="ArrowUp">↑</kbd></dt><dd>Accelerate</dd></div>
+              <div><dt><kbd data-key="KeyS">S</kbd> or <kbd data-key="ArrowDown">↓</kbd></dt><dd>Brake, then reverse</dd></div>
+              <div><dt><kbd data-key="KeyA">A</kbd> <kbd data-key="KeyD">D</kbd> or <kbd data-key="ArrowLeft">←</kbd> <kbd data-key="ArrowRight">→</kbd></dt><dd>Steer</dd></div>
+              <div><dt><kbd data-key="Space" class="wide">Space</kbd></dt><dd>Handbrake, for tight corners</dd></div>
+              <div><dt><kbd data-key="KeyR">R</kbd></dt><dd>Back to the last checkpoint</dd></div>
+              <div><dt><kbd data-key="KeyP">P</kbd></dt><dd>Play or pause your music</dd></div>
+              <div><dt><kbd data-key="Escape">Esc</kbd></dt><dd>Pause, options and music</dd></div>
+            </dl>
+          </div>
           <p class="keyboard">On a phone, the steering and pedals appear on the screen.</p>
           <p class="touch">Steer with your left thumb. The pedals and the handbrake are under your right. Turn the phone sideways for the widest view.</p>
         </div>
@@ -83,13 +117,14 @@
           <h2>What is real</h2>
           <p>Road positions, one-way directions, street names, building outlines, trees, crossings, bus stops and most building heights come from OpenStreetMap. A few tall towers were set by hand. In Hakone the hills, the lake and Mt Fuji come from Japan’s national height survey.</p>
           <p>The road is wider than the real one, and the tightest junctions are eased so that you can take them at speed. The glass rails, shop signs, facade details and some of the planting are invented. So are Hakone’s tunnel, rock shed and bridges.</p>
-          <p> You have the streets to yourself.</p>
+          <p>You have the streets to yourself.</p>
         </div>
       </section>
     </main>
 
     <footer>
-      <a class="go" id="go-again" href="./play.html?track=marina-bay">Race Marina Bay</a>
+      <a class="exit" data-go href="./play.html?track=marina-bay"><span>Race Marina Bay</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3v11l-3.7-3.7L7 20.5 3.5 17 13.7 6.7 10 3z" /></svg></a>
+      <p>The code is open: <a href="https://github.com/rushanadv/axlr8">rushanadv/axlr8 on GitHub</a>.</p>
       <p>Map data <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>. Hakone heights: <a href="https://maps.gsi.go.jp/development/ichiran.html">Geospatial Information Authority of Japan</a>, processed</p>
     </footer>
     <script type="module" src="/src/landing/main.ts"></script>

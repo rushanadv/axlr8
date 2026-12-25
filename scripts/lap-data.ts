@@ -23,13 +23,24 @@ function measure(spec: (typeof CAR_SPECS)[number]) {
   const drive = { throttle: 1, brake: 0, steer: 0, handbrake: false };
   let to100 = 0;
   let to200 = 0;
+  // Standing start over 400 m: metres covered at every tenth of a second
+  const run = [0];
+  let to400 = 0;
+  let v400 = 0;
+  const from = { ...p.getState() };
   for (let i = 1; i <= 120 * 45; i++) {
     p.stepFixed(drive);
     const v = p.getState().speedKmh;
     if (!to100 && v >= 100) to100 = i / 120;
     if (!to200 && v >= 200) to200 = i / 120;
+    if (!to400) {
+      const s = p.getState();
+      const metres = Math.hypot(s.x - from.x, s.z - from.z);
+      if (i % 12 === 0) run.push(Math.round(metres * 10) / 10);
+      if (metres >= 400) [to400, v400] = [i / 120, v];
+    }
   }
-  return { to100: Math.round(to100 * 10) / 10, to200: Math.round(to200 * 10) / 10, top: Math.round(p.getState().speedKmh) };
+  return { to100: Math.round(to100 * 10) / 10, to200: Math.round(to200 * 10) / 10, top: Math.round(p.getState().speedKmh), to400: Math.round(to400 * 100) / 100, v400: Math.round(v400), run };
 }
 
 const out: Record<string, unknown> = {};
@@ -112,7 +123,7 @@ for (const track of TRACKS) {
     points: route.filter((_, i) => i % 2 === 0).flatMap((p) => [Math.round(p.x), Math.round(p.z)]),
     // Heights, where the lap has any: the landing page draws its climbs
     ...(data.mountain ? { heights: route.filter((_, i) => i % 2 === 0).map((p) => Math.round(p.y!)) } : {}),
-    times: passed.filter((_, i) => i % 2 === 0).map((t) => Math.round(t * 10) / 10),
+    times: passed.filter((_, i) => i % 2 === 0).map((t) => Math.round(t * 100) / 100),
     streets: streets.filter((s) => s.name && s.to - s.from > 5).map((s) => ({ name: s.name, at: Math.round((s.from + s.to) / 4), length: (s.to - s.from) * 8 })),
   };
 }
