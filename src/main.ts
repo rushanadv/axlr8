@@ -20,6 +20,7 @@ import { PlanarReflection } from './fx/planarReflection';
 import { buildRoadSystem } from './fx/road';
 import { buildBayWater } from './fx/water';
 import { createPostFx } from './fx/postFx';
+import { TyreSmoke } from './fx/smoke';
 import { buildCheckpoints } from './game/checkpoints';
 import { GameFlow } from './game/flow';
 import { trackById } from './tracks';
@@ -287,6 +288,10 @@ async function boot(): Promise<void> {
   const sunShadows = new SunShadows(renderer, leafAtlas);
   sunShadows.bakeCity(scene);
 
+  const smoke = new TyreSmoke();
+  smoke.setAmount(quality === 'high' ? 1 : 0.5);
+  scene.add(smoke.mesh);
+
   const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion);
 
   // Phase 2+ Car, spatial grid, physics, chase camera
@@ -365,6 +370,7 @@ async function boot(): Promise<void> {
     reflection?.setEnabled(quality === 'high');
     bayWater?.setQuality(quality);
     postFx?.setQuality(quality);
+    smoke.setAmount(quality === 'high' ? 1 : 0.5);
     hud?.setQuality(quality);
     lowFpsTimer = 0;
   }
@@ -397,6 +403,7 @@ async function boot(): Promise<void> {
   function startNewRace(): void {
     if (!carPhysics || !checkpoints || !flow) return;
     checkpoints.reset();
+    smoke.clear();
     carPhysics.resetToCheckpoint(data.checkpoints[0]);
     const s = carPhysics.getState();
     lastCarX = s.x;
@@ -890,6 +897,7 @@ async function boot(): Promise<void> {
     // Render frame & count total draw calls across reflection + main pass
     renderer.info.reset();
     camera.updateMatrixWorld();
+    if (interpState) smoke.update(interpState, carModel.wheels, mode === 'paused' ? 0 : dt, camera);
     const focusCar = interpState && camera.position.distanceTo(carPosVec) < 60;
     sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.z : camera.position.z, camera);
     // One cube face every other frame: car paint is curved enough to hide the lag
@@ -922,6 +930,7 @@ async function boot(): Promise<void> {
     sunShadows.dispose();
     reflection?.dispose();
     postFx?.dispose();
+    smoke.dispose();
     for (const model of carModels.values()) model.dispose();
     checkpoints?.dispose();
     hud?.dispose();

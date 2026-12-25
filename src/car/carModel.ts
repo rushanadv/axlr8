@@ -4,12 +4,13 @@ import { LAYER_NEAR_CASTER, castsShadow, patchDaylight } from '../world/atmosphe
 import { LAYER_SECONDARY_VIEWS } from '../world/vegetation';
 import { GT_SHAPE, WEDGE_SHAPE, bodyPanels, type Axle } from './bodySurface';
 import type { CarSpec } from './specs';
-import { GRASS } from './surface';
 
 export interface CarModelHandle {
   group: THREE.Group;
   /** Refresh one face of the live reflection probe (six frames per full update). */
   renderReflections: (scene: THREE.Scene) => void;
+  /** Where the wheels are, front-left first, from the middle of the car. */
+  wheels: ReadonlyArray<{ x: number; z: number }>;
   update: (state: CarState, dt: number) => void;
   dispose: () => void;
 }
@@ -150,22 +151,6 @@ function createLicensePlateTexture(text: string): THREE.CanvasTexture {
   return tex;
 }
 
-function createParticleGlowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.3)');
-  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 interface WheelSpec {
   x: number;
   z: number;
@@ -173,21 +158,6 @@ interface WheelSpec {
   width: number;
   isFront: boolean;
   isLeft: boolean;
-}
-
-const MAX_PARTICLES = 96;
-
-interface ParticleSlot {
-  active: boolean;
-  wx: number;
-  wy: number;
-  wz: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  maxLife: number;
-  size: number;
 }
 
 /**
@@ -805,88 +775,14 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
   calipersMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(tyresMesh, rimsMesh, rotorsMesh, calipersMesh);
 
-  // --- 12. Pooled World-Space Rear Tyre Spray & Drift Spark Emitter (1 Draw Call!) ---
-  const particleGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
-  const particleTex = trackTex(createParticleGlowTexture());
-  const particleMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      map: particleTex,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    })
-  );
-  const particleMesh = new THREE.InstancedMesh(particleGeo, particleMat, MAX_PARTICLES);
-  particleMesh.frustumCulled = false;
-  particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  const initColor = new THREE.Color(0, 0, 0);
-  const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let i = 0; i < MAX_PARTICLES; i++) {
-    particleMesh.setMatrixAt(i, zeroMat);
-    particleMesh.setColorAt(i, initColor);
-  }
-  particleMesh.instanceMatrix.needsUpdate = true;
-  if (particleMesh.instanceColor) particleMesh.instanceColor.needsUpdate = true;
-  group.add(particleMesh);
-
-  const particles: ParticleSlot[] = [];
-  for (let i = 0; i < MAX_PARTICLES; i++) {
-    particles.push({
-      active: false,
-      wx: 0,
-      wy: 0,
-      wz: 0,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      life: 0,
-      maxLife: 0.4,
-      size: 0.1,
-    });
-  }
-  let nextSlot = 0;
-  const smokeDue = [0, 0, 0, 0];
   let brakeHeat = 0;
 
   // Scratch math objects (zero allocations per frame)
-  const invCarQuat = new THREE.Quaternion();
-  const tmpWorldPos = new THREE.Vector3();
-  const tmpLocalPos = new THREE.Vector3();
   const tmpPos = new THREE.Vector3();
   const tmpQuat = new THREE.Quaternion();
   const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const tmpScale = new THREE.Vector3();
   const tmpMat = new THREE.Matrix4();
-  const tmpColor = new THREE.Color();
-  const yAxis = new THREE.Vector3(0, 1, 0);
-
-  function spawnParticle(
-    wx: number,
-    wy: number,
-    wz: number,
-    vx: number,
-    vy: number,
-    vz: number,
-    maxLife: number,
-    size: number,
-  ): void {
-    const p = particles[nextSlot];
-    nextSlot = (nextSlot + 1) % MAX_PARTICLES;
-    p.active = true;
-    p.wx = wx;
-    p.wy = wy;
-    p.wz = wz;
-    p.vx = vx;
-    p.vy = vy;
-    p.vz = vz;
-    p.life = 0;
-    p.maxLife = maxLife;
-    p.size = size;
-  }
 
   function update(state: CarState, dt: number): void {
     const safeDt = Math.max(0, Math.min(dt, 0.05));
@@ -948,74 +844,6 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
     if (state.reversing) reverseMat.color.setRGB(2.0, 2.3, 2.5);
     else reverseMat.color.setRGB(0.14, 0.16, 0.20);
 
-    // Emit rear tyre spray & drift sparks
-    const fx = -Math.sin(state.yaw);
-    const fz = -Math.cos(state.yaw);
-    const rx = Math.cos(state.yaw);
-    const rz = -Math.sin(state.yaw);
-
-    // Tyre smoke from whichever wheels are past their grip on tarmac
-    for (let i = 0; i < 4; i++) {
-      const over = state.surface === GRASS ? 0 : Math.min(1, (state.wheelSlip[i] - 1.35) / 1.4);
-      if (over <= 0) continue;
-      smokeDue[i] += safeDt * 42 * over;
-      while (smokeDue[i] >= 1) {
-        smokeDue[i] -= 1;
-        const w = wheelSpecs[i];
-        const side = w.x + (Math.random() - 0.5) * 0.24;
-        spawnParticle(
-          state.x - fx * (w.z + 0.2) + rx * side,
-          0.12 + Math.random() * 0.1,
-          state.z - fz * (w.z + 0.2) + rz * side,
-          state.vx * 0.18 + (Math.random() - 0.5) * 1.6,
-          0.55 + Math.random() * 1.15,
-          state.vz * 0.18 + (Math.random() - 0.5) * 1.6,
-          0.8 + Math.random() * 0.6,
-          0.45 + Math.random() * 0.4,
-        );
-      }
-    }
-
-    invCarQuat.setFromAxisAngle(yAxis, -state.yaw);
-    let anyChanged = false;
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      const p = particles[i];
-      if (!p.active) continue;
-      p.life += safeDt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        particleMesh.setMatrixAt(i, zeroMat);
-        anyChanged = true;
-        continue;
-      }
-
-      const age = p.life / p.maxLife;
-      const fade = 1 - age;
-      p.wx += p.vx * safeDt;
-      p.wy += p.vy * safeDt;
-      p.wz += p.vz * safeDt;
-      p.vy *= Math.exp(-3.0 * safeDt);
-
-      tmpWorldPos.set(p.wx - state.x, p.wy - state.y, p.wz - state.z);
-      tmpLocalPos.copy(tmpWorldPos).applyQuaternion(invCarQuat);
-
-      tmpQuat.identity();
-      const s = p.size * (1.2 + age * 2.6);
-      tmpScale.set(s, s * 0.65, 1);
-      // Smoke that fades out before it reaches the chase camera (no floating blobs).
-      const mist = fade * Math.max(0, Math.min(1, (5.2 - tmpLocalPos.z) / 2.4)) * 0.2;
-      tmpColor.setRGB(0.95 * mist, 0.9 * mist, 0.84 * mist);
-
-      tmpMat.compose(tmpLocalPos, tmpQuat, tmpScale);
-      particleMesh.setMatrixAt(i, tmpMat);
-      particleMesh.setColorAt(i, tmpColor);
-      anyChanged = true;
-    }
-
-    if (anyChanged) {
-      particleMesh.instanceMatrix.needsUpdate = true;
-      if (particleMesh.instanceColor) particleMesh.instanceColor.needsUpdate = true;
-    }
   }
 
   for (const mat of disposables.materials) {
@@ -1046,5 +874,5 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
     for (const t of disposables.textures) t.dispose();
   }
 
-  return { group, renderReflections, update, dispose };
+  return { group, wheels: wheelSpecs, renderReflections, update, dispose };
 }
