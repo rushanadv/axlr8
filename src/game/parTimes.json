@@ -1,0 +1,17 @@
+{
+  "marina-bay": {
+    "wedge": 87.4,
+    "gt": 85.1,
+    "apex": 83.1
+  },
+  "orchard": {
+    "wedge": 84.9,
+    "gt": 82.7,
+    "apex": 81
+  },
+  "hakone": {
+    "wedge": 155.3,
+    "gt": 152.7,
+    "apex": 150.3
+  }
+}

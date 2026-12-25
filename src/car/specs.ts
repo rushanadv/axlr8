@@ -12,7 +12,7 @@ export interface EngineSound {
 }
 
 export interface CarSpec {
-  id: 'wedge' | 'gt';
+  id: 'wedge' | 'gt' | 'apex';
   name: string;
   blurb: string;
   /** Engine power per tonne in W/kg. */
@@ -120,6 +120,41 @@ export const CAR_SPECS: readonly CarSpec[] = [
       rasp: 0.42,
       intake: 0.65,
       turbo: 0.5,
+    },
+  },
+  {
+    id: 'apex',
+    name: 'Apex GT90',
+    blurb: 'Race car. Huge grip, and it bites if you are clumsy.',
+    power: 318,
+    rearDrive: 1,
+    gripFront: 1.72,
+    gripRear: 1.82,
+    aero: 0.00042,
+    drag: 0.00078,
+    torque: [0.4, 0.55, 0.7, 0.84, 0.94, 1, 1, 0.99, 0.95],
+    lag: 0,
+    shift: 0.05,
+    tcSlip: 0.09,
+    tcSlide: 0.15,
+    esc: 1.05,
+    driftHold: 0.3,
+    driftMax: 0.5,
+    driftPush: 6,
+    spring: 38,
+    barFront: 18,
+    barRear: 17,
+    gears: [22, 32, 42.5, 53, 64, 76],
+    redline: 9200,
+    idle: 1500,
+    sound: {
+      // Flat-plane V8: the banks take turns, so it screams rather than burbles
+      firing: [[0, 0], [0.125, 1], [0.25, 0], [0.375, 1], [0.5, 0], [0.625, 1], [0.75, 0], [0.875, 1]],
+      pipe: 0.5,
+      tail: 1.1,
+      rasp: 0.62,
+      intake: 0.75,
+      turbo: 0,
     },
   },
 ];

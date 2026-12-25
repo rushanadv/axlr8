@@ -121,16 +121,14 @@ export class GameFlow {
     this.setMode('title');
   }
 
-  startRace(): void {
+  /** `quick` counts one beat instead of three, for going straight back out. */
+  startRace(quick = false): void {
     this.resetRunMetrics();
-    this.countdownElapsedMs = 0;
-    this.lastCountdownStep = 3;
+    const from = quick ? 1 : 3;
+    this.countdownElapsedMs = COUNTDOWN_TOTAL_MS - from * COUNTDOWN_STEP_MS;
+    this.lastCountdownStep = from;
     this.setMode('countdown');
-    this.callbacks.onCountdownStep?.(3);
-  }
-
-  restart(): void {
-    this.startRace();
+    this.callbacks.onCountdownStep?.(from);
   }
 
   pause(): void {

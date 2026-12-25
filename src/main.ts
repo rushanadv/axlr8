@@ -7,6 +7,9 @@ import { buildCity } from './world/city';
 import { buildSkyAndEnv } from './world/skyAndEnv';
 import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, createLeafAtlas } from './world/vegetation';
 import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, sunUniforms } from './world/atmosphere';
+import { DriftScore } from './game/drift';
+import { Ghost } from './game/ghost';
+import { carBest, challengeFrom, challengeLink, medalFor, nextMedal, saveCarLap, type Medal } from './game/medals';
 import { createCarModel, type CarModelHandle } from './car/carModel';
 import { railBarriers } from './game/circuit';
 import { buildRails } from './world/rails';
@@ -23,7 +26,7 @@ import { warmUp } from './fx/warmUp';
 import { createPostFx } from './fx/postFx';
 import { TyreSmoke } from './fx/smoke';
 import { buildCheckpoints } from './game/checkpoints';
-import { GameFlow } from './game/flow';
+import { GameFlow, formatLapTime } from './game/flow';
 import { trackById } from './tracks';
 import { HudController } from './hud/hud';
 import { SoundEngine } from './audio/engine';
@@ -237,7 +240,15 @@ async function boot(): Promise<void> {
   let car = CAR_SPECS.find((c) => c.id === (params.get('car') ?? readStored('axlr8.car'))) ?? CAR_SPECS[0];
   carPhysics.setSpec(car);
   const carModels = new Map<string, CarModelHandle>();
-  let carModel = createCarModel(renderer, car.id);
+  // The race car is a model file, fetched only when somebody picks it
+  const buildCar = async (id: typeof car.id): Promise<CarModelHandle> =>
+    id === 'apex' ? (await import('./car/apexModel')).createApexModel(renderer) : createCarModel(renderer, id);
+  let carModel = await buildCar(car.id).catch((err: unknown) => {
+    console.warn('[axlr8] that car did not load:', err);
+    car = CAR_SPECS[0];
+    carPhysics.setSpec(car);
+    return createCarModel(renderer, 'wedge');
+  });
   carModels.set(car.id, carModel);
   let titleStart = 0; // the title flyover opens on the car, and returns to it when you pick another
   const chaseCamera = new ChaseCamera(camera, spatialGrid);
@@ -256,6 +267,10 @@ async function boot(): Promise<void> {
   if (checkpoints) {
     scene.add(checkpoints.group);
   }
+
+  const challenge = challengeFrom(params);
+  const drift = new DriftScore(track.id);
+  let medalBefore: Medal | null = null;
 
   const sound = new SoundEngine(car);
   let hud: HudController | null = null;
@@ -350,12 +365,42 @@ async function boot(): Promise<void> {
     return (best.x - s.x) * Math.cos(s.yaw) - (best.z - s.z) * Math.sin(s.yaw) >= 0 ? 1 : -1;
   }
 
-  function selectCar(id: string): void {
+  /** What there is to go for: a friend's time first, then the next medal in this car. */
+  function showGoal(): void {
+    const best = carBest(track.id, car.id);
+    hud?.setGoal({ medal: medalFor(track.id, car.id, best), next: nextMedal(track.id, car.id, best), challenge });
+  }
+
+  let wanted = '';
+  async function selectCar(id: string): Promise<void> {
     const next = CAR_SPECS.find((c) => c.id === id);
     const mode = flow?.getMode();
     if (!next || (mode !== 'title' && mode !== 'paused' && mode !== 'results')) return;
     titleStart = elapsed;
+    wanted = id;
     if (next === car) return;
+    let model = carModels.get(id);
+    if (!model) {
+      hud?.setCarLoading(id, true);
+      try {
+        model = await buildCar(next.id);
+      } catch (err) {
+        console.warn('[axlr8] that car did not load:', err);
+        return;
+      } finally {
+        hud?.setCarLoading(id, false);
+      }
+      const ready = carModels.get(id);
+      if (ready) {
+        model.dispose();
+        model = ready;
+      }
+      carModels.set(id, model);
+      model.group.visible = false;
+      if (!inGarage) scene.add(model.group);
+      // Something else was picked, or the race began, while it was on its way
+      if (wanted !== id || flow?.getMode() !== mode) return;
+    }
     car = next;
     try {
       localStorage.setItem('axlr8.car', id);
@@ -363,23 +408,32 @@ async function boot(): Promise<void> {
       // Not remembered next time; the choice still applies now
     }
     carModel.group.visible = false;
-    let model = carModels.get(id);
-    if (!model) {
-      model = createCarModel(renderer, next.id);
-      carModels.set(id, model);
-      scene.add(model.group);
-    }
     carModel = model;
     carModel.group.visible = true;
     carPhysics.setSpec(car);
     sound.setCar(car);
     hud?.setCar(id);
+    showGoal();
+    shapeGhost();
     if (inGarage) garage?.setCar(id, carModel);
     if (mode === 'paused') startNewRace(); // half a lap in one car and half in the other would not count
   }
 
-  function startNewRace(): void {
+  let ghostCar = '';
+  /** The ghost borrows the shape of the car being driven. */
+  function shapeGhost(): void {
+    if (ghostCar === car.id) return;
+    ghostCar = car.id;
+    carModel.update(carPhysics.getState(), 0);
+    ghost.setShape(carModel.group);
+  }
+
+  function startNewRace(quick = false): void {
     if (!carPhysics || !checkpoints || !flow) return;
+    ghost.start();
+    drift.reset();
+    shapeGhost();
+    medalBefore = medalFor(track.id, car.id, carBest(track.id, car.id));
     checkpoints.reset();
     smoke.clear();
     carPhysics.resetToCheckpoint(data.checkpoints[0]);
@@ -388,13 +442,14 @@ async function boot(): Promise<void> {
     lastCarZ = s.z;
     chaseCamera.snapToState(s);
     prevBestSplits = flow.getBestSplits();
-    flow.startRace();
+    flow.startRace(quick);
   }
 
   const music = new MusicPlayer((now) => {
     sound.setMusicPlaying(now?.playing === true);
     hud?.setMusic(now);
   });
+  let ghost: Ghost;
   let garage: Garage | null = null;
   let inGarage = false;
   let garageLoading = false;
@@ -406,7 +461,7 @@ async function boot(): Promise<void> {
       if (!garage) {
         const { Garage } = await import('./garage/garage');
         garage = new Garage(renderer, canvas, sunShadows, {
-          onCar: selectCar,
+          onCar: (id) => void selectCar(id),
           onDrive: () => {
             sound.unlock();
             closeGarage();
@@ -442,6 +497,23 @@ async function boot(): Promise<void> {
     hud?.setGarage(false);
   }
 
+  async function shareLap(): Promise<'copied' | 'shared' | 'failed'> {
+    const lap = flow?.getSnapshot().lastResult;
+    if (!lap) return 'failed';
+    const url = challengeLink(track.id, car.id, lap.lapTimeMs);
+    const text = `I lapped ${track.name} in ${formatLapTime(lap.lapTimeMs)}. Your turn.`;
+    try {
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+        await navigator.share({ title: 'axlr8', text, url });
+        return 'shared';
+      }
+      await navigator.clipboard.writeText(`${text} ${url}`);
+      return 'copied';
+    } catch (err) {
+      return (err as Error).name === 'AbortError' ? 'shared' : 'failed';
+    }
+  }
+
   let pausedFor = 0;
   let pausedTurn = 0.72;
   const posts = place.posts;
@@ -466,7 +538,16 @@ async function boot(): Promise<void> {
         if (mode === 'results' && flow) {
           const resData = flow.getSnapshot().lastResult;
           if (resData) {
-            hud?.showResults(resData, prevBestSplits);
+            saveCarLap(track.id, car.id, resData.lapTimeMs);
+            const medal = medalFor(track.id, car.id, resData.lapTimeMs);
+            hud?.showResults(resData, prevBestSplits, {
+              medal,
+              isNewMedal: medal !== null && medal !== medalBefore && (medal === 'gold' || medalBefore === null || (medal === 'silver' && medalBefore === 'bronze')),
+              next: nextMedal(track.id, car.id, resData.lapTimeMs),
+              challenge,
+              drift: drift.finish(),
+            });
+            showGoal();
           }
         }
       },
@@ -484,7 +565,8 @@ async function boot(): Promise<void> {
     });
 
     hud = new HudController(uiRoot, data, track, music.element, {
-      onSelectCar: selectCar,
+      onSelectCar: (id) => void selectCar(id),
+      onShare: shareLap,
       onToggleMusic: () => {
         if (!music.toggle()) music.focusInput();
       },
@@ -504,7 +586,7 @@ async function boot(): Promise<void> {
       },
       onRestart: () => {
         sound?.unlock();
-        startNewRace();
+        startNewRace(true);
       },
       onTitle: () => {
         flow?.returnToTitle();
@@ -538,6 +620,7 @@ async function boot(): Promise<void> {
     hud.setQuality(quality);
     hud.setMuted(false);
     hud.setCar(car.id);
+    showGoal();
     sound.setVolume(options.volume);
     showOptions();
 
@@ -546,6 +629,9 @@ async function boot(): Promise<void> {
       lastCarX = s.x;
       lastCarZ = s.z;
     }
+    ghost = new Ghost(track.id, flow.getBestLapMs());
+    scene.add(ghost.group);
+    shapeGhost();
     const initMode = flow.startInitial();
     hud.setMode(initMode, flow.getBestLapMs());
   }
@@ -585,13 +671,17 @@ async function boot(): Promise<void> {
         else if (code === 'Enter') {
           closeGarage();
           startNewRace();
-        } else if (code === 'ArrowLeft' || code === 'ArrowRight') selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + 1) % CAR_SPECS.length].id);
+        } else if (code === 'ArrowLeft' || code === 'ArrowRight') void selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + (code === 'ArrowRight' ? 1 : CAR_SPECS.length - 1)) % CAR_SPECS.length].id);
         else if (code === 'KeyP') music.toggle();
         else if (code === 'KeyM') hud?.setMuted(sound.toggleMute());
         return;
       }
       if (menuOpen && (code === 'Escape' || code === 'Enter')) {
         hud?.closeMenu();
+        return;
+      }
+      if (menuOpen && code === 'KeyT' && m === 'paused') {
+        startNewRace(true);
         return;
       }
       if (menuOpen && code === 'KeyR' && m === 'paused') {
@@ -613,11 +703,11 @@ async function boot(): Promise<void> {
       }
       if (!menuOpen && m === 'title' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
         const step = code === 'ArrowRight' ? 1 : CAR_SPECS.length - 1;
-        selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + step) % CAR_SPECS.length].id);
+        void selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + step) % CAR_SPECS.length].id);
         return;
       }
-      if (!menuOpen && m === 'results' && (code === 'Enter' || code === 'Space' || code === 'KeyR')) {
-        startNewRace();
+      if (!menuOpen && m === 'results' && (code === 'Enter' || code === 'Space' || code === 'KeyR' || code === 'KeyT')) {
+        startNewRace(true);
         return;
       }
       if (code === 'Escape') {
@@ -645,6 +735,10 @@ async function boot(): Promise<void> {
       }
       if (code === 'KeyH') {
         hud?.toggleHudVisible();
+        return;
+      }
+      if (code === 'KeyT' && m === 'racing') {
+        startNewRace(true);
         return;
       }
       if (code === 'KeyR' && (m === 'racing' || m === 'countdown')) {
@@ -764,11 +858,18 @@ async function boot(): Promise<void> {
         lastCarZ = curr.z;
       }
 
+      if (active && flow) {
+        const lapMs = flow.getSnapshot().lapTimeMs;
+        ghost.record(curr, lapMs);
+        drift.update(curr, stepRes.autoReset ? 1 : stepRes.collided, dt);
+      }
+
       if (checkpoints && active && !stepRes.autoReset) {
         const hit = checkpoints.checkCross(lastCarX, lastCarZ, curr.x, curr.z);
         if (hit && flow) {
           carPhysics.setLastCheckpoint(hit.checkpoint);
           const rec = flow.recordCheckpoint(hit.isFinish);
+          if (rec.result?.isNewBest) ghost.keep(curr, rec.result.lapTimeMs);
           sound?.playCheckpoint(hit.isFinish);
           if (!hit.isFinish) {
             hud?.showSplitToast(rec.deltaMs, rec.splitMs);
@@ -985,7 +1086,10 @@ async function boot(): Promise<void> {
 
     if (hud && flow && interpState && (mode === 'countdown' || mode === 'racing')) {
       hud.updateRacing(interpState, flow.getSnapshot(), data.checkpoints, checkpoints?.getNextIndex() ?? 1, elapsed);
+      hud.updateChase(drift.view(), mode === 'racing' ? ghost.gap(interpState, flow.getSnapshot().lapTimeMs) : null);
     }
+
+    if (interpState && flow) ghost.update(flow.getSnapshot().lapTimeMs, mode === 'racing' || mode === 'paused', interpState, camera.position);
 
     // Render frame & count total draw calls across reflection + main pass
     renderer.info.reset();
@@ -1032,6 +1136,7 @@ async function boot(): Promise<void> {
     garage?.dispose();
     for (const model of carModels.values()) model.dispose();
     checkpoints?.dispose();
+    ghost.dispose();
     hud?.dispose();
     sound?.dispose();
     renderer.dispose();

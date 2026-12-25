@@ -1,6 +1,8 @@
 import { CAR_SPECS } from '../car/specs';
 import type { CarInput, CarState, CheckpointDef, CityData, GameMode, LapResult, QualityTier } from '../types';
 import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
+import type { DriftView } from '../game/drift';
+import type { Medal } from '../game/medals';
 import { PauseMenu } from './menu';
 import type { NowPlaying } from '../music/player';
 import type { Options } from '../options';
@@ -28,6 +30,27 @@ export interface HudCallbacks {
   onReplayIntro: () => void;
   onSkipIntro: () => void;
   onGarage: () => void;
+  onShare: () => Promise<'copied' | 'shared' | 'failed'>;
+}
+
+/** What a player is going for on this track, in this car. */
+export interface Goal {
+  medal: Medal | null;
+  next: { medal: Medal; ms: number } | null;
+  /** A friend's time, from the link they sent. */
+  challenge: number | null;
+}
+
+export interface LapExtras extends Goal {
+  isNewMedal: boolean;
+  drift: { total: number; best: number; isBest: boolean };
+}
+
+function medalDisc(medal: Medal | null): HTMLSpanElement {
+  const disc = document.createElement('span');
+  disc.className = `medal medal-${medal ?? 'none'}`;
+  disc.setAttribute('aria-hidden', 'true');
+  return disc;
 }
 
 export class HudController {
@@ -67,6 +90,13 @@ export class HudController {
   private readonly resultsBestTimeEl: HTMLSpanElement;
   private readonly resultsTopSpeedEl: HTMLSpanElement;
   private readonly resultsSplitsEl: HTMLDivElement;
+
+  private readonly goalEl = document.createElement('div');
+  private readonly gapEl = document.createElement('span');
+  private readonly resultsMedalEl = document.createElement('div');
+  private readonly resultsDriftEl = document.createElement('span');
+  private readonly shareBtn: HTMLButtonElement;
+  private shownDrift = '';
 
   private readonly muteButtons: HTMLButtonElement[] = [];
   private readonly qualityButtons: HTMLButtonElement[] = [];
@@ -170,7 +200,8 @@ export class HudController {
       picker.append(btn);
     }
 
-    actions.append(raceBtn, this.titleBestEl);
+    this.goalEl.className = 'title-goal';
+    actions.append(raceBtn, this.goalEl, this.titleBestEl);
     titleCenter.append(wordmark, subtitle);
 
     const titleBottom = document.createElement('div');
@@ -210,7 +241,9 @@ export class HudController {
     this.cpTotalEl.textContent = ` / ${String(Math.max(1, cityData.checkpoints.length)).padStart(2, '0')}`;
     cpWrap.append(this.cpEl, this.cpTotalEl);
 
-    timingPlate.append(this.timerEl, cpWrap);
+    this.gapEl.className = 'hud-gap';
+    this.gapEl.hidden = true;
+    timingPlate.append(this.timerEl, this.gapEl, cpWrap);
 
     this.bestLineEl = document.createElement('div');
     this.bestLineEl.className = 'hud-best-line';
@@ -261,7 +294,8 @@ export class HudController {
     this.hintsEl.innerHTML =
       '<span><kbd>WASD</kbd>Drive</span>' +
       '<span><kbd>SPACE</kbd>Drift</span>' +
-      '<span><kbd>R</kbd>Reset</span>';
+      '<span><kbd>R</kbd>Reset</span>' +
+      '<span><kbd>T</kbd>Restart lap</span>';
 
     this.racingEl.append(tl, tc, tr, this.minimap.element, br, this.hintsEl);
     if (this.climb) this.racingEl.append(this.climb.element);
@@ -318,7 +352,13 @@ export class HudController {
     this.resultsTopSpeedEl = document.createElement('span');
     this.resultsTopSpeedEl.className = 'stat-value';
     speedCell.append(this.resultsTopSpeedEl);
-    resStats.append(bestCell, speedCell);
+    const driftCell = document.createElement('div');
+    driftCell.className = 'stat-cell';
+    driftCell.innerHTML = '<span class="stat-label">DRIFT</span>';
+    this.resultsDriftEl.className = 'stat-value';
+    driftCell.append(this.resultsDriftEl);
+    resStats.append(bestCell, speedCell, driftCell);
+    this.resultsMedalEl.className = 'results-medal';
 
     this.resultsSplitsEl = document.createElement('div');
     this.resultsSplitsEl.className = 'results-splits';
@@ -332,9 +372,16 @@ export class HudController {
     againBtn.addEventListener('click', () => this.callbacks.onRestart());
     const resTitleBtn = this.makeActionButton('Title', () => this.callbacks.onTitle());
     resTitleBtn.classList.add('hud-btn-full');
-    resActions.append(againBtn, resTitleBtn);
+    this.shareBtn = this.makeActionButton('Challenge a friend', () => {
+      this.shareBtn.blur(); // so that Enter goes back to racing
+      void this.callbacks.onShare().then((how) => {
+        this.shareBtn.textContent = how === 'copied' ? 'Link copied' : how === 'failed' ? 'Could not copy the link' : 'Challenge a friend';
+      });
+    });
+    resTitleBtn.classList.remove('hud-btn-full');
+    resActions.append(againBtn, this.shareBtn, resTitleBtn);
 
-    resPanel.append(resHeadRow, this.resultsTimeEl, resStats, this.resultsSplitsEl, resActions);
+    resPanel.append(resHeadRow, this.resultsTimeEl, this.resultsMedalEl, resStats, this.resultsSplitsEl, resActions);
     this.resultsEl.append(resPanel);
 
     // Mount all overlays into #ui-root (note #osm-credit sits outside #ui-root)
@@ -560,8 +607,6 @@ export class HudController {
 
     // Speed over the ground, gear and revs
     this.dial.update({ kmh: car.speedKmh, rev: car.rpm, gear: car.gear });
-    this.driftBadgeEl.classList.toggle('is-active', car.drifting && car.speedKmh > 18);
-
 
     // Key hints fade out after 6 s or once player drives comfortably
     const dtMs = this.lastNowSec !== null ? Math.max(0, Math.min(200, (nowSec - this.lastNowSec) * 1000)) : 16;
@@ -580,6 +625,38 @@ export class HudController {
     // Update Canvas2D rotating minimap
     this.minimap.update(car, checkpoints, nextIndex, nowSec);
     this.climb?.update(car);
+  }
+
+  setGoal(goal: Goal): void {
+    const text = document.createElement('span');
+    text.textContent = goal.challenge !== null
+      ? `Beat ${formatLapTime(goal.challenge)}, the time you were sent`
+      : goal.next
+        ? `Lap in ${formatLapTime(goal.next.ms)} for ${goal.next.medal}`
+        : 'Gold won in this car. Now beat yourself.';
+    this.goalEl.replaceChildren(medalDisc(goal.medal), text);
+  }
+
+  setCarLoading(id: string, loading: boolean): void {
+    this.carButtons.get(id)?.classList.toggle('is-loading', loading);
+  }
+
+  /** The drift being held, and how far behind or ahead of the ghost the car is. */
+  updateChase(drift: DriftView, gapMs: number | null): void {
+    this.gapEl.hidden = gapMs === null;
+    if (gapMs !== null) {
+      this.gapEl.textContent = `${gapMs <= 0 ? '-' : '+'}${(Math.abs(gapMs) / 1000).toFixed(1)}`;
+      this.gapEl.classList.toggle('is-slower', gapMs > 0);
+    }
+    const on = drift.note !== null || drift.points >= 10;
+    const points = drift.points.toLocaleString('en-US');
+    const text = !on ? '' : drift.note === 'lost' ? `${points} lost` : drift.note === 'banked' ? `+${points}` : `${points}${drift.times > 1 ? `  x${drift.times}` : ''}`;
+    if (text !== this.shownDrift) {
+      if (on) this.driftBadgeEl.textContent = text;
+      this.shownDrift = text;
+    }
+    this.driftBadgeEl.classList.toggle('is-active', on);
+    this.driftBadgeEl.classList.toggle('is-lost', drift.note === 'lost');
   }
 
   showSplitToast(deltaMs: number | null, splitMs: number): void {
@@ -604,7 +681,22 @@ export class HudController {
     }, 2200);
   }
 
-  showResults(result: LapResult, prevBestSplitsMs: number[] | null): void {
+  showResults(result: LapResult, prevBestSplitsMs: number[] | null, extra: LapExtras): void {
+    const line = document.createElement('p');
+    const won = extra.medal ? `${extra.medal[0].toUpperCase()}${extra.medal.slice(1)}` : '';
+    const parts: string[] = [];
+    if (extra.challenge !== null) {
+      const by = (Math.abs(result.lapTimeMs - extra.challenge) / 1000).toFixed(2);
+      parts.push(result.lapTimeMs < extra.challenge ? `You beat the time you were sent by ${by} s.` : `${by} s off the time you were sent.`);
+    }
+    if (won) parts.push(extra.isNewMedal ? `${won} won.` : `${won} pace.`);
+    if (extra.next) parts.push(`${((result.lapTimeMs - extra.next.ms) / 1000).toFixed(2)} s off ${extra.next.medal}.`);
+    line.textContent = parts.join(' ');
+    this.resultsMedalEl.replaceChildren(medalDisc(extra.medal), line);
+    this.resultsMedalEl.classList.toggle('is-new', extra.isNewMedal);
+    this.resultsDriftEl.textContent = `${extra.drift.total.toLocaleString('en-US')}${extra.drift.isBest ? ' (best)' : ''}`;
+    this.shareBtn.textContent = 'Challenge a friend';
+
     this.resultsTimeEl.textContent = formatLapTime(result.lapTimeMs);
     this.resultsBestBadgeEl.hidden = !result.isNewBest;
     this.resultsBestTimeEl.textContent = result.bestTimeMs !== null ? formatLapTime(result.bestTimeMs) : '--:--.---';

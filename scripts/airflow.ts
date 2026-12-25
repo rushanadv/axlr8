@@ -1,7 +1,7 @@
 /**
  * Blows air over each car and saves the average flow, which the garage draws as smoke and surface pressure.
  *
- *   npm run airflow            both cars
+ *   npm run airflow            every car
  *   npm run airflow -- gt      one of them
  *
  * Lattice Boltzmann (D3Q19) with a Smagorinsky eddy viscosity, on half the car: left and right are mirror images.
@@ -10,6 +10,8 @@
  */
 import fs from 'node:fs';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { AIR, type AirCar } from '../src/garage/airGrid';
 import { GT_SHAPE, WEDGE_SHAPE, bodyPanels, hoopWing } from '../src/car/bodySurface';
 
@@ -21,6 +23,24 @@ const NZ = 190;
 const Z0 = AIR.z0 - 26 * D;
 const N = NX * NY * NZ;
 const at = (x: number, y: number, z: number) => x + NX * (y + NY * z);
+
+/** The race car's shape comes from its model file. */
+const apex = new Map<string, THREE.BufferGeometry>();
+async function loadApex(): Promise<void> {
+  const file = fs.readFileSync('public/cars/apex.glb');
+  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer, '');
+  scene.updateMatrixWorld(true);
+  scene.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const g = o.geometry as THREE.BufferGeometry;
+    const p = g.getAttribute('position');
+    const v = new THREE.Vector3();
+    const metres = new THREE.Float32BufferAttribute(new Float32Array(p.count * 3), 3);
+    for (let i = 0; i < p.count; i++) metres.setXYZ(i, ...v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).toArray());
+    g.setAttribute('position', metres);
+    apex.set(o.name, g);
+  });
+}
 
 /** Which cells the car fills. */
 function voxels(id: AirCar): Uint8Array {
@@ -37,7 +57,7 @@ function voxels(id: AirCar): Uint8Array {
     }
   };
   // Body and cabin: everything between the floor pan and the highest skin above it
-  for (const g of [panels.buildHull(), panels.buildCabinPatch(-0.98, id === 'gt' ? 1.95 : 1.82, 0, 1, 0)]) {
+  for (const g of id === 'apex' ? [apex.get('paint')!, apex.get('glass')!] : [panels.buildHull(), panels.buildCabinPatch(-0.98, id === 'gt' ? 1.95 : 1.82, 0, 1, 0)]) {
     eachTriangle(g, (a, b, c) => {
       const det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
       if (Math.abs(det) < 1e-9) return;
@@ -68,11 +88,14 @@ function voxels(id: AirCar): Uint8Array {
       for (let j = 0; j < NY; j++) if ((j + 0.5) * D > floor && (j + 0.5) * D < top[i + NX * k]) solid[at(i, j, k)] = 1;
     }
   }
-  for (const [a, r] of [[shape.front, 0.34], [shape.rear, 0.355]] as const) fill((x, y, z) => x > 0.71 && x < 0.99 && Math.hypot(y - r, z - a.z) < r);
+  const axles = id === 'apex' ? [[-1.28, 0.355], [1.235, 0.375]] : [[shape.front.z, 0.34], [shape.rear.z, 0.355]];
+  for (const [az, r] of axles) fill((x, y, z) => x > 0.71 && x < (id === 'apex' ? 1.13 : 0.99) && Math.hypot(y - r, z - az) < r);
   fill((x, y, z) => x > 0.78 && x < 1.0 && Math.abs(y - 0.84) < 0.05 && Math.abs(z + 0.56) < 0.05); // mirror
-  if (id === 'wedge') {
+  if (id !== 'gt') {
+    // Wings are thin: mark every cell their skin passes through
     const p = new THREE.Vector3();
-    eachTriangle(hoopWing(), (a, b, c) => {
+    eachTriangle(id === 'wedge' ? hoopWing() : apex.get('solid')!, (a, b, c) => {
+      if (id === 'apex' && Math.min(a.y, b.y, c.y) < 1.1 && Math.max(a.z, b.z, c.z) < 1.8 && Math.min(a.z, b.z, c.z) > -1.9) return;
       for (let u = 0; u <= 1; u += 0.1) {
         for (let v = 0; u + v <= 1; v += 0.1) {
           p.set(0, 0, 0).addScaledVector(a, u).addScaledVector(b, v).addScaledVector(c, 1 - u - v);
@@ -227,5 +250,6 @@ function run(id: AirCar): void {
   console.log(`${id}: fastest ${fastest.toFixed(2)}x, pressure ${low.toFixed(2)} to ${high.toFixed(2)}, ${((Date.now() - began) / 1000).toFixed(0)} s`);
 }
 
+await loadApex();
 const asked = process.argv.slice(2) as AirCar[];
-for (const id of asked.length ? asked : (['wedge', 'gt'] as const)) run(id);
+for (const id of asked.length ? asked : (['wedge', 'gt', 'apex'] as const)) run(id);

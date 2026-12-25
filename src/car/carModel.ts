@@ -1,11 +1,8 @@
 import * as THREE from 'three';
 import type { CarState } from '../types';
 import { LAYER_NEAR_CASTER, castsShadow, patchDaylight } from '../world/atmosphere';
-import { LAYER_SECONDARY_VIEWS } from '../world/vegetation';
 import { GT_SHAPE, WEDGE_SHAPE, bodyPanels, hoopWing, type Axle } from './bodySurface';
-import type { CarSpec } from './specs';
-import { AIR_RAMP } from '../garage/airRamp';
-import { AIR } from '../garage/airGrid';
+import { createGloss } from './carPaint';
 
 export interface CarModelHandle {
   group: THREE.Group;
@@ -172,7 +169,7 @@ const LEAN = 0.034;
  * Two original designs with no real make, badge or logo: an 1980s-style wedge and a rounded fastback GT.
  * Nose at -Z, tail at +Z. Static parts are merged by material to keep draw calls low.
  */
-export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id']): CarModelHandle {
+export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'): CarModelHandle {
   const isGt = id === 'gt';
   const shape = isGt ? GT_SHAPE : WEDGE_SHAPE;
   const { buildHull, buildTailBlade, tailZ, buildCabinPatch, buildArchLip, buildWheelWell, buildSplitter } = bodyPanels(shape);
@@ -299,55 +296,9 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
     })
   );
 
-  // Live reflections: a small cube probe around the car, one face per frame
-  const probeRT = new THREE.WebGLCubeRenderTarget(256, {
-    type: THREE.HalfFloatType,
-    generateMipmaps: true,
-    minFilter: THREE.LinearMipmapLinearFilter,
-  });
-  const probe = new THREE.CubeCamera(0.5, 5000, probeRT);
-  probe.coordinateSystem = renderer.coordinateSystem;
-  probe.updateCoordinateSystem();
-  for (const face of probe.children) face.layers.enable(LAYER_SECONDARY_VIEWS);
-  const probeUniforms = { uProbe: { value: probeRT.texture }, uProbeOn: { value: 0 } };
-  let probeFace = 0;
-  let probeFaces = 0;
-
-  const noAir = trackTex(new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1));
-  noAir.needsUpdate = true;
-  const airUniforms = { uAir: { value: noAir }, uAirOn: { value: 0 } };
-
-  const glossy = (mat: THREE.MeshPhysicalMaterial, colorGlsl = '') =>
-    patchDaylight(mat, (shader) => {
-      Object.assign(shader.uniforms, probeUniforms, lampUniforms, airUniforms);
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform samplerCube uProbe;\nuniform float uProbeOn;\nuniform float uTail;\nuniform float uReverse;\nuniform sampler3D uAir;\nuniform float uAirOn;\n' + AIR_RAMP)
-        .replace(
-          '#include <opaque_fragment>',
-          `if (uAirOn > 0.0) {
-            // Pressure just outside the skin, with a line at every tenth of the range
-            vec3 face = normalize(cross(dFdx(vObjPos), dFdy(vObjPos)));
-            vec3 cell = vec3(abs(vObjPos.x + face.x * 0.05), vObjPos.y + face.y * 0.05, vObjPos.z + face.z * 0.05 - ${AIR.z0.toFixed(2)}) / ${AIR.cell.toFixed(3)};
-            float cp = mix(${AIR.cpLow.toFixed(2)}, ${AIR.cpHigh.toFixed(2)}, texture(uAir, cell / vec3(${AIR.nx}.0, ${AIR.ny}.0, ${AIR.nz}.0)).a);
-            float level = cp * 8.0;
-            float line = 1.0 - smoothstep(0.0, 1.4, abs(fract(level + 0.5) - 0.5) / max(fwidth(level), 1e-4)) * smoothstep(0.004, 0.02, fwidth(level));
-            vec3 skin = airRamp(cp * (cp < 0.0 ? 1.05 : 1.15)) * (0.34 + 0.42 * (face.y * 0.5 + 0.5)) * (1.0 - 0.28 * line);
-            outgoingLight = mix(outgoingLight, skin + outgoingLight * 0.12, uAirOn);
-            diffuseColor.a = mix(diffuseColor.a, 1.0, uAirOn);
-          }
-          #include <opaque_fragment>`,
-        )
-        .replace('#include <color_fragment>', `#include <color_fragment>\n${colorGlsl}`)
-        .replace(
-          '#include <lights_fragment_maps>',
-          `#include <lights_fragment_maps>
-          vec3 probeDir = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
-          clearcoatRadiance = mix(clearcoatRadiance, min(textureLod(uProbe, probeDir, clamp(log2(length(fwidth(probeDir)) * 200.0), 0.0, 5.0)).rgb, vec3(12.0)), uProbeOn);
-          radiance = mix(radiance, min(textureLod(uProbe, probeDir, 3.5).rgb, vec3(6.0)), uProbeOn);`,
-        );
-    });
+  const gloss = createGloss(renderer, group);
+  const { glossy, lampUniforms } = gloss;
   // GT lamps and openings, placed by position on the skin. d is a distance in metres from each outline.
-  const lampUniforms = { uTail: { value: 0.7 }, uReverse: { value: 0 } };
   const gtDetail = /* glsl */ `
     if (op.z < -1.55) {
       float e = (length((op.xy * vec2(sign(op.x), 1.0) - vec2(0.655, 0.60)) / vec2(0.105, 0.115)) - 1.0) * 0.11;
@@ -814,33 +765,12 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
   }
   for (const part of [bodyPivot, tyresMesh, rimsMesh]) castsShadow(part, LAYER_NEAR_CASTER);
 
-  function renderReflections(scene: THREE.Scene): void {
-    probe.position.copy(group.position);
-    probe.position.y += 0.9;
-    probe.updateMatrixWorld(true);
-    group.visible = false;
-    const prev = renderer.getRenderTarget();
-    probeRT.texture.generateMipmaps = probeFace === 5;
-    renderer.setRenderTarget(probeRT, probeFace);
-    renderer.clear();
-    renderer.render(scene, probe.children[probeFace] as THREE.PerspectiveCamera);
-    renderer.setRenderTarget(prev);
-    group.visible = true;
-    probeFace = (probeFace + 1) % 6;
-    if (++probeFaces >= 6) probeUniforms.uProbeOn.value = 1;
-  }
-
-  function setPressure(field: THREE.Data3DTexture | null, on: number): void {
-    airUniforms.uAir.value = field ?? noAir;
-    airUniforms.uAirOn.value = on;
-  }
-
   function dispose(): void {
-    probeRT.dispose();
+    gloss.dispose();
     for (const g of disposables.geometries) g.dispose();
     for (const m of disposables.materials) m.dispose();
     for (const t of disposables.textures) t.dispose();
   }
 
-  return { group, wheels: wheelSpecs, renderReflections, update, setPressure, setSkin: (on) => (airUniforms.uAirOn.value = on), dispose };
+  return { group, wheels: wheelSpecs, renderReflections: gloss.renderReflections, update, setPressure: gloss.setPressure, setSkin: gloss.setSkin, dispose };
 }

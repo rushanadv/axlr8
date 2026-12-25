@@ -14,6 +14,7 @@
     "build-city": "node scripts/build-city.mjs",
     "lap-data": "esbuild scripts/lap-data.ts --bundle --platform=node --format=esm --outfile=.cache/lap-data.mjs --log-level=error && node .cache/lap-data.mjs",
     "landing-maps": "node scripts/landing-maps.mjs",
+    "pack-car": "node scripts/pack-car.mjs",
     "airflow": "esbuild scripts/airflow.ts --bundle --platform=node --format=esm --outfile=.cache/airflow.mjs --log-level=error && node .cache/airflow.mjs"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "@types/earcut": "^3.0.0",
     "@types/three": "0.187.0",
     "earcut": "^3.0.1",
+    "meshoptimizer": "1.1.1",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   }

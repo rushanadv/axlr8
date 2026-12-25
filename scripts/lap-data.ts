@@ -134,4 +134,7 @@ const cars = Object.fromEntries(CAR_SPECS.map((c) => [c.id, measure(c)]));
 console.log(cars);
 fs.writeFileSync('src/landing/circuits.json', JSON.stringify({ cars, tracks: out }));
 console.log(`src/landing/circuits.json ${(fs.statSync('src/landing/circuits.json').size / 1024).toFixed(0)} KB`);
+// The game only needs the lap times: they are what the gold medals ask for
+const par = Object.fromEntries(Object.entries(out).map(([id, t]) => [id, (t as { laps: Record<string, number> }).laps]));
+fs.writeFileSync('src/game/parTimes.json', `${JSON.stringify(par, null, 2)}\n`);
 if (failed) process.exitCode = 1;

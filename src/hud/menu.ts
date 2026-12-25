@@ -131,7 +131,7 @@ export class PauseMenu {
     svg('path', { d: 'M0-92L62 70 0 34-62 70z', class: 'you-arrow' }, this.you);
 
     const go = el('div', 'menu-go');
-    const restart = this.way('Restart lap', 'back', '', () => callbacks.onRestart());
+    const restart = this.way('Restart lap', 'back', 'T', () => callbacks.onRestart());
     const reset = this.way('Last checkpoint', 'left', 'R', () => this.act('reset'));
     this.introBtn = this.way('Watch the map intro', 'view', '', () => callbacks.onReplayIntro());
     const quit = this.way('Quit to title', 'off', '', () => callbacks.onTitle());
