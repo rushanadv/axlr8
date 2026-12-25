@@ -17,6 +17,7 @@ export class SoundEngine {
   private noise: AudioBuffer | null = null;
   private spec: CarSpec;
   private muted = false;
+  private volume = 0.8;
   private disposed = false;
   private lastGear = 1;
   private cutTimer = 0;
@@ -90,13 +91,19 @@ export class SoundEngine {
   }
 
   private applyMute(): void {
-    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : this.music ? 0.45 : 0.85, this.ctx.currentTime, 0.03);
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : (this.music ? 0.56 : 1.06) * this.volume, this.ctx.currentTime, 0.03);
   }
 
   /** The embedded player has no volume control, so the car makes room for the music instead. */
   setMusicPlaying(playing: boolean): void {
     if (this.music === playing) return;
     this.music = playing;
+    this.applyMute();
+  }
+
+  /** 0..1, where 0.8 is the level the sounds were balanced at. */
+  setVolume(volume: number): void {
+    this.volume = volume;
     this.applyMute();
   }
 

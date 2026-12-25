@@ -1,13 +1,21 @@
-import type { GameMode } from '../types';
 import { isShortLink, parseSpotifyLink, toUri, toUrl, type SpotifyItem } from './link';
 
+interface Playback {
+  isPaused?: boolean;
+  isBuffering?: boolean;
+  duration?: number;
+  position?: number;
+  playingURI?: string;
+}
 /** Spotify's embedded player, as documented at developer.spotify.com/documentation/embeds. */
 interface Controller {
   loadUri(uri: string): void;
   play(): void;
-  togglePlay(): void;
+  pause(): void;
+  resume(): void;
+  restart(): void;
   destroy(): void;
-  addListener(event: string, fn: (e: { data?: { isPaused?: boolean } }) => void): void;
+  addListener(event: string, fn: (e: { data?: Playback }) => void): void;
 }
 interface IframeApi {
   createController(el: HTMLElement, options: { uri: string; width: string; height: number }, done: (c: Controller) => void): void;
@@ -23,6 +31,12 @@ interface Pick {
   title: string;
 }
 
+/** What is playing, for the small label on the driving display. Null when no music has been chosen. */
+export interface NowPlaying {
+  title: string;
+  playing: boolean;
+}
+
 const SUGGESTED: readonly Pick[] = [
   { uri: 'spotify:playlist:37i9dQZF1DXdLEN7aqioXM', title: 'Retrowave // Outrun' },
   { uri: 'spotify:playlist:37i9dQZF1DWWY64wDtewQt', title: 'phonk' },
@@ -32,12 +46,14 @@ const SUGGESTED: readonly Pick[] = [
   { uri: 'spotify:playlist:37i9dQZF1DWWMOmoXKqHTD', title: 'Songs to Sing in the Car' },
 ];
 const RECENT_KEY = 'axlr8.music';
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>';
+const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z" fill="currentColor"/></svg>';
 
 function readRecent(): Pick[] {
   try {
     const list = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') as unknown;
     if (!Array.isArray(list)) return [];
-    return list.filter((p): p is Pick => typeof p?.uri === 'string' && typeof p?.title === 'string' && parseSpotifyLink(p.uri) !== null).slice(0, 4);
+    return list.filter((p): p is Pick => typeof p?.uri === 'string' && typeof p?.title === 'string' && parseSpotifyLink(p.uri) !== null).slice(0, 3);
   } catch {
     return [];
   }
@@ -62,73 +78,78 @@ async function lookUp(item: SpotifyItem): Promise<string | null> {
   }
 }
 
-/** Music from Spotify: a dialog to choose it and a small player that stays on screen. Nothing is requested from Spotify until something is chosen. */
+/** Short links hide the real address. Spotify gives it away in the player address it would embed. */
+async function openShortLink(link: string): Promise<{ item: SpotifyItem; title: string } | null> {
+  try {
+    const url = /^https?:/i.test(link) ? link : `https://${link}`;
+    const res = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const found = (await res.json()) as { title?: string; iframe_url?: string };
+    const item = parseSpotifyLink(found.iframe_url ?? '');
+    return item && { item, title: found.title ?? `Spotify ${item.kind}` };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Music from Spotify, as one panel that stays where it is on the pause screen. Spotify's own player sits inside it,
+ * but it can cover itself with an advert, so the game has its own play button, song name and progress line.
+ * Nothing is requested from Spotify until something is chosen.
+ */
 export class MusicPlayer {
-  private readonly dialog = document.createElement('dialog');
+  readonly element = document.createElement('section');
+  private readonly now = document.createElement('div');
+  private readonly toggleBtn = document.createElement('button');
+  private readonly songEl = document.createElement('p');
+  private readonly noteEl = document.createElement('p');
+  private readonly bar = document.createElement('i');
+  private readonly frame = document.createElement('div');
   private readonly input = document.createElement('input');
   private readonly error = document.createElement('p');
-  private readonly recentWrap = document.createElement('div');
-  private readonly dock = document.createElement('section');
-  private readonly frame = document.createElement('div');
-  private readonly message = document.createElement('p');
+  private readonly picks = document.createElement('div');
+  private readonly titles = new Map<string, string>();
   private api: Promise<IframeApi> | null = null;
   private controller: Controller | null = null;
-  private mode: GameMode = 'title';
+  private chosen: Pick | null = null;
+  private song = '';
+  private songUri = '';
+  private playing = false;
+  private ended = false;
+  /** Goes up with every choice, so answers about an earlier one are ignored. */
   private request = 0;
+  private stallTimer = 0;
+  private endTimer = 0;
+  private tabbing = false;
 
-  constructor(root: HTMLElement, private readonly onPlaying: (playing: boolean) => void) {
-    this.buildDialog();
-    this.dock.className = 'music-dock is-title';
-    this.dock.hidden = true;
-    this.dock.setAttribute('aria-label', 'Music');
-    this.frame.className = 'music-frame';
-    this.message.className = 'music-message';
-    this.message.hidden = true;
-    const bar = document.createElement('div');
-    bar.className = 'music-bar';
-    bar.append(this.button('Change music', () => this.open()), this.button('Remove', () => this.remove()));
-    this.dock.append(this.frame, this.message, bar);
-    root.append(this.dock, this.dialog);
-
-    // Clicking the player moves the keyboard into Spotify's frame, which would leave the car without a driver
+  constructor(private readonly onChange: (now: NowPlaying | null) => void) {
+    this.build();
+    // Clicking Spotify's frame takes the keyboard with it: no more Escape, and no driving. Hand it straight back,
+    // unless the player got there on purpose with the Tab key.
+    window.addEventListener('keydown', (e) => (this.tabbing = e.key === 'Tab'), true);
+    window.addEventListener('pointerdown', () => (this.tabbing = false), true);
     window.addEventListener('blur', () => {
+      if (this.tabbing) return;
       setTimeout(() => {
-        if (this.driving() && document.activeElement instanceof HTMLIFrameElement) this.takeBackKeys();
+        const at = document.activeElement;
+        if (!(at instanceof HTMLIFrameElement)) return;
+        at.blur();
+        window.focus();
       }, 250);
     });
   }
 
-  open(): void {
-    this.showError('');
-    this.renderRecent();
-    this.dialog.showModal();
-    this.input.select();
+  /** Plays or pauses. False when there is no music to play yet. */
+  toggle(): boolean {
+    if (!this.controller) return this.chosen !== null;
+    if (this.playing) this.controller.pause();
+    else if (this.ended) this.controller.restart();
+    else this.controller.resume();
+    return true;
   }
 
-  /** Plays or pauses, or opens the chooser when there is no music yet. */
-  toggle(): void {
-    if (this.controller) this.controller.togglePlay();
-    else if (!this.driving()) this.open();
-  }
-
-  setMode(mode: GameMode): void {
-    this.mode = mode;
-    this.dock.classList.toggle('is-driving', this.driving());
-    this.dock.classList.toggle('is-title', mode === 'title');
-    if (this.driving() && document.activeElement instanceof HTMLIFrameElement) this.takeBackKeys();
-  }
-
-  setVisible(visible: boolean): void {
-    this.dock.classList.toggle('is-hidden', !visible);
-  }
-
-  private driving(): boolean {
-    return this.mode === 'racing' || this.mode === 'countdown';
-  }
-
-  private takeBackKeys(): void {
-    (document.activeElement as HTMLElement | null)?.blur();
-    window.focus();
+  focusInput(): void {
+    this.input.focus();
   }
 
   private button(text: string, onClick: () => void): HTMLButtonElement {
@@ -139,37 +160,55 @@ export class MusicPlayer {
     return b;
   }
 
-  private buildDialog(): void {
-    const d = this.dialog;
-    d.className = 'music-dialog';
-    d.setAttribute('aria-labelledby', 'music-title');
-    // The game listens for keys on the window; what is typed here is not for the car
-    for (const type of ['keydown', 'keyup'] as const) d.addEventListener(type, (e) => e.stopPropagation());
-    d.addEventListener('click', (e) => {
-      if (e.target === d) d.close();
-    });
-
-    const title = document.createElement('h2');
+  private build(): void {
+    const el = this.element;
+    el.className = 'music';
+    el.setAttribute('aria-labelledby', 'music-title');
+    const title = document.createElement('h3');
     title.id = 'music-title';
-    title.textContent = 'Choose music';
+    title.textContent = 'Music';
+
+    this.now.className = 'music-now';
+    this.now.hidden = true;
+    this.toggleBtn.type = 'button';
+    this.toggleBtn.className = 'music-toggle';
+    this.toggleBtn.addEventListener('click', () => this.toggle());
+    const text = document.createElement('div');
+    this.songEl.className = 'music-song';
+    this.noteEl.className = 'music-note';
+    this.noteEl.setAttribute('role', 'status');
+    text.append(this.songEl, this.noteEl);
+    const line = document.createElement('div');
+    line.className = 'music-line';
+    line.append(this.bar);
+    const off = this.button('Turn off', () => this.remove());
+    off.className = 'music-off';
+    this.now.append(this.toggleBtn, text, off, line);
+    this.frame.className = 'music-frame';
+    this.frame.hidden = true;
 
     const form = document.createElement('form');
     form.noValidate = true;
     const label = document.createElement('label');
     label.htmlFor = 'music-link';
-    label.textContent = 'Paste a Spotify link';
+    label.textContent = 'Paste any Spotify link';
     this.input.id = 'music-link';
     this.input.type = 'url';
     this.input.autocomplete = 'off';
     this.input.spellcheck = false;
-    this.input.placeholder = 'https://open.spotify.com/track/…';
+    this.input.placeholder = 'Paste any Spotify link';
     this.input.setAttribute('aria-describedby', 'music-error');
+    // What is typed here is not for the car. Escape still closes the pause screen.
+    for (const type of ['keydown', 'keyup'] as const) {
+      this.input.addEventListener(type, (e) => {
+        if (e.key !== 'Escape') e.stopPropagation();
+      });
+    }
     this.error.id = 'music-error';
     this.error.className = 'music-error';
     this.error.setAttribute('role', 'alert');
     const play = document.createElement('button');
     play.type = 'submit';
-    play.className = 'music-play';
     play.textContent = 'Play';
     const row = document.createElement('div');
     row.className = 'music-row';
@@ -180,34 +219,24 @@ export class MusicPlayer {
       void this.playLink(this.input.value, play);
     });
 
-    const suggested = document.createElement('div');
-    suggested.className = 'music-list';
-    const heading = document.createElement('h3');
-    heading.textContent = 'Or pick a Spotify playlist';
-    suggested.append(heading, ...SUGGESTED.map((p) => this.pickButton(p)));
-    this.recentWrap.className = 'music-list';
-
-    const note = document.createElement('p');
-    note.className = 'music-note';
-    note.textContent = 'Signed in to Spotify in this browser, you hear whole songs. If not, Spotify plays short previews.';
-    const close = this.button('Close', () => d.close());
-    close.className = 'music-close';
-    d.append(title, form, this.recentWrap, suggested, note, close);
+    this.picks.className = 'music-picks';
+    this.renderPicks();
+    const hint = document.createElement('p');
+    hint.className = 'music-hint';
+    hint.textContent = 'Sign in to Spotify in this browser for whole songs. Otherwise you hear previews.';
+    el.append(title, this.now, this.frame, form, this.picks, hint);
   }
 
-  private pickButton(p: Pick): HTMLButtonElement {
-    return this.button(p.title, () => {
-      const item = parseSpotifyLink(p.uri);
-      if (item) this.start(item, p.title);
-    });
-  }
-
-  private renderRecent(): void {
+  private renderPicks(): void {
     const recent = readRecent();
-    this.recentWrap.hidden = recent.length === 0;
-    const heading = document.createElement('h3');
-    heading.textContent = 'Your links';
-    this.recentWrap.replaceChildren(heading, ...recent.map((p) => this.pickButton(p)));
+    const list = [...recent, ...SUGGESTED.filter((p) => !recent.some((r) => r.uri === p.uri))];
+    this.picks.replaceChildren(
+      ...list.map((p) => {
+        const b = this.button(p.title, () => this.start(p));
+        b.setAttribute('aria-pressed', String(p.uri === this.chosen?.uri));
+        return b;
+      }),
+    );
   }
 
   private showError(text: string): void {
@@ -216,68 +245,169 @@ export class MusicPlayer {
   }
 
   private async playLink(text: string, submit: HTMLButtonElement): Promise<void> {
-    if (!text.trim()) return this.showError('Paste a link first. In Spotify, choose Share, then Copy link.');
-    if (isShortLink(text)) return this.showError('This is a short link. Open it in a browser, then paste the full address from there.');
-    const item = parseSpotifyLink(text);
-    if (!item) return this.showError('That is not a Spotify song, album, playlist, artist or podcast link.');
+    this.showError('');
+    const link = text.trim();
+    if (!link) return this.showError('Paste a link first. In Spotify, choose Share, then Copy link.');
+    const short = isShortLink(link);
+    let item = parseSpotifyLink(link);
+    if (!item && !short) return this.showError('That is not a Spotify song, album, playlist, artist or podcast link.');
     submit.disabled = true;
-    const title = await lookUp(item);
+    const request = ++this.request;
+    const opened = short ? await openShortLink(link) : null;
+    item = opened?.item ?? item;
+    const title = opened?.title ?? (item ? await lookUp(item) : null);
     submit.disabled = false;
+    if (request !== this.request) return; // something else was picked meanwhile
+    if (!item) return this.showError('That short link would not open. Open it in a browser, then paste the full address from there.');
     if (title === null) return this.showError('Spotify has nothing at that link. It may be private or removed.');
-    if (!this.dialog.open) return;
+    const uri = toUri(item);
     try {
-      const uri = toUri(item);
-      localStorage.setItem(RECENT_KEY, JSON.stringify([{ uri, title }, ...readRecent().filter((p) => p.uri !== uri)].slice(0, 4)));
+      localStorage.setItem(RECENT_KEY, JSON.stringify([{ uri, title }, ...readRecent().filter((p) => p.uri !== uri)].slice(0, 3)));
     } catch {
       // Storage is off: the link still plays
     }
     this.input.value = '';
-    this.start(item, title);
+    this.start({ uri, title });
   }
 
-  private start(item: SpotifyItem, title: string): void {
-    this.dialog.close();
-    this.dock.hidden = false;
-    this.dock.setAttribute('aria-label', `Music: ${title}`);
-    const uri = toUri(item);
-    if (this.controller) {
-      this.controller.loadUri(uri);
-      this.controller.play();
+  private start(pick: Pick): void {
+    this.showError('');
+    if (this.controller && this.chosen?.uri === pick.uri) {
+      // Spotify ignores a link that is already loaded
+      this.controller.restart();
       return;
     }
     const request = ++this.request;
-    this.say('Loading Spotify');
+    clearTimeout(this.endTimer);
+    this.chosen = pick;
+    this.song = '';
+    this.songUri = '';
+    this.ended = false;
+    this.playing = false;
+    this.now.hidden = false;
+    this.frame.hidden = false;
+    this.bar.style.scale = '0 1';
+    this.renderPicks();
+    this.render('Loading');
+    this.watchForStall(request);
+    if (this.controller) {
+      this.controller.loadUri(pick.uri); // 'ready' starts it
+      return;
+    }
     this.loadApi().then(
       (api) => {
         if (request !== this.request) return;
         const slot = document.createElement('div');
         this.frame.replaceChildren(slot);
-        api.createController(slot, { uri, width: '100%', height: 80 }, (c) => {
-          if (request !== this.request) return c.destroy();
+        api.createController(slot, { uri: pick.uri, width: '100%', height: 152 }, (c) => {
+          if (this.chosen === null || this.controller) return c.destroy();
           this.controller = c;
-          this.say('');
+          c.addListener('playback_update', (e) => this.onPlayback(e.data ?? {}));
+          // Every link loads a new page into the frame, and only a finished one can be told to play
           c.addListener('ready', () => c.play());
-          c.addListener('playback_update', (e) => this.onPlaying(e.data?.isPaused === false));
+          c.addListener('error', () => {
+            clearTimeout(this.stallTimer);
+            this.playing = false;
+            this.render('Spotify could not play that link');
+          });
+          if (request !== this.request) c.loadUri(this.chosen.uri);
         });
       },
       () => {
-        if (request === this.request) this.say('Spotify did not load. Check your connection or ad blocker, then choose again.');
+        if (request !== this.request) return;
+        this.remove();
+        this.showError('Spotify did not load. Check your connection or ad blocker, then try again.');
       },
     );
   }
 
-  private say(text: string): void {
-    this.message.textContent = text;
-    this.message.hidden = text === '';
+  /** Some browsers refuse to start sound by themselves; then Spotify's own button has to be pressed once. */
+  private watchForStall(request: number): void {
+    clearTimeout(this.stallTimer);
+    this.stallTimer = window.setTimeout(() => {
+      if (request === this.request && !this.playing) this.render('Press play in the Spotify player');
+    }, 9000);
+  }
+
+  private onPlayback(p: Playback): void {
+    if (!this.chosen) return;
+    const duration = p.duration ?? 0;
+    const position = p.position ?? 0;
+    const playing = p.isPaused === false && p.isBuffering !== true;
+    clearTimeout(this.endTimer);
+    if (duration > 0 && position >= duration - 20) {
+      // At the end of a song Spotify still says "not paused", then falls silent. A playlist soon reports its next song.
+      this.endTimer = window.setTimeout(() => {
+        this.ended = true;
+        this.playing = false;
+        this.render('Finished');
+      }, 1500);
+    } else {
+      this.ended = false;
+    }
+    this.bar.style.scale = `${duration > 0 ? Math.min(1, position / duration) : 0} 1`;
+    if (p.playingURI && p.playingURI !== this.songUri) {
+      this.songUri = p.playingURI;
+      void this.nameSong(p.playingURI);
+    }
+    // A short wait for data mid-song is not a pause
+    if (p.isBuffering && p.isPaused === false) return;
+    if (playing) clearTimeout(this.stallTimer);
+    if (playing !== this.playing || this.noteEl.textContent !== this.note(playing)) {
+      this.playing = playing;
+      this.render();
+    }
+  }
+
+  private async nameSong(uri: string): Promise<void> {
+    const item = parseSpotifyLink(uri);
+    if (!item) return;
+    let title = this.titles.get(uri);
+    if (!title) {
+      try {
+        const res = await oembed(item);
+        title = res.ok ? ((await res.json()) as { title?: string }).title : undefined;
+      } catch {
+        // The name of the playlist will do
+      }
+      if (title) this.titles.set(uri, title);
+    }
+    if (uri !== this.songUri) return;
+    this.song = title ?? '';
+    this.render();
+  }
+
+  private note(playing: boolean): string {
+    const from = this.song && this.chosen && this.song !== this.chosen.title ? this.chosen.title : '';
+    if (!playing) return 'Paused';
+    return from ? `From ${from}` : 'Playing';
+  }
+
+  private render(note?: string): void {
+    const title = this.song || this.chosen?.title || '';
+    this.songEl.textContent = title;
+    this.songEl.title = title;
+    this.noteEl.textContent = note ?? this.note(this.playing);
+    this.toggleBtn.innerHTML = this.playing ? PAUSE : PLAY;
+    this.toggleBtn.setAttribute('aria-label', this.playing ? 'Pause music' : 'Play music');
+    this.element.classList.add('has-music');
+    this.onChange(this.chosen ? { title, playing: this.playing } : null);
   }
 
   private remove(): void {
     this.request++;
+    clearTimeout(this.endTimer);
+    clearTimeout(this.stallTimer);
     this.controller?.destroy();
     this.controller = null;
+    this.chosen = null;
+    this.playing = false;
     this.frame.replaceChildren();
-    this.dock.hidden = true;
-    this.onPlaying(false);
+    this.frame.hidden = true;
+    this.now.hidden = true;
+    this.element.classList.remove('has-music');
+    this.renderPicks();
+    this.onChange(null);
   }
 
   private loadApi(): Promise<IframeApi> {

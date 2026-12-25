@@ -1,5 +1,6 @@
 import { MusicPlayer } from './music/player';
 import './style.css';
+import { loadOptions, saveOptions } from './options';
 import * as THREE from 'three';
 import earcut from 'earcut';
 import type { CarInput, CarState, CityData, QualityTier } from './types';
@@ -227,10 +228,12 @@ async function boot(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui-root') as HTMLElement;
 
+  const options = loadOptions();
   const isLowParam = new URLSearchParams(window.location.search).get('quality') === 'low';
-  let quality: QualityTier = isLowParam ? 'low' : 'high';
+  let quality: QualityTier = isLowParam ? 'low' : options.quality;
   const motionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let reducedMotion = motionMedia.matches;
+  const wantsStill = () => (options.motion === null ? motionMedia.matches : !options.motion);
+  let reducedMotion = wantsStill();
 
   const params = new URLSearchParams(window.location.search);
   const track = trackById(params.get('track'));
@@ -372,12 +375,53 @@ async function boot(): Promise<void> {
     postFx?.setQuality(quality);
     smoke.setAmount(quality === 'high' ? 1 : 0.5);
     hud?.setQuality(quality);
+    showOptions();
     lowFpsTimer = 0;
+  }
+
+  /** What the pause screen shows is what is in force, whoever changed it. */
+  function showOptions(): void {
+    hud?.setOptions({ ...options, quality }, !reducedMotion);
+  }
+
+  function applyMotion(): void {
+    reducedMotion = wantsStill();
+    chaseCamera.setReducedMotion(reducedMotion);
+    postFx?.setReducedMotion(reducedMotion);
+    showOptions();
+  }
+
+  function changeOptions(change: Partial<typeof options>): void {
+    Object.assign(options, change);
+    saveOptions(options);
+    if (change.quality) applyQuality(change.quality);
+    if (change.motion !== undefined) applyMotion();
+    if (change.volume !== undefined) {
+      sound.setVolume(options.volume);
+      if (sound.isMuted() && options.volume > 0) hud?.setMuted(sound.toggleMute());
+    }
+    showOptions();
+  }
+
+  function resetCar(): void {
+    const cp = data.checkpoints[carPhysics.getState().checkpointIndex] ?? data.checkpoints[0];
+    carPhysics.resetToCheckpoint(cp);
+    lastCarX = cp.x;
+    lastCarZ = cp.z;
+    sound?.playReset();
+  }
+
+  /** Which side of the car the road opens out on: +1 right, -1 left. */
+  function openSide(s: CarState): number {
+    let best = data.route[0];
+    for (const p of data.route) if ((p.x - s.x) ** 2 + (p.z - s.z) ** 2 < (best.x - s.x) ** 2 + (best.z - s.z) ** 2) best = p;
+    return (best.x - s.x) * Math.cos(s.yaw) - (best.z - s.z) * Math.sin(s.yaw) >= 0 ? 1 : -1;
   }
 
   function selectCar(id: string): void {
     const next = CAR_SPECS.find((c) => c.id === id);
-    if (!next || flow?.getMode() !== 'title') return;
+    const mode = flow?.getMode();
+    if (!next || (mode !== 'title' && mode !== 'paused' && mode !== 'results')) return;
     titleStart = elapsed;
     if (next === car) return;
     car = next;
@@ -398,6 +442,7 @@ async function boot(): Promise<void> {
     carPhysics.setSpec(car);
     sound.setCar(car);
     hud?.setCar(id);
+    if (mode === 'paused') startNewRace(); // half a lap in one car and half in the other would not count
   }
 
   function startNewRace(): void {
@@ -413,13 +458,26 @@ async function boot(): Promise<void> {
     flow.startRace();
   }
 
-  const music = new MusicPlayer(uiRoot, (playing) => sound?.setMusicPlaying(playing));
+  const music = new MusicPlayer((now) => {
+    sound.setMusicPlaying(now?.playing === true);
+    hud?.setMusic(now);
+  });
+  let pausedFor = 0;
+  let pausedTurn = 0.72;
+  const posts = [...vegetation.trunks, ...props.lamps, ...vegetation.shrubs.map((s) => ({ ...s, low: true }))];
+  /** Seconds until the lap goes on, while the camera gets back behind the car. */
+  let resumeIn = 0;
 
   {
     flow = new GameFlow(track.id, {
       onModeChange: (mode, prev) => {
         hud?.setMode(mode, flow?.getBestLapMs() ?? null);
-        music.setMode(mode);
+        resumeIn = 0;
+        if (mode === 'paused') {
+          pausedFor = 0;
+          const state = carPhysics.getState();
+          pausedTurn = chaseCamera.pickShowcase(state, openSide(state), posts);
+        }
         if (mode === 'countdown' || (mode === 'racing' && prev !== 'paused')) {
           if (carPhysics) {
             chaseCamera.beginBlendToChase(mode === 'countdown' ? 0.6 : 0.45);
@@ -445,17 +503,24 @@ async function boot(): Promise<void> {
       },
     });
 
-    hud = new HudController(uiRoot, data, track, {
+    hud = new HudController(uiRoot, data, track, music.element, {
       onSelectCar: selectCar,
-      onMusic: () => music.open(),
-      onHudVisible: (visible) => music.setVisible(visible),
+      onToggleMusic: () => {
+        if (!music.toggle()) music.focusInput();
+      },
+      onOptions: changeOptions,
+      onMenu: (open) => {
+        keys.clear();
+        document.body.classList.toggle('menu-open', open);
+      },
       onRace: () => {
         sound?.unlock();
         startNewRace();
       },
       onResume: () => {
         sound?.unlock();
-        flow?.resume();
+        chaseCamera.beginBlendToChase(0.45);
+        resumeIn = reducedMotion ? 0.001 : 0.45;
       },
       onRestart: () => {
         sound?.unlock();
@@ -469,15 +534,10 @@ async function boot(): Promise<void> {
       },
       onPause: () => flow?.togglePause(),
       onResetCar: () => {
-        if (!carPhysics) return;
-        const cpIdx = carPhysics.getState().checkpointIndex;
-        const cp = data.checkpoints[cpIdx] ?? data.checkpoints[0];
-        carPhysics.resetToCheckpoint(cp);
-        lastCarX = cp.x;
-        lastCarZ = cp.z;
-        sound?.playReset();
+        resetCar();
+        hud?.closeMenu();
       },
-      onToggleQuality: () => applyQuality(quality === 'high' ? 'low' : 'high'),
+      onToggleQuality: () => changeOptions({ quality: quality === 'high' ? 'low' : 'high' }),
       onToggleMute: () => {
         sound?.unlock();
         if (sound) hud?.setMuted(sound.toggleMute());
@@ -494,6 +554,8 @@ async function boot(): Promise<void> {
     hud.setQuality(quality);
     hud.setMuted(false);
     hud.setCar(car.id);
+    sound.setVolume(options.volume);
+    showOptions();
 
     if (carPhysics) {
       const s = carPhysics.getState();
@@ -508,18 +570,14 @@ async function boot(): Promise<void> {
   applyPixelRatio();
   window.addEventListener('resize', applyPixelRatio);
 
-  const onMotionChange = (e: MediaQueryListEvent) => {
-    reducedMotion = e.matches;
-    chaseCamera.setReducedMotion(reducedMotion);
-    postFx?.setReducedMotion(reducedMotion);
-  };
+  const onMotionChange = () => applyMotion();
   motionMedia.addEventListener('change', onMotionChange);
 
   // Input listeners
   const onKeyDown = (e: KeyboardEvent) => {
     const code = e.code;
     // A focused button handles its own Enter and Space
-    if ((code === 'Enter' || code === 'Space') && e.target instanceof HTMLButtonElement && flow?.getMode() !== 'racing') return;
+    if ((code === 'Enter' || code === 'Space') && (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) && flow?.getMode() !== 'racing') return;
     if (
       code === 'ArrowUp' || code === 'ArrowDown' ||
       code === 'ArrowLeft' || code === 'ArrowRight' ||
@@ -537,25 +595,47 @@ async function boot(): Promise<void> {
 
     if (flow) {
       const m = flow.getMode();
+      const menuOpen = hud?.menu.isOpen() ?? false;
+      if (menuOpen && (code === 'Escape' || code === 'Enter')) {
+        hud?.closeMenu();
+        return;
+      }
+      if (menuOpen && code === 'KeyR' && m === 'paused') {
+        resetCar();
+        hud?.closeMenu();
+        return;
+      }
+      if (code === 'KeyQ' && m !== 'intro') {
+        changeOptions({ quality: quality === 'high' ? 'low' : 'high' });
+        return;
+      }
       if (m === 'intro' && (code === 'Space' || code === 'Enter' || code === 'Escape')) {
         flow.skipIntro();
         return;
       }
-      if (m === 'title' && (code === 'Enter' || code === 'Space')) {
+      if (!menuOpen && m === 'title' && (code === 'Enter' || code === 'Space')) {
         startNewRace();
         return;
       }
-      if (m === 'title' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
+      if (!menuOpen && m === 'title' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
         const step = code === 'ArrowRight' ? 1 : CAR_SPECS.length - 1;
         selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + step) % CAR_SPECS.length].id);
         return;
       }
-      if (m === 'results' && (code === 'Enter' || code === 'Space' || code === 'KeyR')) {
+      if (!menuOpen && m === 'results' && (code === 'Enter' || code === 'Space' || code === 'KeyR')) {
         startNewRace();
         return;
       }
       if (code === 'Escape') {
-        flow.togglePause();
+        if (m === 'racing' || m === 'countdown') flow.pause();
+        else {
+          if (m === 'paused') {
+            // Second thoughts while the camera was on its way back behind the car
+            resumeIn = 0;
+            pausedFor = 0;
+          }
+          if (m !== 'intro') hud?.openMenu();
+        }
         return;
       }
       if (code === 'KeyM' && sound) {
@@ -563,20 +643,18 @@ async function boot(): Promise<void> {
         return;
       }
       if (code === 'KeyP') {
-        music.toggle();
+        if (!music.toggle() && menuOpen) {
+          e.preventDefault(); // or the letter lands in the box
+          music.focusInput();
+        }
         return;
       }
       if (code === 'KeyH') {
         hud?.toggleHudVisible();
         return;
       }
-      if (code === 'KeyR' && (m === 'racing' || m === 'countdown') && carPhysics) {
-        const cpIdx = carPhysics.getState().checkpointIndex;
-        const cp = data.checkpoints[cpIdx] ?? data.checkpoints[0];
-        carPhysics.resetToCheckpoint(cp);
-        lastCarX = cp.x;
-        lastCarZ = cp.z;
-        sound?.playReset();
+      if (code === 'KeyR' && (m === 'racing' || m === 'countdown')) {
+        resetCar();
         return;
       }
     } else if (code === 'KeyR' && carPhysics) {
@@ -605,6 +683,10 @@ async function boot(): Promise<void> {
   window.addEventListener('keydown', onKeyDown, { passive: false });
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
+  document.addEventListener('fullscreenchange', () => {
+    // Browsers that keep Escape for themselves leave full screen with it; the player still meant to pause
+    if (!document.fullscreenElement) flow?.pause();
+  });
   canvas.addEventListener('pointerdown', onFirstGesture);
 
   // Simple route-following autopilot for automated lap-time verification
@@ -866,8 +948,16 @@ async function boot(): Promise<void> {
     } else if (interpState && (mode === 'title' || mode === 'intro' || mode === 'results')) {
       const pose = getTitleFlyoverPose(elapsed - titleStart, data, interpState);
       chaseCamera.setFlyover(pose);
+    } else if (interpState && mode === 'paused' && resumeIn <= 0) {
+      pausedFor += dt;
+      chaseCamera.setShowcase(interpState, pausedTurn, pausedFor);
     } else if (interpState) {
       chaseCamera.update(interpState, dt, elapsed);
+    }
+
+    if (resumeIn > 0) {
+      resumeIn -= dt;
+      if (resumeIn <= 0) flow?.resume();
     }
 
     // Update animated world systems

@@ -1,6 +1,9 @@
 import { CAR_SPECS } from '../car/specs';
 import type { CarInput, CarState, CheckpointDef, CityData, GameMode, LapResult, QualityTier } from '../types';
 import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
+import { PauseMenu } from './menu';
+import type { NowPlaying } from '../music/player';
+import type { Options } from '../options';
 import { drawIntroMapOverlay, Minimap } from './minimap';
 import { Tachometer } from './tachometer';
 import type { TrackInfo } from '../tracks';
@@ -8,8 +11,10 @@ import { TouchControls } from './touch';
 import './hud.css';
 
 export interface HudCallbacks {
-  onMusic: () => void;
-  onHudVisible: (visible: boolean) => void;
+  onToggleMusic: () => void;
+  onOptions: (change: Partial<Options>) => void;
+  /** The pause and options screen opened or closed. */
+  onMenu: (open: boolean) => void;
   onRace: () => void;
   onSelectCar: (id: string) => void;
   onResume: () => void;
@@ -21,7 +26,6 @@ export interface HudCallbacks {
   onToggleMute: () => void;
   onReplayIntro: () => void;
   onSkipIntro: () => void;
-  onToggleHud?: () => void;
 }
 
 export class HudController {
@@ -49,7 +53,14 @@ export class HudController {
   private readonly tach: Tachometer;
   private readonly hintsEl: HTMLDivElement;
 
-  private readonly pauseEl: HTMLDivElement;
+  readonly menu: PauseMenu;
+  private readonly musicEl = document.createElement('div');
+  private units: Options['units'] = 'kmh';
+  private readonly unitEl: HTMLSpanElement;
+  private bestMs: number | null = null;
+  private shownCheckpoint = 1;
+  private lastFlow: FlowSnapshot | null = null;
+  private lastCar: CarState | null = null;
   private readonly resultsEl: HTMLDivElement;
   private readonly resultsTimeEl: HTMLDivElement;
   private readonly resultsBestBadgeEl: HTMLSpanElement;
@@ -69,7 +80,7 @@ export class HudController {
   private drivenMs = 0;
   private lastNowSec: number | null = null;
 
-  constructor(root: HTMLElement, cityData: CityData, private readonly track: TrackInfo, callbacks: HudCallbacks) {
+  constructor(root: HTMLElement, cityData: CityData, private readonly track: TrackInfo, music: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
     this.cityData = cityData;
     this.callbacks = callbacks;
@@ -97,18 +108,16 @@ export class HudController {
     const titleTop = document.createElement('div');
     titleTop.className = 'title-top';
 
-    const titleQualBtn = this.makeCompactButton('QUALITY', 'HIGH', () => this.callbacks.onToggleQuality(), 'Toggle graphics quality');
-    const titleMuteBtn = this.makeCompactButton('SOUND', 'ON', () => this.callbacks.onToggleMute(), 'Toggle audio mute');
-    const titleIntroBtn = this.makeCompactButton('INTRO', 'MAP', () => this.callbacks.onReplayIntro(), 'Replay map intro');
-    this.qualityButtons.push(titleQualBtn);
-    this.muteButtons.push(titleMuteBtn);
     const tracksLink = document.createElement('a');
     tracksLink.className = 'title-tracks';
     tracksLink.href = `./index.html#${track.id}`;
     tracksLink.textContent = 'All tracks';
-    const titleMusicBtn = this.makeActionButton('Music', () => this.callbacks.onMusic());
-    titleMusicBtn.classList.add('hud-btn-compact');
-    titleTop.append(tracksLink, titleMusicBtn, titleQualBtn, titleMuteBtn, titleIntroBtn);
+    const titleMusicBtn = this.makeActionButton('Music', () => {
+      this.openMenu();
+      this.menu.element.querySelector<HTMLInputElement>('#music-link')?.focus();
+    });
+    const titleOptionsBtn = this.makeActionButton('Controls and options', () => this.openMenu());
+    titleTop.append(tracksLink, titleMusicBtn, titleOptionsBtn);
 
     const titleCenter = document.createElement('div');
     titleCenter.className = 'title-center';
@@ -208,7 +217,9 @@ export class HudController {
     this.deltaToastEl.className = 'hud-delta-toast';
     this.deltaToastEl.setAttribute('aria-live', 'polite');
 
-    tl.append(timingPlate, this.bestLineEl, this.deltaToastEl);
+    this.musicEl.className = 'hud-music';
+    this.musicEl.hidden = true;
+    tl.append(timingPlate, this.bestLineEl, this.musicEl, this.deltaToastEl);
 
     // Top-center street label
     const tc = document.createElement('div');
@@ -247,10 +258,10 @@ export class HudController {
     this.speedEl = document.createElement('span');
     this.speedEl.className = 'hud-speed-num';
     this.speedEl.textContent = '0';
-    const unit = document.createElement('span');
-    unit.className = 'hud-speed-unit';
-    unit.textContent = 'KM/H';
-    speedBlock.append(this.gearEl, this.speedEl, unit);
+    this.unitEl = document.createElement('span');
+    this.unitEl.className = 'hud-speed-unit';
+    this.unitEl.textContent = 'KM/H';
+    speedBlock.append(this.gearEl, this.speedEl, this.unitEl);
     const dial = document.createElement('div');
     dial.className = 'hud-dial';
     dial.append(this.tach.element, speedBlock);
@@ -267,49 +278,20 @@ export class HudController {
 
     this.racingEl.append(tl, tc, tr, this.minimap.element, br, this.hintsEl);
 
-    // 5. Pause modal
-    this.pauseEl = document.createElement('div');
-    this.pauseEl.className = 'hud-modal';
-    this.pauseEl.hidden = true;
-    const pausePanel = document.createElement('div');
-    pausePanel.className = 'modal-panel';
-
-    const pauseHead = document.createElement('div');
-    pauseHead.className = 'modal-title';
-    pauseHead.textContent = 'Paused';
-
-    const pauseActions = document.createElement('div');
-    pauseActions.className = 'modal-actions-grid';
-
-    const resumeBtn = document.createElement('button');
-    resumeBtn.type = 'button';
-    resumeBtn.className = 'hud-btn hud-btn-primary hud-btn-full';
-    resumeBtn.textContent = 'Resume';
-    resumeBtn.addEventListener('click', () => this.callbacks.onResume());
-
-    const restartBtn = this.makeActionButton('Restart', () => this.callbacks.onRestart());
-    const pauseQualBtn = this.makeCompactButton('QUALITY', 'HIGH', () => this.callbacks.onToggleQuality(), 'Toggle graphics quality');
-    const pauseMuteBtn = this.makeCompactButton('SOUND', 'ON', () => this.callbacks.onToggleMute(), 'Toggle audio mute');
-    const pauseTitleBtn = this.makeActionButton('Title', () => this.callbacks.onTitle());
-    this.qualityButtons.push(pauseQualBtn);
-    this.muteButtons.push(pauseMuteBtn);
-
-    const pauseMusicBtn = this.makeActionButton('Music', () => this.callbacks.onMusic());
-    pauseMusicBtn.classList.add('hud-btn-full');
-    pauseActions.append(resumeBtn, pauseMusicBtn, restartBtn, pauseTitleBtn, pauseQualBtn, pauseMuteBtn);
-
-    const pauseKeys = document.createElement('div');
-    pauseKeys.className = 'pause-keys';
-    pauseKeys.innerHTML =
-      '<span><strong>WASD</strong>Drive</span>' +
-      '<span><strong>SPACE</strong>Drift</span>' +
-      '<span><strong>R</strong>Reset</span>' +
-      '<span><strong>M</strong>Mute car</span>' +
-      '<span><strong>P</strong>Play or pause music</span>' +
-      '<span><strong>H</strong>HUD</span>';
-
-    pausePanel.append(pauseHead, pauseActions, pauseKeys);
-    this.pauseEl.append(pausePanel);
+    // 5. Pause and options screen
+    this.menu = new PauseMenu(track, music, {
+      onClose: () => this.closeMenu(),
+      onRestart: () => this.callbacks.onRestart(),
+      onResetCar: () => this.callbacks.onResetCar(),
+      onTitle: () => this.callbacks.onTitle(),
+      onReplayIntro: () => this.callbacks.onReplayIntro(),
+      onSelectCar: (id) => this.callbacks.onSelectCar(id),
+      onToggleHud: () => this.toggleHudVisible(),
+      onToggleMute: () => this.callbacks.onToggleMute(),
+      onToggleMusic: () => this.callbacks.onToggleMusic(),
+      onOptions: (change) => this.callbacks.onOptions(change),
+    });
+    this.menu.setHud(true);
 
     // 6. Results modal
     this.resultsEl = document.createElement('div');
@@ -373,7 +355,7 @@ export class HudController {
       this.racingEl,
       this.touch.element,
       this.countdownEl,
-      this.pauseEl,
+      this.menu.element,
       this.resultsEl,
       this.introCanvas,
     );
@@ -413,7 +395,8 @@ export class HudController {
     this.mode = mode;
     this.introCanvas.hidden = mode !== 'intro';
     this.titleEl.hidden = mode !== 'title';
-    this.pauseEl.hidden = mode !== 'paused';
+    if (mode === 'paused') this.openMenu();
+    else if (this.menu.isOpen()) this.hideMenu();
     this.resultsEl.hidden = mode !== 'results';
 
     const showRacingHud = mode === 'countdown' || mode === 'racing';
@@ -443,7 +426,57 @@ export class HudController {
     }
   }
 
+  /** Pauses first when a lap is running, so that there is one way in. */
+  openMenu(): void {
+    if (this.menu.isOpen()) return;
+    const f = this.lastFlow;
+    const paused = this.mode === 'paused';
+    this.titleEl.hidden = true;
+    this.resultsEl.hidden = true;
+    this.menu.show({
+      lap: paused ? { street: this.lastCar?.streetName ?? this.cityData.route[0].street, timeMs: f?.lapTimeMs ?? 0, checkpoint: this.shownCheckpoint, total: this.cityData.checkpoints.length } : null,
+      bestMs: this.bestMs,
+    });
+    this.callbacks.onMenu(true);
+  }
+
+  /** Back to where it was opened from. */
+  closeMenu(): void {
+    if (!this.menu.isOpen()) return;
+    this.hideMenu();
+    this.titleEl.hidden = this.mode !== 'title';
+    this.resultsEl.hidden = this.mode !== 'results';
+    if (this.mode === 'paused') this.callbacks.onResume();
+  }
+
+  private hideMenu(): void {
+    this.menu.hide();
+    this.callbacks.onMenu(false);
+  }
+
+  setMusic(now: NowPlaying | null): void {
+    this.musicEl.hidden = now === null;
+    if (!now) return;
+    this.musicEl.innerHTML = now.playing
+      ? '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1h3v10H2zM7 1h3v10H7z" fill="currentColor"/></svg>';
+    const text = document.createElement('span');
+    text.textContent = now.title;
+    this.musicEl.append(text);
+  }
+
+  setOptions(o: Options, motion: boolean): void {
+    this.units = o.units;
+    this.unitEl.textContent = o.units === 'mph' ? 'MPH' : 'KM/H';
+    this.menu.setOptions(o, motion);
+  }
+
+  private speed(kmh: number): number {
+    return Math.round(this.units === 'mph' ? kmh * 0.621371 : kmh);
+  }
+
   updateBestLapLabel(bestLapMs: number | null): void {
+    this.bestMs = bestLapMs;
     if (bestLapMs !== null) {
       const formatted = formatLapTime(bestLapMs);
       this.titleBestEl.textContent = `BEST ${formatted}`;
@@ -504,6 +537,9 @@ export class HudController {
     if (this.touch.isTouchCapable()) {
       this.root.classList.add('hud-root-touch');
     }
+    this.lastFlow = flow;
+    this.lastCar = car;
+    this.shownCheckpoint = nextIndex === 0 ? checkpoints.length : nextIndex;
 
     // Countdown / GO flash visibility
     if (flow.mode === 'countdown') {
@@ -530,7 +566,7 @@ export class HudController {
 
     // Speed over the ground, gear and revs
     this.tach.update(car.rpm);
-    const kmh = Math.max(0, Math.round(car.speedKmh));
+    const kmh = Math.max(0, this.speed(car.speedKmh));
     this.speedEl.textContent = String(kmh);
 
     const gearText = car.gear < 0 ? 'R' : String(Math.max(1, car.gear));
@@ -584,7 +620,7 @@ export class HudController {
     this.resultsTimeEl.textContent = formatLapTime(result.lapTimeMs);
     this.resultsBestBadgeEl.hidden = !result.isNewBest;
     this.resultsBestTimeEl.textContent = result.bestTimeMs !== null ? formatLapTime(result.bestTimeMs) : '--:--.---';
-    this.resultsTopSpeedEl.textContent = `${Math.round(result.topSpeedKmh)} KM/H`;
+    this.resultsTopSpeedEl.textContent = `${this.speed(result.topSpeedKmh)} ${this.units === 'mph' ? 'MPH' : 'KM/H'}`;
 
     this.resultsSplitsEl.innerHTML = '';
     const total = result.splitsMs.length;
@@ -622,10 +658,12 @@ export class HudController {
   setCar(id: string): void {
     const spec = CAR_SPECS.find((c) => c.id === id);
     if (spec) this.tach.setCar(spec);
+    this.menu.setCar(id);
     for (const [key, btn] of this.carButtons) btn.setAttribute('aria-pressed', String(key === id));
   }
 
   setMuted(muted: boolean): void {
+    this.menu.setMuted(muted);
     for (const btn of this.muteButtons) {
       btn.classList.toggle('is-off', muted);
       const label = btn.querySelector('.hud-btn-label');
@@ -646,7 +684,7 @@ export class HudController {
   }
 
   setHudVisible(visible: boolean): void {
-    this.callbacks.onHudVisible(visible);
+    this.menu.setHud(visible);
     this.hudVisible = visible;
     const showRacingHud = this.mode === 'countdown' || this.mode === 'racing';
     this.racingEl.hidden = !showRacingHud || !this.hudVisible;
@@ -655,7 +693,6 @@ export class HudController {
     } else {
       this.touch.hide();
     }
-    this.callbacks.onToggleHud?.();
   }
 
   toggleHudVisible(): boolean {
@@ -682,7 +719,7 @@ export class HudController {
     this.titleEl.remove();
     this.countdownEl.remove();
     this.racingEl.remove();
-    this.pauseEl.remove();
+    this.menu.element.remove();
     this.resultsEl.remove();
   }
 }
