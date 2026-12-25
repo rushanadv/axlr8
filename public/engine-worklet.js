@@ -15,10 +15,10 @@ class Pipe {
   }
   run(x) {
     let r = this.i - this.len;
-    if (r < 0) r += 4096;
+    if (r < 0) r += 4096; // rounding can make this exactly 4096, hence the masks below
     const a = Math.floor(r);
     const f = r - a;
-    const back = this.buf[a] * (1 - f) + this.buf[(a + 1) & 4095] * f;
+    const back = this.buf[a & 4095] * (1 - f) + this.buf[(a + 1) & 4095] * f;
     this.lp += (back - this.lp) * this.damp;
     const y = x - this.lp * this.reflect;
     this.buf[this.i] = y;
