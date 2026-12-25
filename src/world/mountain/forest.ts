@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CityData } from '../../types';
 import { DAYLIGHT_GLSL, LAYER_LEAF_CASTER, LAYER_NEAR_CASTER, sunUniforms } from '../atmosphere';
 import { CardBuilder, LAYER_MAIN_ONLY, barkMaterial, limb, makeRand, mergeWood, shadeTree, type Rand } from '../vegetation';
+import { DISSOLVE_GLSL, FOLIAGE_GLSL, PLANT, Undergrowth, type Plant } from '../undergrowth';
 import { Ground, SHELF } from './ground';
 
 /**
@@ -34,24 +35,6 @@ interface Tree {
   tall: number;
   tint: THREE.Color;
 }
-
-const DISSOLVE_GLSL = /* glsl */ `
-  float grain(vec2 p) {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-  }
-`;
-
-/** Shared by crowns, cards and undergrowth, so a tree keeps its colour as it changes over. */
-const FOLIAGE_GLSL = /* glsl */ `
-  vec3 foliage(vec3 albedo, vec3 n, vec3 pos, float vis, float shade) {
-    vec3 v = normalize(cameraPosition - pos);
-    float wrap = clamp(dot(n, uSunDir) * 0.62 + 0.38, 0.0, 1.0);
-    float through = pow(max(dot(-v, uSunDir), 0.0), 3.0);
-    vec3 col = albedo * uSunColor * vis * (wrap * 0.34 + vec3(0.95, 0.98, 0.42) * (0.05 + through * 0.30)) * shade;
-    col += albedo * skyIrradiance(n) * shade * (0.5 + 0.5 * shade) * 1.15;
-    return aerial(col, pos);
-  }
-`;
 
 const CROWN_VERT = /* glsl */ `
   attribute float aShade;
@@ -310,140 +293,6 @@ function photograph(renderer: THREE.WebGLRenderer, shapes: Shape[], leafAtlas: T
   return target;
 }
 
-/** A clump of pampas grass: arching blades and pale plumes. */
-function pampas(seed: number): THREE.BufferGeometry {
-  const r = makeRand(seed);
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const col: number[] = [];
-  const blade = (a: number, len: number, lean: number, w: number, c0: number[], c1: number[], tipWide = 0.1) => {
-    const out = V(Math.cos(a), 0, Math.sin(a));
-    const side = V(-out.z, 0, out.x);
-    const at = (t: number) => out.clone().multiplyScalar(0.10 + lean * t * t * len).add(V(0, len * t * (1 - 0.32 * lean * t), 0));
-    const steps = 3;
-    for (let k = 0; k < steps; k++) {
-      const [t0, t1] = [k / steps, (k + 1) / steps];
-      const [p, q] = [at(t0), at(t1)];
-      const w0 = w * (1 - t0 * (1 - tipWide));
-      const w1 = w * (1 - t1 * (1 - tipWide));
-      const c = [p.clone().addScaledVector(side, -w0), p.clone().addScaledVector(side, w0), q.clone().addScaledVector(side, w1), q.clone().addScaledVector(side, -w1)];
-      for (const i of [0, 1, 2, 0, 2, 3]) {
-        pos.push(c[i].x, c[i].y, c[i].z);
-        const n = out.clone().multiplyScalar(0.5).add(V(0, 0.85, 0)).normalize();
-        nor.push(n.x, n.y, n.z);
-        const t = i < 2 ? t0 : t1;
-        col.push(...c0.map((v, j) => v + (c1[j] - v) * t));
-      }
-    }
-  };
-  for (let i = 0; i < 26; i++) blade(r() * 6.28, 0.9 + r() * 0.7, 0.45 + r() * 0.5, 0.022, [0.055, 0.075, 0.025], [0.20, 0.19, 0.075]);
-  for (let i = 0; i < 8; i++) {
-    const a = r() * 6.28;
-    const len = 1.6 + r() * 0.5;
-    const lean = 0.16 + r() * 0.14;
-    blade(a, len, lean, 0.009, [0.12, 0.12, 0.05], [0.30, 0.26, 0.15], 1);
-    // The plume on top nods over
-    const top = V(Math.cos(a), 0, Math.sin(a)).multiplyScalar(0.1 + lean * len).add(V(0, len * (1 - 0.32 * lean), 0));
-    for (let k = 0; k < 2; k++) {
-      const turn = a + k * 1.57 + r() * 0.4;
-      const side = V(-Math.sin(turn), 0, Math.cos(turn)).multiplyScalar(0.032);
-      const tip = top.clone().add(V(Math.cos(a) * 0.24, 0.27, Math.sin(a) * 0.24));
-      const mid = top.clone().lerp(tip, 0.45);
-      for (const p of [top, mid.clone().add(side), tip, top, tip, mid.clone().sub(side)]) {
-        pos.push(p.x, p.y, p.z);
-        nor.push(Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4);
-        col.push(0.40, 0.33, 0.22);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  return g;
-}
-
-/** Low growth: a mound of dwarf bamboo or fern fronds. */
-function bush(seed: number, fronds: number, len: number, w: number, dark: number[], light: number[]): THREE.BufferGeometry {
-  const r = makeRand(seed);
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const col: number[] = [];
-  for (let i = 0; i < fronds; i++) {
-    const a = i * 2.39996 + r() * 0.5;
-    const base = V((r() - 0.5) * 0.9, r() * 0.35, (r() - 0.5) * 0.9);
-    const out = V(Math.cos(a), 0, Math.sin(a));
-    const side = V(-out.z, 0, out.x);
-    const l = len * (0.6 + r() * 0.6);
-    const rise = 0.35 + r() * 0.75;
-    const at = (t: number) => base.clone().addScaledVector(out, l * t).add(V(0, l * (rise * t - 0.75 * t * t) + 0.08, 0));
-    const wide = (t: number) => w * Math.sin(Math.PI * (0.12 + 0.88 * t)) * (0.8 + r() * 0.3);
-    let [p, wp] = [at(0), wide(0)];
-    for (let k = 1; k <= 3; k++) {
-      const q = at(k / 3);
-      const wq = k === 3 ? 0.004 : wide(k / 3);
-      const c = [p.clone().addScaledVector(side, -wp), p.clone().addScaledVector(side, wp), q.clone().addScaledVector(side, wq), q.clone().addScaledVector(side, -wq)];
-      const tone = r() * 0.3;
-      for (const m of [0, 1, 2, 0, 2, 3]) {
-        pos.push(c[m].x, c[m].y, c[m].z);
-        const n = out.clone().multiplyScalar(0.45).add(V(0, 0.9, 0)).normalize();
-        nor.push(n.x, n.y, n.z);
-        const t = Math.min(1, ((m < 2 ? k - 1 : k) / 3) * 0.7 + tone);
-        col.push(...dark.map((v, j) => v + (light[j] - v) * t));
-      }
-      [p, wp] = [q, wq];
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  return g;
-}
-
-const LOW_VERT = /* glsl */ `
-  attribute vec3 color;
-  uniform float uTime;
-  uniform vec3 uEye;
-  varying vec3 vPos;
-  varying vec3 vNorm;
-  varying vec3 vCol;
-  varying float vLow;
-  varying float vShow;
-  void main() {
-    vec3 root = instanceMatrix[3].xyz;
-    vShow = 1.0 - (distance(uEye, root) - 75.0) / 25.0;
-    vec4 wp = instanceMatrix * vec4(position, 1.0);
-    float bend = position.y * position.y * 0.05;
-    wp.x += (sin(uTime * 1.9 + root.x * 0.35 + root.z * 0.1) + 0.4 * sin(uTime * 4.3 + root.z)) * bend;
-    wp.z += cos(uTime * 1.6 + root.z * 0.3) * bend * 0.7;
-    vPos = wp.xyz;
-    vNorm = normalize(mat3(instanceMatrix) * normal);
-    float own = fract(sin(dot(root.xz, vec2(12.98, 78.23))) * 43758.5);
-    vCol = color * mix(vec3(0.75, 0.85, 0.8), vec3(1.25, 1.12, 0.9), own);
-    vLow = smoothstep(-0.05, 0.6, position.y);
-    gl_Position = vShow <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-const LOW_FRAG = /* glsl */ `
-  ${DAYLIGHT_GLSL}
-  ${DISSOLVE_GLSL}
-  ${FOLIAGE_GLSL}
-  varying vec3 vPos;
-  varying vec3 vNorm;
-  varying vec3 vCol;
-  varying float vLow;
-  varying float vShow;
-  void main() {
-    if (vShow < 1.0 && vShow < grain(gl_FragCoord.xy)) discard;
-    float vis = sunVisibility(vPos + vec3(0.0, 0.15, 0.0), uSunDir);
-    gl_FragColor = vec4(foliage(vCol, normalize(vNorm), vPos, vis, 0.35 + 0.65 * vLow), 1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
 export function buildForest(data: CityData, ground: Ground, leafAtlas: THREE.Texture, renderer: THREE.WebGLRenderer): Forest {
   const group = new THREE.Group();
   group.name = 'forest';
@@ -494,7 +343,7 @@ export function buildForest(data: CityData, ground: Ground, leafAtlas: THREE.Tex
   const free = (x: number, z: number) => !taken[Math.floor((z - z0) / 2) * cols + Math.floor((x - x0) / 2)];
 
   const trees: Tree[] = [];
-  const low: Array<{ x: number; y: number; z: number; kind: number; size: number; yaw: number }> = [];
+  const low: Plant[] = [];
   const PITCH = 6.2;
   for (let gz = z0 + 4; gz < z1 - 4; gz += PITCH) {
     for (let gx = x0 + 4; gx < x1 - 4; gx += PITCH) {
@@ -539,8 +388,8 @@ export function buildForest(data: CityData, ground: Ground, leafAtlas: THREE.Tex
   // Undergrowth along the verge
   for (const p of ground.circuit) {
     for (const side of [-1, 1]) {
-      for (let k = 0; k < 7; k++) {
-        const out = SHELF + 0.35 + rand() * rand() * 22;
+      for (let k = 0; k < 24; k++) {
+        const out = SHELF + 0.35 + rand() * rand() * (k > 18 ? 34 : k > 6 ? 11 : 22) + (k > 18 ? 1.6 : 0);
         const d = side * (p.halfWidth + out);
         const x = p.x - p.tz * d + p.tx * rand() * 2.7;
         const z = p.z + p.tx * d + p.tz * rand() * 2.7;
@@ -552,7 +401,14 @@ export function buildForest(data: CityData, ground: Ground, leafAtlas: THREE.Tex
         const y = ground.surface(x, z);
         if (y < -1.7) continue;
         const meadow = noise(x, z, 64) * 0.65 + noise(x, z, 23) * 0.35 < 0.42 || noise(p.s, 7, 90) > 0.42;
-        const kind = rand() < (meadow ? 0.6 : 0.10) ? 0 : rand() < 0.55 ? 1 : 2;
+        if (k > 18) {
+          // Thickets fill the edge of the wood; open slopes keep their view
+          if (meadow || rand() < 0.35) continue;
+          low.push({ x, y: y - 0.1, z, kind: PLANT.thicket, size: 0.7 + rand() * 0.85, yaw: rand() * 6.28 });
+          continue;
+        }
+        const pick = rand();
+        const kind = k > 6 ? (pick < 0.86 ? PLANT.grass : pick < 0.95 ? PLANT.flowers : PLANT.fern) : pick < (meadow ? 0.6 : 0.1) ? PLANT.pampas : rand() < 0.55 ? PLANT.bamboo : PLANT.fern;
         low.push({ x, y: y - 0.05, z, kind, size: 0.75 + rand() * 0.6, yaw: rand() * 6.28 });
       }
     }
@@ -690,20 +546,9 @@ export function buildForest(data: CityData, ground: Ground, leafAtlas: THREE.Tex
 
   // ---------------- Undergrowth ----------------
 
-  const lowMat = new THREE.ShaderMaterial({ uniforms: { ...sunUniforms, uTime, uEye }, vertexShader: LOW_VERT, fragmentShader: LOW_FRAG, side: THREE.DoubleSide });
-  own.push(lowMat);
-  const lowShapes = [pampas(5), bush(8, 26, 0.95, 0.055, [0.030, 0.055, 0.018], [0.145, 0.185, 0.060]), bush(21, 18, 1.1, 0.12, [0.032, 0.060, 0.016], [0.150, 0.170, 0.050])];
-  own.push(...lowShapes);
-  const beds: THREE.InstancedMesh[] = [];
-  for (const list of byCell(low, 48, true)) {
-    const mesh = new THREE.InstancedMesh(lowShapes[list[0].kind], lowMat, list.length);
-    list.forEach((t, i) => mesh.setMatrixAt(i, placed(t, t.size, t.size)));
-    mesh.computeBoundingSphere();
-    mesh.layers.set(LAYER_MAIN_ONLY);
-    beds.push(mesh);
-    group.add(mesh);
-    own.push(mesh);
-  }
+  const undergrowth = new Undergrowth(low);
+  group.add(undergrowth.group);
+  own.push(undergrowth);
   own.push(...shapes.flatMap((s) => [s.wood, s.leaves, s.farWood, s.farLeaves]));
 
   const show = (o: THREE.Object3D, layer: number, on: boolean) => (on ? o.layers.enable(layer) : o.layers.disable(layer));
@@ -728,7 +573,7 @@ export function buildForest(data: CityData, ground: Ground, leafAtlas: THREE.Tex
         // The light crowns also cast the shadows beside the car, so they are only hidden from the camera
         show(c.farLeaves, 0, past > n - 6);
       }
-      for (const b of beds) b.visible = b.boundingSphere!.center.distanceTo(camera.position) - b.boundingSphere!.radius < (fine ? 100 : 60);
+      undergrowth.update(time, camera.position, fine);
     },
     dispose: () => own.forEach((d) => d.dispose()),
   };

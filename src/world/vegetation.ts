@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PLANT, Undergrowth, type Plant } from './undergrowth';
 import type { CityData } from '../types';
 import { DAYLIGHT_GLSL, LAYER_LEAF_CASTER, LAYER_NEAR_CASTER, castsShadow, patchDaylight, sunUniforms } from './atmosphere';
 import { minDistToDrivableRoads, minDistToRoute, pointInRing } from './cityMesh';
@@ -415,6 +416,16 @@ export function barkMaterial(): THREE.MeshStandardMaterial {
   return mat;
 }
 
+/** Whether the open ground of the city is grass here: the same noise its material is painted with. */
+function lawnAt(x: number, z: number): boolean {
+  const { data, width, height } = (sunUniforms.uNoise.value as THREE.DataTexture).image as { data: Uint8Array; width: number; height: number };
+  const [u, v] = [x * 0.0065 * width - 0.5, z * 0.0065 * height - 0.5];
+  const [i, j] = [Math.floor(u), Math.floor(v)];
+  const at = (p: number, q: number) => data[((((q % height) + height) % height) * width + (((p % width) + width) % width)) * 4 + 3] / 255;
+  const [a, b] = [u - i, v - j];
+  return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b > 0.47;
+}
+
 export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (x: number, z: number) => boolean, palmShare = 0): VegetationHandle {
   const group = new THREE.Group();
   group.name = 'vegetation';
@@ -549,6 +560,43 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
     }
   }
 
+  // What grows at ground level: grass and flowers on the verges and lawns, broad-leaved plants round the trees
+  const low: Plant[] = [];
+  const lawns = data.parks.filter((p) => p.outer.length >= 6);
+  const blocked = (x: number, z: number) => keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 0.7) || minDistToDrivableRoads(x, z, sideRoads) < 4.2;
+  for (const p of data.route) {
+    if (p.bridge) continue;
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 15; k++) {
+        const off = p.halfWidth + (k < 6 ? 2.5 + rand() * 2.2 : 3.4 + rand() * 20);
+        const along = (rand() - 0.5) * 5;
+        const x = p.x - p.tz * side * off + p.tx * along;
+        const z = p.z + p.tx * side * off + p.tz * along;
+        // Beyond the planted strip only where the ground is grass, not paving
+        const onGrass = lawnAt(x, z) || lawns.some((l) => pointInRing(x, z, l.outer) && !l.holes?.some((h) => pointInRing(x, z, h)));
+        if ((k >= 6 && !onGrass) || blocked(x, z) || minDistToRoute(x, z, data.route) < p.halfWidth + 2.2) continue;
+        const pick = rand();
+        const kind = k < 6 ? (pick < 0.42 ? PLANT.ginger : pick < 0.7 ? PLANT.fern : PLANT.grass) : pick < 0.74 ? PLANT.grass : pick < 0.88 ? PLANT.flowers : pick < 0.95 ? PLANT.thicket : PLANT.ginger;
+        low.push({ x, y: -0.04, z, kind, size: kind === PLANT.thicket ? 0.5 + rand() * 0.4 : 0.7 + rand() * 0.55, yaw: rand() * 6.28 });
+      }
+    }
+  }
+  for (const m of trees.flat()) {
+    const [tx, tz] = [m.elements[12], m.elements[14]];
+    const away = minDistToRoute(tx, tz, data.route);
+    if (away > 42) continue;
+    for (let k = 0; k < 5; k++) {
+      const a = rand() * 6.28;
+      const r = 0.7 + rand() * 1.1;
+      const [x, z] = [tx + Math.cos(a) * r, tz + Math.sin(a) * r];
+      if (blocked(x, z) || minDistToRoute(x, z, data.route) < 10.5) continue;
+      low.push({ x, y: -0.05, z, kind: rand() < 0.55 ? PLANT.ginger : PLANT.fern, size: 0.55 + rand() * 0.45, yaw: a });
+    }
+  }
+  const undergrowth = new Undergrowth(low);
+  group.add(undergrowth.group);
+  disposables.push(undergrowth);
+
   // One InstancedMesh per kind and map cell, so off-screen planting is culled
   const lods: Array<{ near: THREE.Object3D; wood: THREE.Object3D; far: THREE.Object3D; farWood: THREE.Object3D; skyline: THREE.Object3D; centre: THREE.Vector3; radius: number }> = [];
   const hedges: THREE.InstancedMesh[] = [];
@@ -621,6 +669,7 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
     update: (t, eye, fine) => {
       uTime.value = t;
       updateLod(eye, fine);
+      undergrowth.update(t, eye, fine);
     },
     dispose: () => disposables.forEach((d) => d.dispose()),
   };

@@ -942,6 +942,8 @@ async function boot(): Promise<void> {
       carModel.update(interpState, dt);
     }
 
+    sunUniforms.uClouds.value.set(elapsed * 0.0016, elapsed * 0.0007, sunUniforms.uClouds.value.z);
+
     // Camera choreography
     const mode = flow ? flow.getMode() : 'racing';
     if (framePose && interpState) cameraOverride = { fov: 50, ...framePose(interpState) };

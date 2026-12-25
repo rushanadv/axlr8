@@ -80,6 +80,10 @@ export const sunUniforms = {
   uNearShadowMat: { value: new THREE.Matrix4() },
   /** Where the lap runs under cover, in metres: tunnel from and to, rock shed from and to. */
   uCover: { value: new THREE.Vector4(-9, -9, -9, -9) },
+  /** Where the clouds have drifted to (x, z) and how much sun their shadows take away. */
+  uClouds: { value: new THREE.Vector3(0, 0, 0.5) },
+  /** How thick the haze is, how much thicker it lies in valleys, and the height its top fades out at. */
+  uHaze: { value: new THREE.Vector3(0.00025, 0, 1) },
   /** Share of the sky's light where the car is. */
   uShelter: { value: 1 },
 };
@@ -94,6 +98,8 @@ export const DAYLIGHT_GLSL = /* glsl */ `
   uniform mat4 uCityShadowMat;
   uniform sampler2DShadow uNearShadow;
   uniform mat4 uNearShadowMat;
+  uniform vec3 uClouds;
+  uniform vec3 uHaze;
 
   vec3 skyRadiance(vec3 d) {
     float h = max(d.y, 0.0);
@@ -141,7 +147,8 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     vec3 ray = worldPos - cameraPosition;
     float dist = length(ray);
     vec3 d = ray / max(dist, 0.001);
-    float f = 1.0 - exp(-max(dist - 30.0, 0.0) * 0.00025);
+    float thick = uHaze.x + uHaze.y * (1.0 - smoothstep(uHaze.z - 90.0, uHaze.z, worldPos.y));
+    float f = 1.0 - exp(-max(dist - 30.0, 0.0) * thick);
     vec3 haze = skyRadiance(normalize(vec3(d.x, abs(d.y) * 0.35 + 0.035, d.z)));
     return mix(col, min(haze, vec3(1.05)), f * 0.92);
   }
@@ -153,6 +160,13 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     s += texture(map, c + vec3(-r.x * 0.4, r.y, 0.0));
     s += texture(map, c + vec3(r.x * 0.4, -r.y, 0.0));
     return s / 6.0;
+  }
+
+  // Shadows of clouds passing over, a few hundred metres across
+  float cloudShade(vec3 wp) {
+    vec2 p = wp.xz - uSunDir.xz / uSunDir.y * wp.y;
+    float c = texture2D(uNoise, p * 0.00036 + uClouds.xy).a * 0.75 + texture2D(uNoise, p * 0.0011 + uClouds.xy * 2.0).b * 0.25;
+    return 1.0 - uClouds.z * smoothstep(0.50, 0.60, c);
   }
 
   float sunVisibility(vec3 wp, vec3 n) {
@@ -169,7 +183,7 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     if (nearW > 0.001) {
       far = min(far, mix(1.0, tapShadow(uNearShadow, k, vec2(0.8 / 2048.0)), nearW));
     }
-    return far;
+    return far * cloudShade(wp);
   }
 
   vec3 skyIrradiance(vec3 n) {

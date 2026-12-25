@@ -83,13 +83,20 @@ function groundMaterial(): THREE.MeshStandardMaterial {
         float wood = smoothstep(5.0, 12.0, vRoad + (n2.b - 0.5) * 6.0);
         vec3 ground = mix(grass, litter, wood * (1.0 - smoothstep(180.0, 420.0, away)));
         // Seen from far off the trees are the ground
-        vec3 crowns = mix(vec3(0.030, 0.052, 0.018), vec3(0.075, 0.095, 0.030), n1.b);
-        crowns = mix(crowns, vec3(0.150, 0.080, 0.026), smoothstep(0.56, 0.70, n1.a) * 0.45);
-        ground = mix(ground, crowns * (0.6 + 0.8 * n2.g), smoothstep(300.0, 900.0, away) * wood);
+        vec3 crowns = mix(vec3(0.034, 0.066, 0.016), vec3(0.120, 0.155, 0.034), n1.b);
+        // Stands of dark cedar among lighter mixed wood, and drifts of autumn colour
+        float stand = smoothstep(0.52, 0.56, texture2D(uNoise, gp * 0.0123 + 0.4).b);
+        crowns = mix(crowns, vec3(0.020, 0.040, 0.018), stand * 0.75);
+        crowns = mix(crowns, vec3(0.190, 0.085, 0.022), smoothstep(0.50, 0.66, n1.a) * 0.6 * (1.0 - stand));
+        // Each crown catches the light on its own
+        vec4 crown = texture2D(uNoise, gp * 0.105);
+        crowns *= 0.35 + 1.25 * smoothstep(0.25, 0.8, crown.g);
+        crowns *= 0.70 + 0.75 * n0.b;
+        ground = mix(ground, crowns * (0.6 + 0.8 * n2.g), smoothstep(260.0, 620.0, away) * wood);
         // Bare earth and rock where a bank is too steep to hold grass
         vec3 rock = mix(vec3(0.115, 0.092, 0.066), vec3(0.200, 0.180, 0.150), texture2D(uNoise, vec2(gp.x + gp.y, vDayPos.y * 2.6) * 0.11).b);
         rock *= 0.55 + 0.9 * texture2D(uNoise, vec2(gp.x - gp.y, vDayPos.y) * 0.9).g;
-        ground = mix(ground, rock, smoothstep(0.17, 0.30, steep + (n2.b - 0.5) * 0.16));
+        ground = mix(ground, rock, smoothstep(0.17, 0.30, steep + (n2.b - 0.5) * 0.16) * (1.0 - 0.85 * smoothstep(200.0, 700.0, away)));
         // Cut banks beside the road are held by a lattice of concrete beams with grass in the panels
         float bank = smoothstep(0.075, 0.105, steep) * (1.0 - smoothstep(13.0, 15.0, vRoad)) * smoothstep(2.6, 3.0, vRoad) * smoothstep(0.50, 0.53, n0.b + 0.08);
         if (bank > 0.0) {
@@ -114,7 +121,12 @@ function groundMaterial(): THREE.MeshStandardMaterial {
           float e = 0.02;
           float h = texture2D(uNoise, q).g;
           vec3 bump = vec3(h - texture2D(uNoise, q + vec2(e, 0.0)).g, 0.0, h - texture2D(uNoise, q + vec2(0.0, e)).g);
-          normal = normalize(normal + (viewMatrix * vec4(bump * mix(1.6, 3.4, far), 0.0)).xyz);
+          normal = normalize(normal + (viewMatrix * vec4(bump * mix(1.6, 3.0, far), 0.0)).xyz);
+          // Gullies too small for the height data
+          vec2 w = vDayPos.xz * 0.0052;
+          float g0 = texture2D(uNoise, w).b;
+          vec3 fold = vec3(g0 - texture2D(uNoise, w + vec2(0.012, 0.0)).b, 0.0, g0 - texture2D(uNoise, w + vec2(0.0, 0.012)).b);
+          normal = normalize(normal + (viewMatrix * vec4(fold * 4.0 * far, 0.0)).xyz);
         }`,
       );
   });
@@ -223,7 +235,10 @@ export function buildLand(data: CityData, ground: Ground): Land {
       const z = far.z0 + j * far.cell;
       const inside = Math.min(x - west, east - x, z - north, south - z);
       // Tucked under the edge of the detailed ground, so that the two overlap
-      pos.push(x, hills.at(x, z) - (inside > 0 ? 6 + inside * 0.2 : 0), z);
+      // The ridges behind stand a third taller than life, growing with distance so that the join stays true
+      const y = hills.at(x, z);
+      const lift = 1 + 0.34 * THREE.MathUtils.smoothstep(-inside, 0, 1400);
+      pos.push(x, (y > 0 ? y * lift : y) - (inside > 0 ? 6 + inside * 0.2 : 0), z);
       if (i && j && inside < far.cell * 1.5) {
         const d = j * far.cols + i;
         idx.push(d - far.cols - 1, d - 1, d, d - far.cols - 1, d, d - far.cols);

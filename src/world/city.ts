@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import earcut from 'earcut';
 import type { TrackInfo } from '../tracks';
 import type { CityData } from '../types';
-import { patchDaylight } from './atmosphere';
+import { patchDaylight, sunUniforms } from './atmosphere';
 import { buildCityMeshes } from './cityMesh';
 import { buildLandmarks } from './landmarks';
 import type { Place } from './place';
@@ -102,6 +102,7 @@ function buildLandBaseMesh(data: CityData): THREE.Mesh {
 
 /** Everything around the road on the flat city tracks. */
 export function buildCity(data: CityData, leafAtlas: THREE.Texture, track: TrackInfo): Place {
+  sunUniforms.uClouds.value.z = 0.38; // the shade of towers already breaks up the light here
   const meshes = buildCityMeshes(data);
   const landBase = buildLandBaseMesh(data);
   const landmarks = buildLandmarks(data.landmarks);

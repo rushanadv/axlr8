@@ -4,6 +4,7 @@ import { sunUniforms } from '../atmosphere';
 import type { Place } from '../place';
 import { Ground } from './ground';
 import { buildForest } from './forest';
+import { FallingLeaves } from './leaves';
 import { buildStructures } from './structures';
 import { buildLand } from './terrain';
 import { buildVillage } from './village';
@@ -17,7 +18,11 @@ export function buildMountain(data: CityData, leafAtlas: THREE.Texture, renderer
   const village = buildVillage(data, ground);
   const forest = buildForest(data, ground, leafAtlas, renderer);
   const structures = buildStructures(data, ground);
-  group.add(land.group, forest.group, structures.group, village.group);
+  const leaves = new FallingLeaves();
+  group.add(land.group, forest.group, structures.group, village.group, leaves.mesh);
+
+  // Clear mountain air above, morning mist lying on the lake and in the valleys
+  sunUniforms.uHaze.value.set(0.0000900, 0.00016, 80);
 
   const cover = sunUniforms.uCover.value;
   for (const o of data.mountain!.structures) {
@@ -50,12 +55,16 @@ export function buildMountain(data: CityData, leafAtlas: THREE.Texture, renderer
     },
     posts: [...forest.trunks, ...village.posts],
     chunkCount: land.group.children.length,
-    update: (time, camera, fine) => forest.update(time, camera, fine),
+    update: (time, camera, fine) => {
+      forest.update(time, camera, fine);
+      leaves.update(time, camera, fine);
+    },
     dispose: () => {
       land.dispose();
       forest.dispose();
       structures.dispose();
       village.dispose();
+      leaves.dispose();
     },
     ground: (x, z) => ground.height(x, z),
     walls: structures.walls,

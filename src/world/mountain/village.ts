@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import earcut from 'earcut';
 import type { CityBuilding, CityData, RoutePoint } from '../../types';
 import { LAYER_CITY_CASTER, LAYER_NEAR_CASTER, castsShadow, patchDaylight } from '../atmosphere';
+import { pointInRing } from '../cityMesh';
 import { LAYER_MAIN_ONLY, makeRand } from '../vegetation';
 import { Ground, SHELF } from './ground';
 import { Solids } from './solids';
@@ -19,6 +20,7 @@ const PLASTER = 0;
 const TIMBER = 1;
 const TILES = 2;
 const PLAIN = 3;
+const HEDGE = 4;
 
 function houseMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
@@ -27,7 +29,7 @@ function houseMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <common>', '#include <common>\nattribute vec2 aInfo;\nvarying vec2 vInfo;\nvarying vec3 vFlat;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInfo = aInfo;\nvFlat = normal;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vInfo;\nvarying vec3 vFlat;\nfloat vGlass = 0.0;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vInfo;\nvarying vec3 vFlat;\nfloat vGlass = 0.0;\nfloat vLamp = 0.0;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -45,6 +47,11 @@ function houseMaterial(): THREE.MeshStandardMaterial {
           float slat = abs(fract(face.x / 0.45) - 0.5) * 0.45;
           if (kind > 0.5) wall *= 1.0 - 0.45 * (1.0 - smoothstep(0.012, 0.012 + fw.x, slat)) * min(1.0, 0.024 / fw.x);
           wall *= 0.72 + 0.28 * smoothstep(-0.2, 1.1, face.y);
+          // A dark beam at every floor, and posts between the bays of timber houses
+          float beam = abs(fract(face.y / 3.0) - 0.965) * 3.0;
+          wall = mix(wall, vec3(0.070, 0.048, 0.032), (1.0 - smoothstep(0.075, 0.075 + fw.y, beam)) * 0.8);
+          float post = abs(fract(face.x / 2.7) - 0.5) * 2.7;
+          wall = mix(wall, vec3(0.060, 0.042, 0.030), smoothstep(1.28 - fw.x, 1.28, post) * step(0.5, kind) * 0.8);
           // Sliding windows in dark frames, one row to a floor
           vec2 bay = vec2(face.x / 2.7, face.y / 3.0);
           vec2 at = (fract(bay) - vec2(0.5, 0.52)) * vec2(2.7, 3.0);
@@ -60,6 +67,7 @@ function houseMaterial(): THREE.MeshStandardMaterial {
           vec3 pane = r > 0.8 ? vec3(0.34, 0.33, 0.29) : vec3(0.030, 0.036, 0.042); // paper screens drawn behind some
           wall = mix(wall, pane, glass * has);
           vGlass = glass * has * step(r, 0.8);
+          vLamp = glass * has * step(0.8, r) * step(r, 0.9);
           diffuseColor.rgb = wall;
         } else if (kind < 2.5) {
           // Rows of glazed tiles running down the slope
@@ -72,9 +80,24 @@ function houseMaterial(): THREE.MeshStandardMaterial {
           vec3 clay = own < 0.62 ? mix(vec3(0.062, 0.066, 0.072), vec3(0.100, 0.102, 0.106), own) : own < 0.85 ? vec3(0.120, 0.062, 0.040) : vec3(0.050, 0.070, 0.082);
           diffuseColor.rgb = clay * mix(0.88, rib * lip, fade) * (0.7 + 0.6 * grime.g);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.060, 0.072, 0.026), smoothstep(0.55, 0.75, grime.a) * 0.5);
+        } else if (kind > 3.5) {
+          vec4 leaf = texture2D(uNoise, vec2(vDayPos.x + vDayPos.z, vDayPos.y) * 0.9);
+          diffuseColor.rgb = mix(vec3(0.018, 0.034, 0.010), vec3(0.085, 0.120, 0.032), leaf.g * 0.8 + fn.y * 0.35) * (0.5 + leaf.r);
         } else {
           diffuseColor.rgb = mix(vec3(0.27, 0.26, 0.24), vec3(0.11, 0.10, 0.09), own) * (0.7 + 0.5 * grime.b);
         }`,
+      )
+      .replace(
+        'outgoingLight = aerial(outgoingLight, vDayPos);',
+        `{
+          // Panes mirror the sky and the hill across the way; lamps are on behind a few paper screens
+          vec3 look = normalize(vDayPos - cameraPosition);
+          vec3 back = reflect(look, normalize(vFlat));
+          float fres = 0.10 + 0.90 * pow(1.0 - abs(dot(look, normalize(vFlat))), 5.0);
+          vec3 seen = mix(vec3(0.07, 0.10, 0.06), skyRadiance(normalize(vec3(back.x, abs(back.y) + 0.03, back.z))), smoothstep(0.02, 0.16, back.y + 0.05 * sin(back.x * 23.0 + back.z * 17.0)));
+          outgoingLight += seen * fres * vGlass + vec3(0.55, 0.32, 0.13) * vLamp;
+        }
+        outgoingLight = aerial(outgoingLight, vDayPos);`,
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(floor(vInfo.x + 0.001) == 2.0 ? 0.5 : roughnessFactor, 0.12, vGlass);');
   });
@@ -111,6 +134,35 @@ function fitted(outer: number[]): { x: number; z: number; long: number; short: n
   }
   best.fill = Math.abs(area) / least;
   return best;
+}
+
+/** A hedge or a low plastered wall round the plot, where the ground is level enough and no road is in the way. */
+function garden(at: (l: number, s: number, y: number) => THREE.Vector3, f: ReturnType<typeof fitted>, floor: number, rand: () => number, ground: Ground, out: Solids): void {
+  const hedge = rand() < 0.6;
+  const [l, s] = [f.long + 2.7, f.short + 2.7];
+  const gate = Math.floor(rand() * 4);
+  const corners = [at(-l, -s, 0), at(l, -s, 0), at(l, s, 0), at(-l, s, 0)];
+  corners.forEach((p, i) => {
+    const q = corners[(i + 1) % 4];
+    const steps = Math.max(2, Math.round(p.distanceTo(q) / 2.4));
+    for (let k = 0; k < steps; k++) {
+      if (i === gate && Math.abs(k - (steps - 1) / 2) < 0.8) continue;
+      const [a, b] = [p.clone().lerp(q, k / steps), p.clone().lerp(q, (k + 1) / steps)];
+      const c = a.clone().lerp(b, 0.5);
+      const y = ground.height(c.x, c.z);
+      const road = ground.road(c.x, c.z);
+      if (Math.abs(y - floor) > 1.8 || (road && road.d < road.half + SHELF + 1.6)) continue;
+      if (ground.sideRoads.some((r) => r.x.some((x, n) => Math.hypot(x - c.x, r.z[n] - c.z) < r.half + 2.6))) continue;
+      const along = b.clone().sub(a).multiplyScalar(0.5);
+      const across = V(-along.z, 0, along.x).normalize();
+      c.y = y - 0.35;
+      if (hedge) out.box(c, along, across.multiplyScalar(0.36), 1.35 + rand() * 0.22, [HEDGE, 0]);
+      else {
+        out.box(c, along, across.clone().multiplyScalar(0.1), 1.45, [PLASTER + 0.2, -9]);
+        out.box(c.setY(y + 1.1), along, across.multiplyScalar(0.22), 0.12, [TILES + 0.1, 0]);
+      }
+    }
+  });
 }
 
 function house(b: CityBuilding, ground: Ground, out: Solids): void {
@@ -156,6 +208,22 @@ function house(b: CityBuilding, ground: Ground, out: Solids): void {
         else out.triangle(g[0], g[1], g[2], [kind, 6]);
       }
     }
+    if (b.height > 4.6) {
+      // A second, narrower roof over the ground floor
+      const y = floor + 2.75;
+      for (const e of [-1, 1]) {
+        const [a0, a1] = [at(-f.long - 0.3, e * f.short, y + 0.42), at(f.long + 0.3, e * f.short, y + 0.42)];
+        const [b0, b1] = [at(-f.long - 0.3, e * (f.short + 1.05), y), at(f.long + 0.3, e * (f.short + 1.05), y)];
+        if (e > 0) {
+          out.quad(b0, b1, a1, a0, tile);
+          out.quad(a0, a1, b1, b0, [PLAIN + 0.9, 0]);
+        } else {
+          out.quad(b1, b0, a0, a1, tile);
+          out.quad(a1, a0, b0, b1, [PLAIN + 0.9, 0]);
+        }
+      }
+    }
+    garden(at, f, floor, rand, ground, out);
     // Underside of the eaves, and the ridge
     out.quad(c[0], c[1], c[2], c[3], [PLAIN + 0.9, 0]);
     out.box(at(0, 0, top + rise - 0.06), L.clone().multiplyScalar(f.long + (hip ? -hip : eave)), S.clone().multiplyScalar(0.16), 0.24, tile);
@@ -177,6 +245,19 @@ function house(b: CityBuilding, ground: Ground, out: Solids): void {
     const q = ring[(i + 1) % ring.length];
     out.quad(V(p.x, lowest, p.z), V(p.x, floor, p.z), V(q.x, floor, q.z), V(q.x, lowest, q.z), [PLAIN + 0.3, 0]);
     out.quad(V(p.x, floor, p.z), V(p.x, top, p.z), V(q.x, top, q.z), V(q.x, floor, q.z), [kind, 0], [kind, top - floor], [kind, top - floor], [kind, 0]);
+    // Balconies along the longer sides, one to a floor
+    const run = Math.hypot(q.x - p.x, q.z - p.z);
+    if (run > 9) {
+      const l = q.clone().sub(p).setY(0).normalize();
+      const s = V(-l.z, 0, l.x);
+      const mid = p.clone().lerp(q, 0.5);
+      if (pointInRing(mid.x + s.x * 0.5, mid.z + s.z * 0.5, b.outer)) s.negate();
+      for (let y = floor + 3; y < top - 1.5; y += 3) {
+        const c = mid.clone().addScaledVector(s, 0.55).setY(y - 0.12);
+        out.box(c, l.clone().multiplyScalar(run / 2 - 0.6), s.clone().multiplyScalar(0.55), 0.16, [PLAIN + 0.05, 0]);
+        out.box(c.clone().addScaledVector(s, 0.5), l.clone().multiplyScalar(run / 2 - 0.6), s.clone().multiplyScalar(0.03), 1.05, [PLAIN + (own > 0.5 ? 0.85 : 0.2), 0]);
+      }
+    }
     out.quad(V(p.x, top, p.z), V(p.x, top + 0.7, p.z), V(q.x, top + 0.7, q.z), V(q.x, top, q.z), [PLAIN + 0.1, 0]);
     out.quad(V(q.x, top, q.z), V(q.x, top + 0.7, q.z), V(p.x, top + 0.7, p.z), V(p.x, top, p.z), [PLAIN + 0.1, 0]);
   });
