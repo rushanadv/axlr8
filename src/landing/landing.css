@@ -40,7 +40,7 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
   overflow: hidden;
 }
 .footage { position: absolute; inset: 0; z-index: -1; }
-.footage img, .footage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.footage :is(img, video, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .footage video { opacity: 0; transition: opacity 350ms linear; }
 .footage video.on { opacity: 1; }
 .footage::after {
@@ -75,22 +75,16 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
     repeating-linear-gradient(-60deg, transparent 0 15px, #a4adb0 15px 18px);
   filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.35));
 }
-.signs { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.2vw, 18px); max-width: 1120px; }
+.signs { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); max-width: 1120px; --gap: clamp(8px, 1.2vw, 18px); }
 .sign { position: relative; cursor: pointer; transform-origin: 50% 0; }
 @media (prefers-reduced-motion: no-preference) {
   /* The signs are hung one after another, and swing until they settle */
   .sign { animation: hang 1100ms cubic-bezier(0.3, 1.5, 0.5, 1) backwards; }
   .sign:nth-child(2) { animation-delay: 90ms; }
   .sign:nth-child(3) { animation-delay: 180ms; }
-  .sign:hover { animation: none; }
-  .sign:hover span { animation: sway 900ms ease-out; }
 }
 @keyframes hang {
   from { transform: perspective(700px) translateY(-150px) rotateX(-40deg); }
-}
-@keyframes sway {
-  25% { transform: perspective(700px) rotateX(-13deg); }
-  60% { transform: perspective(700px) rotateX(6deg); }
 }
 .sign input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
 .sign span {
@@ -105,7 +99,7 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
   border-radius: 9px;
   transform-origin: 50% 0;
   box-shadow: inset 0 0 0 4px var(--sign-deep), inset 0 0 0 6px rgb(255 255 255 / 0.55), 0 8px 18px rgb(0 0 0 / 0.28);
-  transition: background-color 160ms, box-shadow 160ms;
+  transition: background-color 320ms, box-shadow 320ms;
 }
 .sign b { font-size: clamp(1.15rem, 0.7rem + 1.25vw, 1.75rem); font-weight: 700; line-height: 1.05; }
 .sign small { font-size: 1rem; font-weight: 500; }
@@ -114,16 +108,9 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
   background: var(--sign);
   box-shadow: inset 0 0 0 4px var(--sign), inset 0 0 0 7px #fff, 0 8px 18px rgb(0 0 0 / 0.28);
 }
-.sign input:checked + span::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: -13px;
-  translate: -50%;
-  border: 9px solid transparent;
-  border-top: 12px solid var(--mark);
-  border-bottom: 0;
-}
+/* One yellow pointer for all the signs: it slides along to the chosen one */
+.pointer { position: absolute; left: 0; bottom: -13px; width: calc((100% - 2 * var(--gap)) / 3); translate: calc(var(--at, 0) * (100% + var(--gap))); transition: translate 640ms cubic-bezier(0.7, 0, 0.2, 1); pointer-events: none; }
+.pointer::after { content: ""; display: block; width: 0; margin-inline: auto; border: 9px solid transparent; border-top: 12px solid var(--mark); border-bottom: 0; }
 .sign input:focus-visible + span { outline: 3px solid var(--mark); outline-offset: 3px; }
 
 .pitch {
@@ -146,6 +133,12 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
 .start .about { grid-area: 1 / 2; }
 .start .terms { grid-area: 2 / 1 / auto / span 2; }
 .about { min-height: 4.4em; font-size: 1.125rem; line-height: 1.45; }
+
+/* Words that change: see roll() in passage.ts */
+.roll { position: relative; overflow: clip; overflow-clip-margin: 0.1em; }
+.roll > span { display: block; }
+.roll > .was { position: absolute; inset: 0 auto auto 0; }
+.go .roll { white-space: nowrap; }
 
 .go {
   position: relative;
@@ -322,9 +315,9 @@ footer p { padding-inline: calc(var(--edge) - 14px); }
 
 @media (max-width: 860px) {
   .signs { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .sign:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .sign:nth-of-type(3) { grid-column: 1 / -1; }
   .sign span { min-height: 0; gap: 4px; padding: 15px 14px 10px; }
-  .sign input:checked + span::after { display: none; }
+  .pointer { display: none; }
   .sign input:checked + span { box-shadow: inset 0 0 0 4px var(--sign), inset 0 0 0 7px var(--mark), 0 8px 18px rgb(0 0 0 / 0.28); }
   /* The film fills the top of the screen, so that the car shows above the words */
   .footage { inset: 0 0 auto; height: 58svh; }
@@ -360,7 +353,7 @@ footer p { padding-inline: calc(var(--edge) - 14px); }
 .touch { display: none; }
 @media (max-height: 560px) and (orientation: landscape) {
   .signs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .sign:last-child:nth-child(odd) { grid-column: auto; }
+  .sign:nth-of-type(3) { grid-column: auto; }
   .footage { height: 100%; }
   .footage::after { background: linear-gradient(to right, rgb(20 24 26 / 0.8), rgb(20 24 26 / 0.3)); }
   .pitch { grid-template-columns: 1.1fr 1fr; align-items: end; padding-block: 22px 20px; }

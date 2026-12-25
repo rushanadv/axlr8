@@ -1,6 +1,7 @@
 import { TRACKS, type TrackInfo } from '../tracks';
 import { CARS, CIRCUITS, FIGURES, lapTime } from './data';
 import { buildStrip } from './strip';
+import { Passage, roll } from './passage';
 import { Places } from './places';
 import { readyGame } from './readyGame';
 
@@ -18,14 +19,44 @@ const footage = $('#footage');
 const poster = $<HTMLImageElement>('#footage img');
 let video: HTMLVideoElement | null = null;
 
-function showFootage(): void {
-  poster.src = `./landing/${track.id}.jpg`;
-  const old = video;
-  video = null;
-  if (!moving) {
-    old?.remove();
-    return;
+const passage = new Passage(footage);
+
+/** The other places' pictures, fetched early so that choosing one is instant. */
+const stills = new Map<string, HTMLImageElement>();
+function still(id: string): HTMLImageElement {
+  let img = stills.get(id);
+  if (!img) {
+    img = new Image();
+    img.src = `./landing/${id}.jpg`;
+    stills.set(id, img);
   }
+  return img;
+}
+
+function showFootage(travel = false): void {
+  const id = track.id;
+  const old = video;
+  const next = moving ? makeFilm(id) : null;
+  video = next;
+  const picture = still(id);
+  const ready = picture.decode().catch(() => undefined);
+  // The still picture comes first: on a slow line the film would hold it up
+  const film = () => {
+    if (!next || video !== next) return;
+    footage.insertBefore(next, poster.nextSibling);
+    playIfSeen();
+  };
+  const settle = () => {
+    if (track.id !== id) return;
+    poster.src = picture.src;
+    for (const v of footage.querySelectorAll('video')) if (v !== next) v.remove();
+    film();
+  };
+  if (travel && heroSeen && !reduce.matches) passage.run(id, old?.classList.contains('on') ? old : poster, picture, ready, settle);
+  else void ready.then(settle);
+}
+
+function makeFilm(id: string): HTMLVideoElement {
   const next = document.createElement('video');
   next.muted = true;
   next.loop = true;
@@ -37,19 +68,13 @@ function showFootage(): void {
     [wide ? '.mp4' : '-720.mp4', 'video/mp4'],
   ]) {
     const source = document.createElement('source');
-    source.src = `./landing/${track.id}${file}`;
+    source.src = `./landing/${id}${file}`;
     source.type = type;
     next.append(source);
   }
   next.addEventListener('playing', () => next.classList.add('on'), { once: true });
   next.preload = 'none';
-  footage.append(next);
-  video = next;
-  old?.remove();
-  // The still picture comes first: on a slow line the film would hold it up
-  void poster.decode().catch(() => undefined).then(() => {
-    if (video === next) playIfSeen();
-  });
+  return next;
 }
 
 let heroSeen = true;
@@ -68,7 +93,7 @@ document.addEventListener('visibilitychange', playIfSeen);
 function refreshLinks(): void {
   for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-go]')) {
     a.href = `./play.html?track=${track.id}&car=${car}`;
-    a.querySelector('span')!.textContent = `Race ${track.name}`;
+    roll(a.querySelector('span')!, `Race ${track.name}`, reduce.matches);
   }
   $<HTMLAnchorElement>('#to-garage').href = `./play.html?track=${track.id}&car=${car}&garage`;
 }
@@ -76,13 +101,18 @@ function refreshLinks(): void {
 function selectTrack(next: TrackInfo, remember = true): void {
   const changed = next !== track;
   track = next;
-  $('#about').textContent = track.about;
+  roll($('#about'), track.about, reduce.matches || !changed);
+  $('#signs').style.setProperty('--at', String(TRACKS.indexOf(track)));
   $<HTMLInputElement>(`#sign-${track.id}`).checked = true;
   if (remember) history.replaceState(null, '', `#${track.id}`);
   refreshLinks();
   places.show(track);
-  if (changed || !video) showFootage();
+  if (changed) showFootage(true);
+  else if (!video) showFootage();
 }
+
+// A sign that has been chosen swings back as if tapped
+const NUDGE = [0, -20, 9, -4, 0].map((a) => ({ transform: `perspective(700px) rotateX(${a}deg)` }));
 
 for (const t of TRACKS) {
   const label = document.createElement('label');
@@ -91,7 +121,11 @@ for (const t of TRACKS) {
   input.type = 'radio';
   input.name = 'track';
   input.id = `sign-${t.id}`;
-  input.addEventListener('change', () => selectTrack(t));
+  input.addEventListener('change', () => {
+    selectTrack(t);
+    if (!reduce.matches) panel.animate(NUDGE, { duration: 900, easing: 'ease-out' });
+  });
+  label.addEventListener('pointerenter', () => still(t.id), { once: true });
   const panel = document.createElement('span');
   const name = document.createElement('b');
   name.textContent = t.name;
@@ -101,6 +135,11 @@ for (const t of TRACKS) {
   label.append(input, panel);
   $('#signs').append(label);
 }
+const pointer = document.createElement('i');
+pointer.className = 'pointer';
+pointer.setAttribute('aria-hidden', 'true');
+$('#signs').append(pointer);
+
 addEventListener('hashchange', () => {
   const t = TRACKS.find((x) => `#${x.id}` === location.hash);
   if (t) selectTrack(t, false);
@@ -156,4 +195,7 @@ reduce.addEventListener('change', () => setMoving(!reduce.matches));
 selectCar(car);
 selectTrack(track, false);
 setMoving(moving);
-if (!saveData) readyGame(() => track.file);
+if (!saveData) {
+  readyGame(() => track.file);
+  addEventListener('load', () => setTimeout(() => TRACKS.forEach((t) => still(t.id)), 1200));
+}
