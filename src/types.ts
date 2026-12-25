@@ -127,7 +127,7 @@ export interface CheckpointDef {
 }
 
 export interface LandmarkAnchor {
-  key: 'mbs' | 'artscience' | 'flyer' | 'esplanade' | 'merlion' | 'supertrees' | 'gopuram' | 'relic-temple';
+  key: 'mbs' | 'artscience' | 'flyer' | 'esplanade' | 'merlion' | 'supertrees';
   x: number;
   z: number;
   yaw: number;

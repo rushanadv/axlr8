@@ -14,8 +14,6 @@ The roads, junctions, street names and building outlines come from OpenStreetMap
 | --- | --- | --- | --- |
 | Marina Bay | `marina-bay` | 3.71 km | 1:25.1 / 1:27.4 |
 | Orchard Road | `orchard` | 3.60 km | 1:22.7 / 1:24.8 |
-| Chinatown | `chinatown` | 2.83 km | 1:06.4 / 1:08.0 |
-| Toa Payoh | `toa-payoh` | 3.77 km | 1:17.5 / 1:18.5 |
 
 The lap times are from the computer driver. They can be beaten.
 

@@ -37,26 +37,6 @@ export const TRACKS: readonly TrackInfo[] = [
     banner: 'ORCHARD ROAD',
     palms: 0,
   },
-  {
-    id: 'chinatown',
-    name: 'Chinatown',
-    file: 'chinatown.json',
-    km: 2.8,
-    blurb: 'The narrowest lap, between rows of shophouses.',
-    about: 'The narrowest lap. Shophouses crowd South Bridge Road and Neil Road, then Eu Tong Sen Street opens up for one long pull.',
-    banner: 'CHINATOWN',
-    palms: 0.15,
-  },
-  {
-    id: 'toa-payoh',
-    name: 'Toa Payoh',
-    file: 'toa-payoh.json',
-    km: 3.8,
-    blurb: 'Fast sweeping bends past the housing blocks.',
-    about: 'Singapore as most people live it. Lorong 6 is one long bend that you can hold almost flat, with housing blocks on both sides.',
-    banner: 'TOA PAYOH',
-    palms: 0.05,
-  },
 ];
 
 export function trackById(id: string | null): TrackInfo {

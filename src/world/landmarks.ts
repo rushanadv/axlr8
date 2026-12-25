@@ -1,4 +1,3 @@
-import { buildGopuram, buildRelicTemple } from './temples';
 import * as THREE from 'three';
 import { DAYLIGHT_GLSL, LAYER_CITY_CASTER, castsShadow, patchDaylight, sunUniforms } from './atmosphere';
 import type { LandmarkAnchor } from '../types';
@@ -1332,12 +1331,6 @@ export function buildLandmarks(anchors: LandmarkAnchor[]): LandmarksHandle {
       }
       case 'supertrees':
         group.add(buildSupertrees(anchor, disposables, timeUniforms));
-        break;
-      case 'gopuram':
-        group.add(buildGopuram(anchor, disposables));
-        break;
-      case 'relic-temple':
-        group.add(buildRelicTemple(anchor, disposables));
         break;
     }
   }
