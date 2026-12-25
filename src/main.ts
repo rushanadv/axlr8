@@ -19,6 +19,7 @@ import { PlanarReflection } from './fx/planarReflection';
 import { buildRoadSystem } from './fx/road';
 import { buildBayWater } from './fx/water';
 import { closeSideRoads } from './game/closedRoads';
+import { warmUp } from './fx/warmUp';
 import { createPostFx } from './fx/postFx';
 import { TyreSmoke } from './fx/smoke';
 import { buildCheckpoints } from './game/checkpoints';
@@ -170,6 +171,7 @@ async function boot(): Promise<void> {
   const params = new URLSearchParams(window.location.search);
   const track = trackById(params.get('track'));
   document.title = `${track.name} | axlr8`;
+  if (track.id === 'hakone') void import('./world/mountain'); // fetched alongside the map, not after it
   const res = await fetch(`./${track.file}`);
   if (!res.ok) throw new Error(`Could not load the ${track.name} map (${res.status})`);
   const data = (await res.json()) as CityData;
@@ -867,13 +869,6 @@ async function boot(): Promise<void> {
     },
   };
 
-  // Pre-compile shaders cleanly synchronously (avoids KHR_parallel_shader_compile race with postprocessing EffectComposer)
-  try {
-    renderer.compile(scene, camera);
-  } catch {
-    // Ignore benign driver quirks
-  }
-
   // Main animation loop (using THREE.Timer or performance timestamp per threejs-core r187)
   const drawFrame = (timeMs: number) => {
     // Slow frames are simulated in full: capping them would run the game in slow motion under a lying speedometer
@@ -1006,7 +1001,10 @@ async function boot(): Promise<void> {
     totalCalls = renderer.info.render.calls;
     totalTris = renderer.info.render.triangles;
   };
+  await warmUp(renderer, scene, camera, postFx.composer);
+  lastTimeMs = undefined;
   renderer.setAnimationLoop(drawFrame);
+  document.getElementById('loading')?.remove();
 
   if (params.has('garage')) {
     flow.skipIntro();
@@ -1042,6 +1040,7 @@ async function boot(): Promise<void> {
 
 boot().catch((err) => {
   console.error('[axlr8] fatal boot error:', err);
+  document.getElementById('loading')?.remove();
   const root = document.getElementById('ui-root');
   if (root) {
     root.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#14171a;color:#fff;font-family:sans-serif;padding:24px;text-align:center;">Failed to start axlr8: ${String(err)}</div>`;

@@ -18,6 +18,7 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import type { QualityTier } from '../types';
+import { AmbientOcclusion } from './ambientOcclusion';
 
 export interface PostFxSystem {
   composer: EffectComposer;
@@ -94,7 +95,7 @@ class CameraMotionBlur extends Effect {
 export function createPostFx(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
-  camera: THREE.Camera,
+  camera: THREE.PerspectiveCamera,
   quality: QualityTier = 'high',
   reducedMotion = false,
 ): PostFxSystem {
@@ -154,7 +155,6 @@ export function createPostFx(
     darkness: 0.34,
   });
 
-  const bloomPass = new EffectPass(camera, bloom);
   const motionBlur = new CameraMotionBlur();
   const motionPass = new EffectPass(camera, motionBlur);
   motionPass.enabled = quality === 'high' && !reducedMotion;
@@ -162,26 +162,32 @@ export function createPostFx(
   smaaPass.enabled = quality === 'high';
   const chromaticPass = new EffectPass(camera, chromaticAberration);
   chromaticPass.enabled = false;
-  const gradePass = new EffectPass(
-    camera,
+  // Everything that works on one pixel at a time shares a single full-screen pass
+  const grade = [
+    bloom,
     toneMapping,
     brightnessContrast,
     hueSaturation,
     grain,
     vignette,
-  );
+  ];
+  const gradePass = new EffectPass(camera, new AmbientOcclusion(camera), ...grade);
+  const gradePassLow = new EffectPass(camera, ...grade);
 
   composer.addPass(renderPass);
   composer.addPass(motionPass);
-  composer.addPass(bloomPass);
   composer.addPass(chromaticPass);
   composer.addPass(gradePass);
+  composer.addPass(gradePassLow);
   composer.addPass(smaaPass);
 
   // The composer only lets the last-added pass (SMAA) draw to screen. When SMAA is off,
   // the grade pass must present the frame instead, otherwise Low quality renders black.
   const syncOutputPass = () => {
-    gradePass.renderToScreen = !smaaPass.enabled;
+    gradePass.enabled = smaaPass.enabled;
+    gradePassLow.enabled = !smaaPass.enabled;
+    gradePass.renderToScreen = false;
+    gradePassLow.renderToScreen = true;
     smaaPass.renderToScreen = smaaPass.enabled;
   };
   syncOutputPass();
