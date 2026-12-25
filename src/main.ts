@@ -1043,6 +1043,7 @@ boot().catch((err) => {
   document.getElementById('loading')?.remove();
   const root = document.getElementById('ui-root');
   if (root) {
-    root.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#14171a;color:#fff;font-family:sans-serif;padding:24px;text-align:center;">Failed to start axlr8: ${String(err)}</div>`;
+    root.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#14171a;color:#fff;font-family:sans-serif;padding:24px;text-align:center;"></div>`;
+    root.firstElementChild!.textContent = `Failed to start axlr8: ${String(err)}`;
   }
 });
