@@ -3,5 +3,6 @@ dist
 .cache
 shots
 .taste-skill
+.claude
 *.log
 .DS_Store
