@@ -34,7 +34,7 @@ The lap times are from the computer driver. They can be beaten.
 
 `Esc` opens everything else: car, volume, graphics, km/h or mph, full screen, and Spotify. Paste a Spotify link to drive to your own music. Signed-in listeners hear whole songs, others get previews. The car gets quieter while a song plays.
 
-There are two cars. The **Wedge 88** is a rear-wheel-drive V8 that slides when you ask for too much. The **Meridian GT** is a turbo flat-six with all-wheel drive, quicker and calmer. Open **Garage** on the start screen to walk round them, blow smoke over them in the wind tunnel and see where the air presses on the body.
+There are three cars. The **Wedge 88** is a rear-wheel-drive V8 that slides when you ask for too much. The **Meridian GT** is a turbo flat-six with all-wheel drive, quicker and calmer. Open **Garage** on the start screen to walk round them, blow smoke over them in the wind tunnel and see where the air presses on the body.
 
 ## Run it locally
 
@@ -79,7 +79,7 @@ node scripts/build-city.mjs orchard   # write public/orchard.json
 node scripts/check-map.mjs orchard    # check geometry, draw .cache/map-check-orchard.svg
 npm run lap-data                      # simulate laps and refresh the landing page's figures
 npm run landing-maps                  # redraw the landing page's flat maps
-npm run airflow                       # blow air over both cars again after changing their shape (5 minutes)
+npm run airflow                       # blow air over the cars again after changing their shape (5 minutes)
 ```
 
 A track with hills is built from height data as well. These steps replace `build-city.mjs` and `check-map.mjs`:

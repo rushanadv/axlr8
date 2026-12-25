@@ -1,6 +1,13 @@
 import { CARS, FIGURES } from './data';
 
-/** Both cars over a standing 400 m, side by side, in real time. */
+/** The cars from above, nose to the right: body, glass and roof. */
+const SHAPES: Record<string, readonly [string, string, string]> = {
+  gt: ['M4 9Q5 3 14 2.5L36 4 70 3Q88 5 91 20Q88 35 70 37L36 36 14 37.5Q5 37 4 31Z', 'M22 9Q38 6 50 8Q58 14 58 20Q58 26 50 32Q38 34 22 31Q18 20 22 9Z', 'M28 11Q40 9 45 12V28Q40 31 28 29Z'],
+  wedge: ['M3 4L30 2.5 60 4 86 8 91 13V27L86 32 60 36 30 37.5 3 36Z', 'M26 8L46 7 61 11V29L46 33 26 32Z', 'M30 11H44V29H30Z'],
+  apex: ['M6 5L26 2 40 5 62 2.5 80 4Q90 9 91 20Q90 31 80 36L62 37.5 40 35 26 38 6 35Z', 'M16 11L34 8 50 9V31L34 32 16 29Z', 'M26 11H42V29H26Z'],
+};
+
+/** Every car over a standing 400 m, side by side, in real time. */
 export function buildStrip(root: HTMLElement, button: HTMLButtonElement, still: () => boolean): void {
   const lanes = CARS.map((c) => {
     const lane = document.createElement('div');
@@ -8,10 +15,10 @@ export function buildStrip(root: HTMLElement, button: HTMLButtonElement, still: 
     lane.innerHTML = `
       <svg class="racer racer-${c.id}" viewBox="0 0 92 40" aria-hidden="true">
         <rect x="12" y="0" width="17" height="40" rx="4" fill="#0c0d0e"/><rect x="63" y="0" width="16" height="40" rx="4" fill="#0c0d0e"/>
-        <path class="paint" d="${c.id === 'gt' ? 'M4 9Q5 3 14 2.5L36 4 70 3Q88 5 91 20Q88 35 70 37L36 36 14 37.5Q5 37 4 31Z' : 'M3 4L30 2.5 60 4 86 8 91 13V27L86 32 60 36 30 37.5 3 36Z'}"/>
-        <path d="${c.id === 'gt' ? 'M22 9Q38 6 50 8Q58 14 58 20Q58 26 50 32Q38 34 22 31Q18 20 22 9Z' : 'M26 8L46 7 61 11V29L46 33 26 32Z'}" fill="#14181a"/>
-        <path d="${c.id === 'gt' ? 'M28 11Q40 9 45 12V28Q40 31 28 29Z' : 'M30 11H44V29H30Z'}" class="paint"/>
-        ${c.id === 'wedge' ? '<path d="M1 3H7V37H1Z" fill="#0c0d0e"/>' : ''}
+        <path class="paint" d="${SHAPES[c.id][0]}"/>
+        <path d="${SHAPES[c.id][1]}" fill="#14181a"/>
+        <path d="${SHAPES[c.id][2]}" class="paint"/>
+        ${c.id !== 'gt' ? `<path d="M1 3H7V37H1Z" fill="${c.id === 'apex' ? '#075436' : '#0c0d0e'}"/>` : ''}
         <path d="M84 8L89 13M84 32L89 27" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
       </svg>
       <p><b>${c.name}</b><span></span></p>`;
@@ -27,7 +34,7 @@ export function buildStrip(root: HTMLElement, button: HTMLButtonElement, still: 
       const i = Math.min(f.run.length - 2, Math.floor(s * 10));
       const metres = s >= f.to400 ? 400 : f.run[i] + (f.run[i + 1] - f.run[i]) * (s * 10 - i);
       car.style.setProperty('--run', String(metres / 400));
-      const text = t >= f.to400 ? `${f.to400.toFixed(1)} s, ${f.v400} km/h at the line` : t === 0 ? '400 m from a standstill' : `${Math.round(metres)} m`;
+      const text = t >= f.to400 ? `${f.to400.toFixed(1)} s, ${f.v400} km/h` : t === 0 ? 'Standing start' : `${Math.round(metres)} m`;
       if (out.textContent !== text) out.textContent = text;
     }
   };

@@ -26,6 +26,7 @@ export const FIGURES = circuits.cars as unknown as Record<string, CarFigures>;
 export const CARS = [
   { id: 'gt', name: 'Meridian GT', about: 'Turbo flat-six, all-wheel drive. Planted and quick.' },
   { id: 'wedge', name: 'Wedge 88', about: 'V8, rear-wheel drive. Loose and loud.' },
+  { id: 'apex', name: 'Apex GT90', about: 'Race car, rear-wheel drive. Huge grip, and it bites if you are clumsy.' },
 ];
 
 export const lapTime = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;

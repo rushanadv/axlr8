@@ -198,7 +198,8 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
   background:
     linear-gradient(90deg, #fff, #fff) 0 0 / 100% 4px no-repeat,
     linear-gradient(90deg, #fff, #fff) 0 100% / 100% 4px no-repeat,
-    linear-gradient(90deg, #fff 60%, transparent 0) 0 50% / 64px 3px repeat-x,
+    linear-gradient(90deg, #fff 60%, transparent 0) 0 33.3% / 64px 3px repeat-x,
+    linear-gradient(90deg, #fff 60%, transparent 0) 0 66.7% / 64px 3px repeat-x,
     #1c1e20;
 }
 /* Start line, and a chequered finish at 400 m */
@@ -217,13 +218,15 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
 }
 .racer-gt .paint { fill: #d42a20; }
 .racer-wedge .paint { fill: #5c6266; }
+.racer-apex .paint { fill: #0b7a4e; }
 .lane p { position: absolute; left: calc(var(--edge) + var(--car) + 22px); top: 50%; translate: 0 -50%; z-index: -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; padding-top: 4px; font-variant-numeric: tabular-nums; }
 .lane b { font-size: clamp(1.15rem, 1.7vw, 1.7rem); font-weight: 750; }
 .marks { display: flex; justify-content: space-between; padding: 8px 0 0 var(--car, clamp(62px, 8vw, 128px)); list-style: none; font-size: 0.9375rem; font-variant-numeric: tabular-nums; color: #cfd6d6; }
 
-.garage { display: grid; grid-template-columns: 1.35fr 1fr; gap: clamp(20px, 3vw, 48px); margin-top: clamp(56px, 8vw, 120px); align-items: start; transition: grid-template-columns 520ms var(--ease); }
-/* The chosen car takes the wider half */
-.garage:has(.car:last-child input:checked) { grid-template-columns: 1fr 1.35fr; }
+.garage { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: clamp(20px, 2.4vw, 40px); margin-top: clamp(56px, 8vw, 120px); align-items: start; transition: grid-template-columns 520ms var(--ease); }
+/* The chosen car takes the widest place */
+.garage:has(.car:nth-of-type(2) input:checked) { grid-template-columns: 1fr 1.35fr 1fr; }
+.garage:has(.car:nth-of-type(3) input:checked) { grid-template-columns: 1fr 1fr 1.35fr; }
 .car { position: relative; display: block; cursor: pointer; }
 .car input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .photo { display: block; height: clamp(220px, 34vw, 560px); overflow: hidden; border-radius: 4px; }
@@ -340,7 +343,7 @@ footer p { padding-inline: calc(var(--edge) - 14px); }
   .hero .motion { right: auto; left: var(--edge); top: auto; bottom: 26px; }
   .cars-head { grid-template-columns: 1fr; }
   .cars-head h2 { grid-row: auto; font-size: clamp(3.4rem, 17vw, 7rem); }
-  .garage, .garage:has(.car:last-child input:checked), .driving { grid-template-columns: minmax(0, 1fr); }
+  .garage, .garage:has(.car input:checked), .driving { grid-template-columns: minmax(0, 1fr); }
   .strip { --car: 58px; }
   .lane { height: 84px; }
   .lane .racer { top: 30%; }
