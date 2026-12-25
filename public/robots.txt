@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://axlr8.top/sitemap.xml
+Sitemap: https://www.axlr8.top/sitemap.xml

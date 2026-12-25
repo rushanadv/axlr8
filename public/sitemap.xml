@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://axlr8.top/</loc></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url><loc>https://www.axlr8.top/</loc><lastmod>2026-12-25</lastmod><image:image><image:loc>https://www.axlr8.top/landing/marina-bay.jpg</image:loc></image:image><image:image><image:loc>https://www.axlr8.top/landing/orchard.jpg</image:loc></image:image><image:image><image:loc>https://www.axlr8.top/landing/hakone.jpg</image:loc></image:image><image:image><image:loc>https://www.axlr8.top/landing/car-gt.jpg</image:loc></image:image><image:image><image:loc>https://www.axlr8.top/landing/car-wedge.jpg</image:loc></image:image></url>
+  <url><loc>https://www.axlr8.top/play.html</loc><lastmod>2026-12-25</lastmod></url>
 </urlset>
