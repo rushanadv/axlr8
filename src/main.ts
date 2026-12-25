@@ -18,6 +18,7 @@ import { ChaseCamera } from './car/camera';
 import { PlanarReflection } from './fx/planarReflection';
 import { buildRoadSystem } from './fx/road';
 import { buildBayWater } from './fx/water';
+import { closeSideRoads } from './game/closedRoads';
 import { createPostFx } from './fx/postFx';
 import { TyreSmoke } from './fx/smoke';
 import { buildCheckpoints } from './game/checkpoints';
@@ -172,6 +173,7 @@ async function boot(): Promise<void> {
   const res = await fetch(`./${track.file}`);
   if (!res.ok) throw new Error(`Could not load the ${track.name} map (${res.status})`);
   const data = (await res.json()) as CityData;
+  data.roads = closeSideRoads(data);
 
   // WebGL2 Renderer
   const renderer = new THREE.WebGLRenderer({

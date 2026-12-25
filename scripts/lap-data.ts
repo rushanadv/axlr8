@@ -9,6 +9,7 @@ import { CarPhysics } from '../src/car/physics';
 import { SpatialGrid } from '../src/car/spatialGrid';
 import { CAR_SPECS } from '../src/car/specs';
 import { railBarriers } from '../src/game/circuit';
+import { closeSideRoads } from '../src/game/closedRoads';
 import { buildRacingLine } from '../src/game/racingLine';
 import { TRACKS } from '../src/tracks';
 import type { CityData } from '../src/types';
@@ -48,6 +49,7 @@ let failed = false;
 
 for (const track of TRACKS) {
   const data = JSON.parse(fs.readFileSync(`public/${track.file}`, 'utf8')) as CityData;
+  data.roads = closeSideRoads(data);
   const route = data.route;
   const n = route.length;
   const line = buildRacingLine(route);
