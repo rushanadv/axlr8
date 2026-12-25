@@ -17,7 +17,19 @@ export interface TrackInfo {
   palms: number;
 }
 
+/** In the order they are shown. The first is the one you get without choosing. */
 export const TRACKS: readonly TrackInfo[] = [
+  {
+    id: 'hakone',
+    name: 'Hakone',
+    country: 'Japan',
+    file: 'hakone.json',
+    km: 5.2,
+    blurb: 'A mountain lap: hairpins, a tunnel and a long climb from the lake.',
+    about: 'Down through the forest from the hot springs to Lake Ashi, then all the way back up. Hairpins, a tunnel, and Mt Fuji over the far ridge.',
+    banner: 'HAKONE',
+    palms: 0,
+  },
   {
     id: 'marina-bay',
     name: 'Marina Bay',
@@ -38,17 +50,6 @@ export const TRACKS: readonly TrackInfo[] = [
     blurb: 'Flat out between the malls, tight on the way back.',
     about: 'Flat out down the shopping street under the rain trees. Penang Road and Somerset Road bring you back through the bends.',
     banner: 'ORCHARD ROAD',
-    palms: 0,
-  },
-  {
-    id: 'hakone',
-    name: 'Hakone',
-    country: 'Japan',
-    file: 'hakone.json',
-    km: 5.2,
-    blurb: 'A mountain lap: hairpins, a tunnel and a long climb from the lake.',
-    about: 'Down through the forest from the hot springs to Lake Ashi, then all the way back up. Hairpins, a tunnel, and Mt Fuji over the far ridge.',
-    banner: 'HAKONE',
     palms: 0,
   },
 ];

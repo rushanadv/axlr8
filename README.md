@@ -12,9 +12,9 @@ The roads, junctions, street names and building outlines come from OpenStreetMap
 
 | Track | `track` id | Lap | Autopilot lap, GT / Wedge |
 | --- | --- | --- | --- |
+| Hakone, Japan | `hakone` | 5.24 km, 153 m of climbing | 2:32.7 / 2:35.3 |
 | Marina Bay | `marina-bay` | 3.71 km | 1:25.1 / 1:27.4 |
 | Orchard Road | `orchard` | 3.60 km | 1:22.7 / 1:24.8 |
-| Hakone, Japan | `hakone` | 5.24 km, 153 m of climbing | 2:32.7 / 2:35.3 |
 
 The lap times are from the computer driver. They can be beaten.
 

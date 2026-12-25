@@ -36,7 +36,7 @@
         l.rel = 'preload';
         l.as = 'fetch';
         l.crossOrigin = 'anonymous';
-        l.href = './' + (id === 'orchard' || id === 'hakone' ? id : 'city') + '.json';
+        l.href = './' + (id === 'orchard' ? id : id === 'marina-bay' ? 'city' : 'hakone') + '.json';
         document.head.append(l);
       })();
     </script>
