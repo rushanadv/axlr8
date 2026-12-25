@@ -33,6 +33,7 @@
         <p class="wordmark">axlr8</p>
         <nav aria-label="On this page">
           <a href="#lap">The laps</a>
+          <a href="#places">The map</a>
           <a href="#cars">The cars</a>
           <a href="#driving">How to drive</a>
           <a href="https://github.com/rushanadv/axlr8">Source on GitHub</a>
@@ -79,6 +80,20 @@
         </div>
       </section>
 
+      <section class="places" id="places" aria-labelledby="places-title">
+        <div class="table" id="table">
+          <img class="map" id="map" alt="" width="1600" height="900" loading="lazy" />
+          <div class="above"><img id="above" alt="" width="1600" height="900" loading="lazy" /></div>
+          <div class="seam" aria-hidden="true"><span>Map</span><i></i><span>Game</span></div>
+          <input id="seam" type="range" min="0" max="100" value="80" step="0.5" aria-label="Move the line between the map and the game" />
+          <div class="legend">
+            <h2 id="places-title">The map is the track</h2>
+            <p>The same ground twice: OpenStreetMap to the left of the line, and the game seen from straight above to the right. The green road is your lap.</p>
+            <p class="hint">Scroll, or drag the line.</p>
+          </div>
+        </div>
+      </section>
+
       <section class="cars" id="cars" aria-labelledby="cars-title">
         <div class="cars-head">
           <h2 id="cars-title">One grips.<br />One slides.</h2>
@@ -116,7 +131,7 @@
           <p>Press Music on the start screen, or <kbd>Esc</kbd> while driving, and paste any Spotify link: a song, an album or a playlist. Sign in to Spotify in the same browser to hear whole songs.</p>
           <h2>What is real</h2>
           <p>Road positions, one-way directions, street names, building outlines, trees, crossings, bus stops and most building heights come from OpenStreetMap. A few tall towers were set by hand. In Hakone the hills, the lake and Mt Fuji come from Japan’s national height survey.</p>
-          <p>The road is wider than the real one, and the tightest junctions are eased so that you can take them at speed. The glass rails, shop signs, facade details and some of the planting are invented. So are Hakone’s tunnel, rock shed and bridges.</p>
+          <p>The road is wider than the real one, and the tightest junctions are eased so that you can take them at speed. Side roads are closed off, so the lap has one way round. The glass rails, shop signs, facade details and some of the planting are invented. So are Hakone’s tunnel, rock shed and bridges.</p>
           <p>You have the streets to yourself.</p>
         </div>
       </section>

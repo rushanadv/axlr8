@@ -2,6 +2,8 @@ import { TRACKS, type TrackInfo } from '../tracks';
 import { CARS, CIRCUITS, FIGURES, lapTime } from './data';
 import { Stage } from './stage';
 import { buildStrip } from './strip';
+import { Places } from './places';
+import { readyGame } from './readyGame';
 
 const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 
@@ -29,12 +31,26 @@ function showFootage(): void {
   next.muted = true;
   next.loop = true;
   next.playsInline = true;
-  next.src = `./landing/${track.id}.mp4`;
+  // Wide screens get the 1440p film where the browser can play it, and everyone else a lighter one
+  const wide = matchMedia('(min-width: 861px)').matches;
+  for (const [file, type] of [
+    ...(wide ? [['-1440.mp4', 'video/mp4; codecs="av01.0.12M.08"']] : []),
+    [wide ? '.mp4' : '-720.mp4', 'video/mp4'],
+  ]) {
+    const source = document.createElement('source');
+    source.src = `./landing/${track.id}${file}`;
+    source.type = type;
+    next.append(source);
+  }
   next.addEventListener('playing', () => next.classList.add('on'), { once: true });
+  next.preload = 'none';
   footage.append(next);
   video = next;
   old?.remove();
-  playIfSeen();
+  // The still picture comes first: on a slow line the film would hold it up
+  void poster.decode().catch(() => undefined).then(() => {
+    if (video === next) playIfSeen();
+  });
 }
 
 let heroSeen = true;
@@ -66,6 +82,7 @@ function selectTrack(next: TrackInfo, remember = true): void {
   if (remember) history.replaceState(null, '', `#${track.id}`);
   refreshLinks();
   stage.choose(track.id);
+  places.show(track);
   if (changed || !video) showFootage();
 }
 
@@ -90,6 +107,7 @@ addEventListener('hashchange', () => {
   const t = TRACKS.find((x) => `#${x.id}` === location.hash);
   if (t) selectTrack(t, false);
 });
+const places = new Places();
 const stage = new Stage(track.id, moving, () => reduce.matches, (id) => selectTrack(TRACKS.find((t) => t.id === id)!));
 
 for (const c of CARS) {
@@ -143,3 +161,4 @@ reduce.addEventListener('change', () => setMoving(!reduce.matches));
 selectCar(car);
 selectTrack(track, false);
 setMoving(moving);
+if (!saveData) readyGame(() => track.file);
