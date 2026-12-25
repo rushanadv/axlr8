@@ -965,7 +965,7 @@ async function boot(): Promise<void> {
     // Update animated world systems
     skyEnv.skyMesh.position.copy(camera.position);
     skyEnv.skyMesh.updateMatrix();
-    vegetation.update(elapsed, camera.position);
+    vegetation.update(elapsed, camera.position, quality === 'high');
     street.update(camera.position);
     landmarks.update(elapsed);
     checkpoints?.update(elapsed);

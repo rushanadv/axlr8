@@ -106,10 +106,23 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
     return c * exp(-at.z * 0.30) * 0.42;
   }
 
+  // An air-conditioner's outdoor unit: rgb and coverage. p is in metres from its middle.
+  vec4 condenser(vec2 p, float aa) {
+    vec2 a = abs(p) - vec2(0.43, 0.30);
+    float body = 1.0 - smoothstep(-aa, aa, max(a.x, a.y));
+    float d = length(p + vec2(0.11, 0.0));
+    float fan = 1.0 - smoothstep(0.23 - aa, 0.23 + aa, d);
+    float rings = 0.5 + 0.5 * smoothstep(0.3, 0.7, abs(fract(d / 0.055) - 0.5) * 2.0 + aa * 12.0);
+    float edge = smoothstep(-0.055 - aa, -0.02, max(a.x, a.y));
+    vec3 shell = vec3(0.64, 0.635, 0.60) * (1.0 - 0.35 * edge) * (0.86 + 0.3 * p.y);
+    return vec4(mix(shell, vec3(0.30) * rings, fan * 0.85), body);
+  }
+
   void main() {
     vec3 n = normalize(vWorldNormal);
     vec3 v = normalize(cameraPosition - vWorldPos);
-    float vis = sunVisibility(vWorldPos, n);
+    // Walls turned away from the sun are in their own shade: no need to look the shadow up
+    float vis = dot(n, uSunDir) > 0.0 ? sunVisibility(vWorldPos, n) : 0.0;
     float seed = vInfo.x;
     float height = vInfo.y;
     float style = floor(vFacade.z + 0.5);
@@ -137,13 +150,13 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
     if (shophouse) {
       // Limewash: every house on the terrace its own colour
       float k = s1 * 9.0;
-      stone = k < 1.6 ? vec3(0.78, 0.74, 0.64) : k < 2.6 ? vec3(0.72, 0.56, 0.30) : k < 3.6 ? vec3(0.42, 0.60, 0.58) : k < 4.6 ? vec3(0.66, 0.36, 0.28)
-        : k < 5.6 ? vec3(0.38, 0.50, 0.66) : k < 6.4 ? vec3(0.70, 0.50, 0.50) : k < 7.4 ? vec3(0.46, 0.58, 0.38) : vec3(0.80, 0.79, 0.76);
+      stone = k < 1.6 ? vec3(0.68, 0.64, 0.55) : k < 2.6 ? vec3(0.72, 0.56, 0.30) : k < 3.6 ? vec3(0.42, 0.60, 0.58) : k < 4.6 ? vec3(0.66, 0.36, 0.28)
+        : k < 5.6 ? vec3(0.38, 0.50, 0.66) : k < 6.4 ? vec3(0.70, 0.50, 0.50) : k < 7.4 ? vec3(0.46, 0.58, 0.38)  : vec3(0.69, 0.68, 0.645);
       accent = s3 < 0.25 ? vec3(0.035, 0.12, 0.085) : s3 < 0.45 ? vec3(0.03, 0.13, 0.17) : s3 < 0.62 ? vec3(0.16, 0.065, 0.03) : s3 < 0.8 ? vec3(0.62, 0.61, 0.57) : vec3(0.03, 0.055, 0.14);
       unit = vec2(60.0, 40.0);
       clad = 0.0;
     } else if (housing) {
-      stone = mix(vec3(0.70, 0.69, 0.66), vec3(0.74, 0.70, 0.62), s1);
+      stone = mix(vec3(0.60, 0.595, 0.565), vec3(0.65, 0.615, 0.545), s1);
       accent = s2 < 0.2 ? vec3(0.60, 0.24, 0.09) : s2 < 0.38 ? vec3(0.20, 0.36, 0.52) : s2 < 0.54 ? vec3(0.62, 0.44, 0.14) : s2 < 0.7 ? vec3(0.28, 0.40, 0.26) : s2 < 0.86 ? vec3(0.42, 0.13, 0.12) : vec3(0.32, 0.33, 0.36);
       unit = vec2(60.0, 2.8);
       clad = 0.0;
@@ -187,7 +200,8 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
       roof *= 1.0 - 0.16 * max(stripe(g.x, 0.0, 0.02, gw.x), stripe(g.y, 0.0, 0.02, gw.y));
       col = daylight(roof, n, v, 0.92, 0.03, vis, 0.9);
     } else if (vFacade.w > 0.5 || n.y < -0.5) {
-      col = daylight(shophouse || housing ? mix(stone, vec3(0.78, 0.77, 0.73), 0.5) : style < 0.5 ? vec3(0.30, 0.31, 0.32) : stone * 0.92, n, v, 0.75, 0.04, vis, 0.9);
+      vec4 worn = texture2D(uNoise, vec2(dot(vWorldPos.xz, vec2(0.031, 0.027)), vWorldPos.y * 0.02) + seed);
+      col = daylight((0.70 + 0.24 * worn.a + 0.16 * worn.b) * (shophouse || housing ? mix(stone, vec3(0.70, 0.69, 0.65), 0.5) : style < 0.5 ? vec3(0.30, 0.31, 0.32) : stone * 0.92), n, v, 0.75, 0.04, vis, 0.9);
     } else {
       vec2 size = vec2(vFacade.x, vFacade.y);
       float base = shophouse ? 3.8 : housing ? 3.6 : mall ? 6.6 : 5.4; // height of the ground floor
@@ -282,10 +296,53 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
       }
       bool blank = vFacade.x < 0.7 || (!ground && vFacadeUv.y > height - 1.1 && style > 0.5);
 
-      // Weathering: broad tone shifts and faint streaks below each sill
-      float tone = texture2D(uNoise, vec2(vFacadeUv.x * vFacade.x * 0.02, vFacadeUv.y * 0.012) + seed).a;
-      float streak = texture2D(uNoise, vec2(vFacadeUv.x * vFacade.x * 0.10, vFacadeUv.y * 0.005) + seed).b;
-      wall *= 0.86 + 0.18 * tone + 0.10 * streak;
+      // Weathering in a wet climate: broad tone shifts, algae running down from the parapet and the sills,
+      // and splashed dirt along the foot of the wall
+      float xM = vFacade.x > 0.0 ? vFacadeUv.x * vFacade.x : dot(vWorldPos.xz, vec2(-n.z, n.x));
+      float tone = texture2D(uNoise, vec2(xM * 0.02, vFacadeUv.y * 0.012) + seed).a;
+      float streak = texture2D(uNoise, vec2(xM * 0.10, vFacadeUv.y * 0.005) + seed).b;
+      float drip = texture2D(uNoise, vec2(xM * 0.055, vFacadeUv.y * 0.0025) + seed * 3.0).g;
+      wall *= 0.84 + 0.20 * tone + 0.10 * streak;
+      float fromTop = max(height - vFacadeUv.y, 0.0);
+      float run = smoothstep(0.36, 0.86, drip) * smoothstep(0.30, 0.62, tone + 0.25 * streak);
+      float grime = run * (0.75 * exp(-fromTop * 0.22) + 0.22 * streak);
+      if (!blank && !ground) grime += run * 0.45 * smoothstep(open.z - 0.26, open.z, q.y) * step(q.y, open.z) * detail;
+      grime += 0.55 * exp(-max(vWorldPos.y - 0.1, 0.0) * 1.5) * (0.5 + drip);
+      grime = clamp(grime * (style < 0.5 ? 0.15 : housing ? 0.5 : shophouse || clad == 0.0 ? 0.65 : 0.5), 0.0, 0.7);
+      wall = mix(wall, wall * vec3(0.40, 0.41, 0.36), grime);
+      // Nothing is perfectly flat: render and stone catch the light unevenly
+      vec3 wn = normalize(n + (tangent * (drip - 0.5) + vec3(0.0, streak - 0.5, 0.0)) * 0.16 * step(0.5, style));
+      vec2 lean = sunT.xy / sunT.z;
+      float metre = fwidth(vFacadeUv.y) + 0.004;
+      float close = 1.0 - smoothstep(0.08, 0.26, metre);
+      if (vFacade.x < 0.7 && vFacadeUv.y < height - 1.0 && vWorldPos.y > 2.6) {
+        // Side walls: floor lines, squares of newer paint, a downpipe, and the odd bathroom window or air-conditioner
+        float lvl = vFacadeUv.y / 3.3;
+        wall *= 1.0 - 0.10 * stripe(lvl, 0.0, 0.03, fwidth(lvl)) * step(0.5, style);
+        wall *= 1.0 + (hash21(floor(vec2(xM / 5.2, lvl)) + seed * 53.0) - 0.5) * 0.09;
+        if (style > 0.5) {
+          float pipe = xM / 9.4 + seed * 7.0;
+          float pw = fwidth(pipe);
+          wall = mix(wall, wall * 0.62, stripe(pipe, 0.508, 0.522, pw));
+          wall = mix(wall, vec3(0.50, 0.49, 0.46), stripe(pipe, 0.495, 0.509, pw) * 0.8);
+          vec2 at = vec2(xM / 4.7 + seed * 3.0, lvl);
+          float pick = hash21(floor(at) + seed * 19.0);
+          vec2 m = (fract(at) - vec2(0.5, 0.52)) * vec2(4.7, 3.3);
+          if (pick > 0.62 && close > 0.0) {
+            vec2 wa = abs(m - vec2(0.9, 0.35)) - vec2(0.32, 0.45);
+            float hole = 1.0 - smoothstep(-metre, metre, max(wa.x, wa.y));
+            float trim = 1.0 - smoothstep(-metre, metre, max(wa.x, wa.y) - 0.07);
+            wall = mix(wall, vec3(0.50), trim * close);
+            wall = mix(wall, vec3(0.045, 0.055, 0.06), hole * close);
+            if (pick > 0.78) {
+              vec2 c = m + vec2(0.7, 0.35);
+              wall *= 1.0 - 0.55 * condenser(c + lean * 0.3, metre + 0.03).a * vis * close;
+              vec4 unitBox = condenser(c, metre);
+              wall = mix(wall, unitBox.rgb, unitBox.a * close);
+            }
+          }
+        }
+      }
       // Courses of the cladding itself, only while they are large enough to see
       vec2 course = vec2(vFacadeUv.x * vFacade.x, vFacadeUv.y) / unit;
       course.x += 0.5 * mod(floor(course.y), 2.0);
@@ -305,10 +362,22 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
         vec3 glaze = mix(vec3(0.70, 0.70, 0.64), accent * 2.2 + vec3(0.05), smoothstep(0.30, 0.26, tq.x + tq.y) + smoothstep(0.42, 0.46, max(tq.x, tq.y)) * 0.6);
         wall = mix(wall, glaze, band * step(0.35, s2));
       }
+      if (housing && !ground && !blank && close > 0.0) {
+        // Under the windows of about half the flats hangs an outdoor unit, on a ledge with its own shadow
+        float flat_ = hash21(id + seed * 71.0);
+        if (flat_ > 0.5 && open.z > 0.3) {
+          vec2 c = vec2((q.x - (flat_ > 0.75 ? 0.32 : 0.66)) * size.x, q.y * size.y - 0.42);
+          wall *= 1.0 - 0.5 * condenser(c + lean * 0.35, metre + 0.03).a * vis * close;
+          wall = mix(wall, vec3(0.42), stripe((c.y + 0.36) / 3.0 + 0.5, 0.49, 0.507, metre / 3.0) * step(abs(c.x), 0.55) * close);
+          vec4 unitBox = condenser(c, metre);
+          wall = mix(wall, unitBox.rgb, unitBox.a * close);
+        }
+      }
       float ao = mix(0.62, 1.0, smoothstep(0.0, 16.0, vWorldPos.y));
+      ao *= 1.0 - 0.35 * exp(-fromTop * 2.2);
       if (shophouse) ao = mix(0.8, 1.0, smoothstep(0.0, 9.0, vWorldPos.y));
       float joint = stripe(cell.y, 0.0, 0.012, fw.y);
-      vec3 wallCol = daylight(wall * (1.0 - 0.25 * joint), n, v, rough, 0.04, vis, ao);
+      vec3 wallCol = daylight(wall * (1.0 - 0.25 * joint), wn, v, rough, 0.04, vis, ao);
 
       float cover = blank ? 0.0 : stripe(cell.x, open.x, open.y, fw.x) * stripe(cell.y, open.z, open.w, fw.y);
       if (cover < 0.002) {
@@ -329,6 +398,10 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
         // Glass is very slightly bowed; the bow is broad, so reflections bend rather than sparkle
         vec2 bow = texture2D(uNoise, (id + 0.5) * vec2(0.13, 0.09) + q * 0.02 + seed).ba - 0.5;
         vec3 gn = normalize(n + (tangent * bow.x + vec3(0.0, bow.y, 0.0)) * 0.022 * (1.0 - smoothstep(120.0, 500.0, dist)));
+        // No two panes hang at quite the same angle or have quite the same coating
+        float pv = hash21(id * 1.7 + seed * 311.0);
+        float pv2 = fract(pv * 57.3);
+        gn = normalize(gn + (tangent * (pv - 0.5) + vec3(0.0, pv2 - 0.5, 0.0)) * 0.030 * (1.0 - smoothstep(150.0, 600.0, dist)));
         vec3 r = reflect(-v, gn);
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(v, gn), 0.0), 5.0);
         vec3 inside = vec3(0.045, 0.050, 0.052);
@@ -343,23 +416,31 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
             rm = mix(rm, decor * (0.05 + 0.20 * hash21(floor(shelf) + id * 7.0)), stock * 0.45 * (1.0 - smoothstep(0.3, 0.9, fwidth(shelf.x))));
           }
           // Roller blinds at whatever height people left them
-          float drop = rnd > 0.7 && !ground ? 1.0 - 0.75 * fract(rnd * 9.7) : 1.0;
+          float drop = rnd > 0.56 && !ground ? 1.0 - 0.75 * fract(rnd * 9.7) : 1.0;
           float blind = smoothstep(drop - 0.01, drop + 0.01, (g.y - open.z) / (open.w - open.z));
           rm = mix(rm, vec3(0.30, 0.29, 0.27) * (0.25 + 0.6 * sunIn), blind * step(drop, 0.99));
           inside = mix(inside, rm, detail);
         }
-        vec3 glass = inside * tint * (1.0 - fres) + cityReflection(r, seed) * mix(tint * coat, vec3(1.0), fres);
+        vec3 mirrored = cityReflection(r, seed); // the costly part, so everything below shares it
+        vec3 glass = inside * tint * (1.0 - fres) + mirrored * mix(tint * coat * (0.80 + 0.40 * pv2), vec3(1.0), fres);
         float glint = pow(max(dot(r, uSunDir), 0.0), 420.0) * 9.0 + pow(max(dot(r, uSunDir), 0.0), 40.0) * 0.25;
         glass += uSunColor * glint * sunIn * (coat + fres);
 
         if (style < 0.5 && !ground) {
           // Opaque spandrel glass hides each floor slab
           float slab = stripe(cell.y, 0.0, 0.23, fw.y);
-          glass = mix(glass, daylight(tint * 0.10, n, v, 0.3, 0.05, vis, ao) + cityReflection(r, seed) * tint * coat * 0.8, slab * 0.75);
+          glass = mix(glass, daylight(tint * 0.10, n, v, 0.3, 0.05, vis, ao) + mirrored * tint * coat * 0.8, slab * 0.75);
         } else {
           float frame = housing && ground ? 0.0 : stripe(g.x * (style > 2.5 ? 3.0 : 2.0), 0.0, 0.05, fw.x * 2.0);
           glass = mix(glass, daylight(vec3(0.16), n, v, 0.5, 0.04, sunIn, 0.6), frame * 0.85);
         }
+        if (height > 70.0 && !ground && (style < 0.5 || (style > 0.5 && style < 2.5) || (style > 4.5 && style < 6.5)) && mod(id.y + floor(s3 * 9.0), 17.0) > 15.5) {
+          // Plant floors: louvres instead of glass
+          float slat = stripe(vFacadeUv.y / 0.28, 0.0, 0.5, fwidth(vFacadeUv.y / 0.28));
+          glass = daylight(vec3(0.27, 0.275, 0.28) * (1.0 - 0.6 * slat), n, v, 0.6, 0.05, vis, ao);
+        }
+        // The head of a deep opening shades the glass below it
+        if (style > 0.5 && !mall) glass *= mix(1.0, 0.55 + 0.45 * smoothstep(0.0, 0.16, open.w - g.y), detail);
         // Reveal: lit where the sun reaches it, otherwise in its own shade
         float under = g.y > open.w ? 0.35 : 0.6;
         vec3 reveal = wall * (skyIrradiance(n) * under * ao + uSunColor * 0.12 * vis * step(g.y, open.z));
@@ -420,7 +501,7 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
             vec3 a = 0.5 + 0.5 * cos(6.2831 * (hash11(kind * 91.0) + vec3(0.0, 0.33, 0.67)));
             vec3 b = 0.5 + 0.5 * cos(6.2831 * (hash11(kind * 57.0) + vec3(0.1, 0.4, 0.75)));
             float arc = smoothstep(0.0, 0.01, length(m - vec2(0.2 + kind * 0.3, 0.1)) - 0.55 - 0.3 * hash11(kind * 13.0));
-            glass = mix(a, b, arc) * (0.35 + 0.35 * m.y) + cityReflection(r, seed) * 0.05;
+            glass = mix(a, b, arc) * (0.35 + 0.35 * m.y) + mirrored * 0.05;
           }
         }
 
@@ -428,7 +509,7 @@ const BUILDING_FRAGMENT_SHADER = /* glsl */ `
           // Balustrade at the front edge of the balcony
           float rail = stripe(cell.y, 0.05, 0.34, fw.y);
           float solid = step(0.5, s2);
-          vec3 bal = mix(cityReflection(reflect(-v, n), seed) * 0.16 + glass * 0.62, daylight(wall * 1.05, n, v, 0.8, 0.04, vis, ao), solid);
+          vec3 bal = mix(mirrored * 0.16 + glass * 0.62, daylight(wall * 1.05, n, v, 0.8, 0.04, vis, ao), solid);
           glass = mix(glass, bal, rail);
         }
         col = mix(wallCol, glass, cover);
