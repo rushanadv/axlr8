@@ -20,22 +20,25 @@ An arcade street-racing game on four real Singapore circuits built from OpenStre
 | Accelerate / Brake | `W` / `S` or `↑` / `↓` | `GAS` / `BRK` |
 | Steer | `A` / `D` or `←` / `→` | `←` / `→` |
 | Handbrake / Drift | `Space` | `DRIFT` |
-| Reset to last checkpoint | `R` | `RST` |
-| Pause | `Esc` | `PAUSE` |
-| Mute / Unmute the car | `M` | `SND` |
-| Play / Pause music | `P` | Pause menu |
-| Hide / Show HUD | `H` | — |
+| Reset to last checkpoint | `R` | `R` |
+| Pause, options and music | `Esc` | `ESC` |
+| Mute / Unmute the car | `M` | `M` |
+| Play / Pause music | `P` | Pause screen |
+| Graphics High / Low | `Q` | `Q` |
+| Hide / Show HUD | `H` | Pause screen |
 
 - Pick a car on the title screen by clicking it or with `←` / `→`. The choice is remembered.
 - Press `Enter` or `Space` on the intro map to skip, on the title screen to start, or on the results screen to retry immediately.
 - Add `&intro=1` to replay the 2-second flat-map-to-3D intro animation for recording.
 - Add `&quality=low` to force Low quality mode, or `&touch=1` to preview touch controls on desktop.
-- Respects `prefers-reduced-motion` (disables camera shake, motion blur and chromatic aberration).
+- Respects `prefers-reduced-motion` (disables camera shake, motion blur and chromatic aberration). **Shake and blur** on the pause screen overrides it.
 
 ## Features
 
 - **Buildings by Type**: Pastel shophouses with shutters, tiled sills, five-foot ways and pitched clay roofs; public housing slabs with void decks, corridors, laundry and their real block numbers; malls with screens and posters. Fins, ledges, balconies and canopies near the road are real geometry.
 - **Chinatown Temples**: Hand-built models of the Sri Mariamman Temple gopuram and the Buddha Tooth Relic Temple.
+- **Pause Screen**: `Esc` freezes the race and swings the camera round to the car. Every key is drawn on a keyboard that lights up as you press it, and action keys can be clicked. Car, volume, graphics, km/h or mph, shake and blur, driving display, full screen, tracks and music are all there, and choices are remembered. The title screen opens the same screen as Options.
+- **Tyre Smoke**: Up to 300 lit puffs that heat up with wheelslip, take sun and shade from the street, drift on the breeze, and turn to brown dust on grass.
 - **Your Own Music**: Press Music and paste a Spotify song, album, playlist, artist or podcast link, or pick a playlist. It uses Spotify's embedded player, so no key is needed. Listeners signed in to Spotify hear whole songs; others get short previews. Nothing is requested from Spotify until music is chosen.
 - **Real Marina Bay Geometry**: 1,551 OSM buildings and parts (`public/city.json`, fetched once from Overpass), Marina Bay water, Singapore River, Marina Channel, parks, Esplanade Bridge, Bayfront Bridge, and the elevated East Coast Parkway / Benjamin Sheares viaduct scenery.
 - **Marina Bay Circuit**: Built directly from the OSM road graph respecting one-way directions: Esplanade Drive → Fullerton Road → Collyer Quay → Marina Boulevard → Bayfront Avenue → Raffles Avenue → Esplanade Drive, with 11 checkpoints marked by pairs of roadside flags, a truss start/finish gantry and corner chevrons.
