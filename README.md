@@ -6,7 +6,7 @@ Race on real roads in Singapore and Japan, in your browser. Nothing to install, 
 
 ![The Marina Bay track](public/landing/marina-bay.jpg)
 
-The roads, junctions, street names and building outlines come from OpenStreetMap, and Hakone's hills from Japan's national height survey. The cars, city and engine sound are generated in code: there are no downloaded 3D models, textures or audio files. It is built with TypeScript and Three.js.
+The roads, junctions, street names and building outlines come from OpenStreetMap, and Hakone's hills from Japan's national height survey. The city, engine sound and two of the three cars are generated in code: there are no downloaded textures or audio files. It is built with TypeScript and Three.js.
 
 ## Tracks
 
