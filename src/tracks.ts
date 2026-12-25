@@ -65,8 +65,8 @@ export function trackById(id: string | null): TrackInfo {
 
 /** Marina Bay keeps the key it had before there was a choice of tracks. */
 export function bestLapKey(trackId: string): string {
-  return trackId === 'marina-bay' ? 'axlr8_best_lap_ms_v3' : `axlr8_best_lap_ms_v3_${trackId}`;
+  return trackId === 'marina-bay' ? 'axlr8_best_lap_ms_v4' : `axlr8_best_lap_ms_v4_${trackId}`;
 }
 export function bestSplitsKey(trackId: string): string {
-  return trackId === 'marina-bay' ? 'axlr8_best_splits_v3' : `axlr8_best_splits_v3_${trackId}`;
+  return trackId === 'marina-bay' ? 'axlr8_best_splits_v4' : `axlr8_best_splits_v4_${trackId}`;
 }

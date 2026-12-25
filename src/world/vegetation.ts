@@ -425,7 +425,20 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
 
   const pick = () => (rand() < 0.62 ? (rand() < 0.5 ? 0 : 1) : 2);
 
-  // Avenue planting along the circuit
+  // Every tree the map knows about, where it stands
+  const real = data.details.trees;
+  for (let i = 0; i < real.length; i += 2) {
+    const [x, z] = [real[i], real[i + 1]];
+    if (keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 1.6)) continue;
+    const s = 0.76 + rand() * 0.4;
+    trees[palmShare > 0 && rand() < palmShare ? 3 : pick()].push(place(x, 0, z, rand() * 6.28, s, s * (0.92 + rand() * 0.2)));
+  }
+  const byRealTree = (x: number, z: number, gap: number) => {
+    for (let i = 0; i < real.length; i += 2) if ((real[i] - x) ** 2 + (real[i + 1] - z) ** 2 < gap * gap) return true;
+    return false;
+  };
+
+  // Avenue planting along the circuit, where the map has none
   let nextTree = [6, 13];
   let nextShrub = 0;
   for (const p of data.route) {
@@ -455,7 +468,7 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
       const off = p.halfWidth + 4.2 + rand() * 0.6;
       const x = p.x + rx * (side ? 1 : -1) * off;
       const z = p.z + rz * (side ? 1 : -1) * off;
-      if (keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 3.4) || minDistToRoute(x, z, data.route) < p.halfWidth + 3.4) continue;
+      if (keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 3.4) || byRealTree(x, z, 10) || minDistToRoute(x, z, data.route) < p.halfWidth + 3.4) continue;
       if (minDistToDrivableRoads(x, z, data.roads.filter((r) => !r.isRoute)) < 4.6) continue;
       const palms = /raffles|marina boulevard/i.test(p.street) || (palmShare > 0 && rand() < palmShare);
       nextTree[side] = p.s + (palms ? 10 : 14) + rand() * 6;
@@ -483,7 +496,7 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
       const x = minX + rand() * (maxX - minX);
       const z = minZ + rand() * (maxZ - minZ);
       if (!pointInRing(x, z, ring) || poly.holes?.some((h) => pointInRing(x, z, h))) continue;
-      if (minDistToRoute(x, z, data.route) < 14 || minDistToDrivableRoads(x, z, data.roads) < 6.5 || inWater(x, z) || nearBuilding(x, z, 2)) continue;
+      if (minDistToRoute(x, z, data.route) < 17 || minDistToDrivableRoads(x, z, data.roads) < 6.5 || inWater(x, z) || nearBuilding(x, z, 2) || byRealTree(x, z, 7)) continue;
       const s = 0.72 + rand() * 0.55;
       trees[rand() < 0.76 ? pick() : 3].push(place(x, -0.05, z, rand() * 6.28, s, s * (0.9 + rand() * 0.25)));
       n++;
@@ -499,7 +512,7 @@ export function buildVegetation(data: CityData, atlas: THREE.Texture, keepOut: (
       const off = p.halfWidth + 13 + rand() * 48;
       const x = p.x - p.tz * side * off + (rand() - 0.5) * 6;
       const z = p.z + p.tx * side * off + (rand() - 0.5) * 6;
-      if (keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 4) || minDistToRoute(x, z, data.route) < p.halfWidth + 9 || minDistToDrivableRoads(x, z, sideRoads) < 7) continue;
+      if (keepOut(x, z) || inWater(x, z) || nearBuilding(x, z, 4) || byRealTree(x, z, 8) || minDistToRoute(x, z, data.route) < p.halfWidth + 9 || minDistToDrivableRoads(x, z, sideRoads) < 7) continue;
       const s = 0.66 + rand() * 0.4;
       trees[rand() < 0.8 ? pick() : 3].push(place(x, -0.08, z, rand() * 6.28, s, s * (0.9 + rand() * 0.25)));
       for (let k = 0; k < 3; k++) {

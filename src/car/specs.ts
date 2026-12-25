@@ -34,6 +34,11 @@ export interface CarSpec {
   /** How much wheel slip traction control allows, normally and once a slide is being held. */
   tcSlip: number;
   tcSlide: number;
+  /** Drift angle (radians) with the wheel straight, and with it turned fully into the slide. */
+  driftHold: number;
+  driftMax: number;
+  /** Extra drive along the direction of travel while drifting (m/s^2 at a right angle). */
+  driftPush: number;
   /** Spring stiffness (1/s^2 per corner) and anti-roll bars, front and rear. */
   spring: number;
   barFront: number;
@@ -61,6 +66,9 @@ export const CAR_SPECS: readonly CarSpec[] = [
     shift: 0.17,
     tcSlip: 0.17,
     tcSlide: 0.21,
+    driftHold: 0.42,
+    driftMax: 0.68,
+    driftPush: 8,
     spring: 24,
     barFront: 9,
     barRear: 15,
@@ -92,6 +100,9 @@ export const CAR_SPECS: readonly CarSpec[] = [
     shift: 0.08,
     tcSlip: 0.075,
     tcSlide: 0.12,
+    driftHold: 0.27,
+    driftMax: 0.46,
+    driftPush: 6,
     spring: 30,
     barFront: 15,
     barRear: 14,

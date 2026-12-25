@@ -183,7 +183,7 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
   flagIds.forEach((id, k) => {
     const c = checkpoints[id];
     const side = k % 2 ? 1 : -1;
-    const off = Math.max(c.halfWidth, 8) + 0.95;
+    const off = c.halfWidth + 1.15;
     // Cloth streams away from the road, facing oncoming cars
     const yaw = Math.atan2(-c.tx, -c.tz) + (side > 0 ? 0 : Math.PI);
     m.makeRotationY(yaw).setPosition(c.x - c.tz * side * off, 0.03, c.z + c.tx * side * off);
@@ -200,7 +200,7 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
   // --- Start and finish gantry ---
   if (count > 0) {
     const f = checkpoints[finishIdx];
-    const half = Math.max(f.halfWidth, 8) + 1.0;
+    const half = f.halfWidth + 1.25;
     const size = 0.5;
     const clear = 6.1;
     const bars: THREE.Matrix4[] = [];

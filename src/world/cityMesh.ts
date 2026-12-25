@@ -1,6 +1,7 @@
 import earcut from 'earcut';
 import * as THREE from 'three';
 import { DAYLIGHT_GLSL, LAYER_CITY_CASTER, castsShadow, patchDaylight, sunUniforms } from './atmosphere';
+import { smoothCircuit } from '../game/circuit';
 import type { CityBuilding, CityData, CityPolygon, CityRoad, FlatRing, RoutePoint } from '../types';
 
 /** One ground-floor bay that faces the circuit. */
@@ -1517,7 +1518,7 @@ export function buildCityMeshes(data: CityData): CityMeshHandle {
   }
 
   // ----- 4. Pavements & bridge decks -----
-  const curbGeo = buildRouteCurbsAndDecks(data.route, data.roads.filter((r) => !r.isRoute));
+  const curbGeo = buildRouteCurbsAndDecks(smoothCircuit(data.route, data.routeLength), data.roads.filter((r) => !r.isRoute));
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xa8a196, roughness: 0.88 });
   patchDaylight(curbMat, (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(

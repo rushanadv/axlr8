@@ -20,6 +20,7 @@ if (!TRACK) {
 }
 const IS_BAY = TRACK_ID === 'marina-bay';
 const RAW_FILE = path.join(ROOT, '.cache', TRACK.raw);
+const DETAILS_FILE = RAW_FILE.replace(/\.json$/, '-details.json');
 const OVERRIDES_FILE = path.join(ROOT, 'data', 'landmark-overrides.json');
 const OUT_DIR = path.join(ROOT, 'public');
 const OUT_FILE = path.join(OUT_DIR, TRACK.out);
@@ -28,8 +29,11 @@ const OUT_FILE = path.join(OUT_DIR, TRACK.out);
 const BOUNDS_GEO = TRACK.bounds;
 
 const WATER_Y = -2.2;
-const ROUTE_MIN_HALF_WIDTH = TRACK.halfWidth ?? 8.0;
-const ROUTE_BUILDING_CLEARANCE = 9.0; // >= 8.5 m guarantee after rounding
+// The circuit is as wide as its street allows: the full width where there is room, never less than the minimum
+const ROUTE_HALF_WIDTH = 12.0;
+const ROUTE_MIN_HALF_WIDTH = TRACK.halfWidth ?? 10.0;
+const ROUTE_VERGE = 1.7; // kerb, rail and a strip of pavement between the road and the nearest wall
+const ROUTE_REACH = ROUTE_HALF_WIDTH + ROUTE_VERGE + 1;
 const ELEVATED_HEIGHT = 14.0;
 const CHECKPOINT_COUNT = TRACK.checkpoints ?? 11;
 
@@ -580,6 +584,194 @@ function fallbackMarinaBayPoly() {
     [1.2890, 103.8557], [1.2896, 103.8543],
   ];
   return cleanFlatRing(geo.map(([la, lo]) => project(la, lo)), 0.5, 0.2);
+}
+
+// ---------------- The circuit ----------------
+
+/** Rounds off any bend too tight for the width of the road, moving as few points as it can. */
+function relaxTurns(pts, passes) {
+  const n = pts.length;
+  for (let it = 0; it < passes; it++) {
+    const next = pts.map((p) => p.slice());
+    for (let i = 0; i < n; i++) {
+      const a = pts[(i - 1 + n) % n], p = pts[i], b = pts[(i + 1) % n];
+      let turn = Math.atan2(b[1] - p[1], b[0] - p[0]) - Math.atan2(p[1] - a[1], p[0] - a[0]);
+      turn = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
+      if (turn < 0.36) continue;
+      next[i] = [p[0] * 0.5 + (a[0] + b[0]) * 0.25, p[1] * 0.5 + (a[1] + b[1]) * 0.25];
+    }
+    for (let i = 0; i < n; i++) pts[i] = next[i];
+  }
+}
+
+function resampleClosed(pts, spacing) {
+  const cum = [0];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    cum.push(cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const total = cum[pts.length];
+  const count = Math.round(total / spacing);
+  const out = [];
+  for (let i = 0, k = 0; i < count; i++) {
+    const s = (i * total) / count;
+    while (k < pts.length - 1 && cum[k + 1] < s) k++;
+    const a = pts[k], b = pts[(k + 1) % pts.length];
+    const t = (s - cum[k]) / (cum[k + 1] - cum[k] || 1);
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+  return out;
+}
+
+const ringMean = (list, reach) => list.map((_, i) => {
+  let sum = 0;
+  for (let k = -reach; k <= reach; k++) sum += list[(i + k + list.length) % list.length];
+  return sum / (reach * 2 + 1);
+});
+
+/**
+ * Turns the OSM centreline into the circuit. Where a wall is close on one side and there is room on the other the line
+ * moves over, so the road can be wide without cutting into real buildings; where both are close the road narrows.
+ */
+function fitRoute(centreline, walls, isOverWater, metaAt) {
+  const REACH = 34;
+  const want = ROUTE_HALF_WIDTH + ROUTE_VERGE;
+
+  const tangents = (pts) => pts.map((_, i) => {
+    const a = pts[(i - 1 + pts.length) % pts.length], b = pts[(i + 1) % pts.length];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+  });
+  /** Free metres to the left and right of each point, up to REACH. */
+  const measure = (pts) => {
+    const tan = tangents(pts);
+    return pts.map((p, i) => {
+      const [tx, tz] = tan[i];
+      const near = walls.filter((w) => p[0] > w.bbox[0] - REACH && p[0] < w.bbox[2] + REACH && p[1] > w.bbox[1] - REACH && p[1] < w.bbox[3] + REACH);
+      const { bridge } = metaAt(p[0], p[1]);
+      return [-1, 1].map((side) => {
+        let free = REACH;
+        const dx = -tz * side, dz = tx * side;
+        for (const w of near) {
+          const r = w.ring;
+          for (let k = 0; k < r.length; k += 2) {
+            const m = (k + 2) % r.length;
+            // The wall in this point's own frame: u along the road, v out from the centre
+            let u0 = (r[k] - p[0]) * tx + (r[k + 1] - p[1]) * tz, v0 = (r[k] - p[0]) * dx + (r[k + 1] - p[1]) * dz;
+            let u1 = (r[m] - p[0]) * tx + (r[m + 1] - p[1]) * tz, v1 = (r[m] - p[0]) * dx + (r[m + 1] - p[1]) * dz;
+            if (u0 > u1) [u0, v0, u1, v1] = [u1, v1, u0, v0];
+            if (u1 < -4.2 || u0 > 4.2) continue;
+            const at = (u) => (u1 - u0 < 1e-6 ? Math.min(v0, v1) : v0 + ((v1 - v0) * (u - u0)) / (u1 - u0));
+            const v = Math.min(at(Math.max(u0, -4.2)), at(Math.min(u1, 4.2)));
+            if (v > 0) free = Math.min(free, v);
+          }
+        }
+        if (!bridge) for (let d = 7; d < free; d += 1) if (isOverWater(p[0] + dx * d, p[1] + dz * d)) free = d;
+        return free;
+      });
+    });
+  };
+
+  let pts = centreline;
+  for (let round = 0; round < 3; round++) {
+    const tan = tangents(pts);
+    const shift = measure(pts).map(([l, r]) => {
+      if (l >= want && r >= want) return 0;
+      const over = l + r >= want * 2 ? (l < want ? want - l : r - want) : (r - l) / 2;
+      return Math.max(-7, Math.min(7, over));
+    });
+    const eased = ringMean(ringMean(shift, 3), 3);
+    pts = pts.map((p, i) => [p[0] - tan[i][1] * eased[i], p[1] + tan[i][0] * eased[i]]);
+    pts = resampleClosed(pts, 8);
+    relaxTurns(pts, 60);
+  }
+  pts = resampleClosed(pts, 8);
+
+  const n = pts.length;
+  const tan = tangents(pts);
+  let half = measure(pts).map(([l, r]) => Math.min(ROUTE_HALF_WIDTH, Math.min(l, r) - ROUTE_VERGE));
+  // Widths change gradually, or the rails would step in and out
+  for (let k = 0; k < n * 2; k++) half[k % n] = Math.min(half[k % n], half[(k - 1 + n) % n] + 0.3);
+  for (let k = n * 2 - 1; k >= 0; k--) half[k % n] = Math.min(half[k % n], half[(k + 1) % n] + 0.3);
+  half = ringMean(half, 2);
+
+  const step = pts.map((p, i) => Math.hypot(pts[(i + 1) % n][0] - p[0], pts[(i + 1) % n][1] - p[1]));
+  const bend = pts.map((_, i) => {
+    const a = tan[(i - 1 + n) % n], b = tan[(i + 1) % n];
+    return Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]) / (step[(i - 1 + n) % n] + step[i]);
+  });
+  const curvature = ringMean(bend, 2);
+  let s = 0;
+  const route = pts.map((p, i) => {
+    if (i > 0) s += step[i - 1];
+    return {
+      x: round1(p[0]),
+      z: round1(p[1]),
+      s: round1(s),
+      tx: round4(tan[i][0]),
+      tz: round4(tan[i][1]),
+      halfWidth: round1(Math.max(ROUTE_MIN_HALF_WIDTH, half[i])),
+      curvature: round4(curvature[i]),
+      ...metaAt(p[0], p[1]),
+    };
+  });
+  return { route, routeLength: round1(s + step[n - 1]) };
+}
+
+/** Trees, crossings, signals, bus stops and seats where OSM has them, relative to the finished circuit. */
+function streetDetails(route) {
+  const out = { trees: [], crossings: [], signals: [], stops: [], benches: [] };
+  if (!fs.existsSync(DETAILS_FILE)) {
+    console.warn(`[build-city] ${path.basename(DETAILS_FILE)} is missing: run fetch-city for the street details`);
+    return out;
+  }
+  const beside = (x, z) => {
+    let best = null;
+    let bd = Infinity;
+    route.forEach((a, i) => {
+      const b = route[(i + 1) % route.length];
+      const d = distSqToSegment(x, z, a.x, a.z, b.x, b.z);
+      if (d < bd) [bd, best] = [d, a];
+    });
+    const along = (x - best.x) * best.tx + (z - best.z) * best.tz;
+    return { dist: Math.sqrt(bd), s: round1(best.s + along), side: (z - best.z) * best.tx - (x - best.x) * best.tz >= 0 ? 1 : -1, half: best.halfWidth, bridge: best.bridge };
+  };
+  const inside = (x, z) => x > BOUNDS.minX && x < BOUNDS.maxX && z > BOUNDS.minZ && z < BOUNDS.maxZ;
+  const plant = (x, z) => {
+    if (!inside(x, z)) return;
+    const r = beside(x, z);
+    if (r.dist > r.half + 2.4) out.trees.push(round1(x), round1(z));
+  };
+  for (const e of JSON.parse(fs.readFileSync(DETAILS_FILE, 'utf8')).elements) {
+    const t = e.tags ?? {};
+    if (e.type === 'way') {
+      const row = (e.geometry ?? []).map((g) => project(g.lat, g.lon));
+      let next = 0;
+      for (let i = 0; i + 1 < row.length; i++) {
+        const [a, b] = [row[i], row[i + 1]];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (; next < len; next += 9) plant(a[0] + ((b[0] - a[0]) * next) / len, a[1] + ((b[1] - a[1]) * next) / len);
+        next -= len;
+      }
+      continue;
+    }
+    const [x, z] = project(e.lat, e.lon);
+    if (t.natural === 'tree') {
+      plant(x, z);
+      continue;
+    }
+    if (!inside(x, z)) continue;
+    const r = beside(x, z);
+    if (t.highway === 'crossing' && r.dist < 7 && !r.bridge) out.crossings.push(r.s);
+    else if (t.highway === 'traffic_signals' && r.dist < 7 && !r.bridge) out.signals.push(r.s);
+    else if (t.highway === 'bus_stop' && r.dist < r.half + 14 && !r.bridge) out.stops.push({ s: r.s, side: r.side, name: t.name ?? '' });
+    else if (t.amenity === 'bench' && r.dist > r.half + 2 && r.dist < 90) out.benches.push(round1(x), round1(z));
+  }
+  // One crossing or set of lights is often mapped as a node per lane
+  const thin = (list, gap) => list.sort((a, b) => a - b).filter((s, i, all) => i === 0 || s - all[i - 1] > gap);
+  out.crossings = thin(out.crossings, 9);
+  out.signals = thin(out.signals, 24);
+  return out;
 }
 
 // ---------------- Min-heap for Dijkstra ----------------
@@ -1268,21 +1460,9 @@ function main() {
     resampled.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
   }
 
-  // OSM draws a junction turn as one sharp point. Relax those points until a car can follow them.
-  if (!IS_BAY) {
-    for (let it = 0; it < 60; it++) {
-      const n = resampled.length;
-      const next = resampled.map((p) => p.slice());
-      for (let i = 0; i < n; i++) {
-        const a = resampled[(i - 1 + n) % n], p = resampled[i], b = resampled[(i + 1) % n];
-        let turn = Math.atan2(b[1] - p[1], b[0] - p[0]) - Math.atan2(p[1] - a[1], p[0] - a[0]);
-        turn = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
-        if (turn < 0.42) continue;
-        next[i] = [p[0] * 0.5 + (a[0] + b[0]) * 0.25, p[1] * 0.5 + (a[1] + b[1]) * 0.25];
-      }
-      for (let i = 0; i < n; i++) resampled[i] = next[i];
-    }
-  }
+  // OSM draws a junction turn as one sharp point. Relax those points until a car can follow them
+  // and the inside edge of the road still has a radius of its own.
+  relaxTurns(resampled, 90);
 
   // Rotate resampled loop so index 0 sits right on Esplanade Drive facing south near 1.28893, 103.85437
   const [startTargetX, startTargetZ] = project(routeRefs[0].lat, routeRefs[0].lon);
@@ -1297,55 +1477,13 @@ function main() {
   }
   const ordered = [...resampled.slice(startIdx), ...resampled.slice(0, startIdx)];
 
-  // Build final RoutePoint[]
-  const route = [];
-  let cumS = 0;
-  for (let i = 0; i < ordered.length; i++) {
-    const p = ordered[i];
-    const prev = ordered[(i - 1 + ordered.length) % ordered.length];
-    const next = ordered[(i + 1) % ordered.length];
-    if (i > 0) cumS += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
-    const tdx = next[0] - prev[0], tdz = next[1] - prev[1];
-    const tLen = Math.hypot(tdx, tdz) || 1;
-    const tx = tdx / tLen, tz = tdz / tLen;
-    const meta = nearestRawMeta(p[0], p[1]);
-    const bridge = Boolean(meta.bridge) || isOverWater(p[0], p[1]);
-    const halfWidth = round1(Math.max(ROUTE_MIN_HALF_WIDTH, Math.min(11.0, (meta.width || 16) * 0.5)));
-    route.push({
-      x: round1(p[0]),
-      z: round1(p[1]),
-      s: round1(cumS),
-      tx: round4(tx),
-      tz: round4(tz),
-      halfWidth,
-      curvature: 0,
-      street: meta.street || routeRefs[0].name,
-      bridge,
-    });
-  }
-  const closeDist = Math.hypot(
-    route[0].x - route[route.length - 1].x,
-    route[0].z - route[route.length - 1].z
-  );
-  const routeLength = round1(cumS + closeDist);
-
-  // Compute signed curvature (rad/m), lightly smoothed
-  const rawCurv = new Array(route.length).fill(0);
-  for (let i = 0; i < route.length; i++) {
-    const prev = route[(i - 1 + route.length) % route.length];
-    const next = route[(i + 1) % route.length];
-    const cross = prev.tx * next.tz - prev.tz * next.tx;
-    const dot = Math.max(-1, Math.min(1, prev.tx * next.tx + prev.tz * next.tz));
-    const angle = Math.atan2(cross, dot);
-    rawCurv[i] = angle / (2 * stepLen);
-  }
-  for (let i = 0; i < route.length; i++) {
-    let sum = 0;
-    for (let k = -2; k <= 2; k++) {
-      sum += rawCurv[(i + k + route.length) % route.length];
-    }
-    route[i].curvature = round4(sum / 5);
-  }
+  const metaAt = (x, z) => {
+    const meta = nearestRawMeta(x, z);
+    return { street: meta.street || routeRefs[0].name, bridge: Boolean(meta.bridge) || isOverWater(x, z) };
+  };
+  // The final line and width wait until the buildings are known: see fitRoute below
+  let route = [];
+  let routeLength = 0;
 
   // Final CityRoad[] emission (clipped cleanly)
   const roads = [];
@@ -1359,7 +1497,7 @@ function main() {
         id: `rd_${m.wid}${chains.length > 1 ? `_${i}` : ''}`,
         highway: m.hw,
         points: flat,
-        width: round1(isRoute ? Math.max(ROUTE_MIN_HALF_WIDTH * 2, m.width) : m.width),
+        width: round1(isRoute ? ROUTE_HALF_WIDTH * 2 : m.width),
         drivable: !m.elevated,
       };
       if (m.tags.name) rObj.name = m.tags.name;
@@ -1643,16 +1781,23 @@ function main() {
     partCount++;
   }
 
-  // Trim / push back / drop any building overlapping the route (>= 8.5 m clearance guarantee!)
+  // Lay the circuit between what stands along the street, including landmarks the game models by hand
+  {
+    const solid = keptCandidates.filter((c) => c.minHeight < 4.5 && !(c.tags.building === 'roof' && c.area < 150));
+    const walls = [...solid, ...rawBuildings.filter((c) => c.area > 40 && isHeroSuppressed(c))].map((c) => ({ ring: c.outer, bbox: c.bbox }));
+    ({ route, routeLength } = fitRoute(ordered, walls, isOverWater, metaAt));
+  }
+
+  // Trim / push back / drop whatever still reaches over the road or its verge
   // Build fast route lookup grid or simple bucketed segment list
   const ROUTE_CELL = 40;
   const routeGrid = new Map();
   for (let i = 0; i < route.length; i++) {
     const a = route[i], b = route[(i + 1) % route.length];
-    const minCx = Math.floor((Math.min(a.x, b.x) - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
-    const maxCx = Math.floor((Math.max(a.x, b.x) + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
-    const minCz = Math.floor((Math.min(a.z, b.z) - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
-    const maxCz = Math.floor((Math.max(a.z, b.z) + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
+    const minCx = Math.floor((Math.min(a.x, b.x) - ROUTE_REACH - 2) / ROUTE_CELL);
+    const maxCx = Math.floor((Math.max(a.x, b.x) + ROUTE_REACH + 2) / ROUTE_CELL);
+    const minCz = Math.floor((Math.min(a.z, b.z) - ROUTE_REACH - 2) / ROUTE_CELL);
+    const maxCz = Math.floor((Math.max(a.z, b.z) + ROUTE_REACH + 2) / ROUTE_CELL);
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cz = minCz; cz <= maxCz; cz++) {
         const key = `${cx},${cz}`;
@@ -1689,13 +1834,14 @@ function main() {
     return { dist: Math.sqrt(bestD2), qx: bestX, qz: bestZ, seg: bestSeg };
   }
 
-  function buildingMinDistToRoute(ring) {
+  /** Room between a building and the wall line of the road: negative when it stands in the way. */
+  function buildingMargin(ring) {
     let minD = Infinity;
     const bb = ringBBox(ring);
-    const minCx = Math.floor((bb[0] - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
-    const maxCx = Math.floor((bb[2] + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
-    const minCz = Math.floor((bb[1] - ROUTE_BUILDING_CLEARANCE - 2) / ROUTE_CELL);
-    const maxCz = Math.floor((bb[3] + ROUTE_BUILDING_CLEARANCE + 2) / ROUTE_CELL);
+    const minCx = Math.floor((bb[0] - ROUTE_REACH - 2) / ROUTE_CELL);
+    const maxCx = Math.floor((bb[2] + ROUTE_REACH + 2) / ROUTE_CELL);
+    const minCz = Math.floor((bb[1] - ROUTE_REACH - 2) / ROUTE_CELL);
+    const maxCz = Math.floor((bb[3] + ROUTE_REACH + 2) / ROUTE_CELL);
     const segs = new Set();
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cz = minCz; cz <= maxCz; cz++) {
@@ -1706,32 +1852,34 @@ function main() {
     if (segs.size === 0) return Infinity;
     for (const idx of segs) {
       const a = route[idx], b = route[(idx + 1) % route.length];
-      if (pointInRing(a.x, a.z, ring)) return 0;
+      const line = wallLine(idx);
+      if (pointInRing(a.x, a.z, ring)) return -line;
       // Check vertex -> ring and ring edge -> segment
-      const dA = minDistToPolyline(a.x, a.z, ring, true);
+      const dA = minDistToPolyline(a.x, a.z, ring, true) - line;
       if (dA < minD) minD = dA;
       const n = ring.length / 2;
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n;
         const ax = ring[i * 2], az = ring[i * 2 + 1];
         const bx = ring[j * 2], bz = ring[j * 2 + 1];
-        if (segmentsIntersect(ax, az, bx, bz, a.x, a.z, b.x, b.z)) return 0;
-        const dV = Math.sqrt(distSqToSegment(ax, az, a.x, a.z, b.x, b.z));
+        if (segmentsIntersect(ax, az, bx, bz, a.x, a.z, b.x, b.z)) return -line;
+        const dV = Math.sqrt(distSqToSegment(ax, az, a.x, a.z, b.x, b.z)) - line;
         if (dV < minD) minD = dV;
       }
     }
     return minD;
   }
 
+  const wallLine = (seg) => (seg < 0 ? ROUTE_REACH : Math.max(route[seg].halfWidth, route[(seg + 1) % route.length].halfWidth) + ROUTE_VERGE - 0.4);
+
   let trimmedBuildings = 0;
+  const lost = [];
   const buildings = [];
 
   for (const c of keptCandidates) {
     let outer = c.outer;
     let holes = c.holes;
-    const d0 = buildingMinDistToRoute(outer);
-
-    if (d0 < ROUTE_BUILDING_CLEARANCE) {
+    if (buildingMargin(outer) < 0) {
       trimmedBuildings++;
       // If it's a low overhang / skybridge / directly straddling the route, push back or exclude
       const pushed = outer.slice();
@@ -1739,7 +1887,8 @@ function main() {
       for (let i = 0; i < pushed.length; i += 2) {
         const px = pushed[i], pz = pushed[i + 1];
         const nr = nearestRoutePoint(px, pz);
-        if (nr.dist < ROUTE_BUILDING_CLEARANCE + 0.3) {
+        const line = wallLine(nr.seg);
+        if (nr.dist < line + 0.2) {
           let nx = px - nr.qx, nz = pz - nr.qz;
           const nLen = Math.hypot(nx, nz);
           if (nLen < 0.01) {
@@ -1754,7 +1903,7 @@ function main() {
             feasible = false;
             break;
           }
-          const target = ROUTE_BUILDING_CLEARANCE + 0.6;
+          const target = line + 0.4;
           pushed[i] = round1(nr.qx + (nx / nLen) * target);
           pushed[i + 1] = round1(nr.qz + (nz / nLen) * target);
         }
@@ -1763,13 +1912,14 @@ function main() {
         feasible &&
         !ringSelfIntersects(pushed) &&
         Math.abs(signedArea(pushed)) >= Math.max(25, c.area * 0.3) &&
-        buildingMinDistToRoute(pushed) >= 8.6 &&
+        buildingMargin(pushed) >= -0.5 &&
         validateEarcut(pushed, [])
       ) {
         outer = signedArea(pushed) > 0 ? reverseRing(pushed) : pushed;
         holes = []; // drop holes if pushed back to avoid hole leaking outside
       } else {
-        continue; // safely exclude building violating route clearance
+        lost.push(`${c.id} ${c.tags.name || c.tags.building || 'part'} ${Math.round(c.area)} m2`);
+        continue; // nothing sensible is left of it
       }
     }
 
@@ -1986,6 +2136,8 @@ function main() {
     flush();
   }
 
+  const details = streetDetails(route);
+
   // ---------- 8. Street Labels ----------
   const streetGroups = new Map();
   for (const r of roads) {
@@ -2042,6 +2194,7 @@ function main() {
     landmarks,
     barriers,
     streets,
+    details,
     stats: {
       buildingCount: buildings.length,
       partCount,
@@ -2065,6 +2218,8 @@ function main() {
   console.log(
     `[build-city] Size: ${(json.length / 1024).toFixed(1)} KB raw | ${(gz.length / 1024).toFixed(1)} KB gzip`
   );
+  if (lost.length) console.log(`[build-city] In the way of the road and left out: ${lost.join(' | ')}`);
+  console.log(`[build-city] Details: ${Object.entries(details).map(([k, v]) => `${v.length} ${k}`).join(', ')}`);
   console.log('[build-city] Stats:', JSON.stringify(city.stats, null, 2));
 }
 

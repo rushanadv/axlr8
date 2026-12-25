@@ -12,10 +12,10 @@ The roads, junctions, street names and building outlines come from OpenStreetMap
 
 | Track | `track` id | Lap | Autopilot lap, GT / Wedge |
 | --- | --- | --- | --- |
-| Marina Bay | `marina-bay` | 3.74 km | 1:27.8 / 1:31.1 |
-| Orchard Road | `orchard` | 3.61 km | 1:25.4 / 1:27.9 |
-| Chinatown | `chinatown` | 2.84 km | 1:08.3 / 1:10.5 |
-| Toa Payoh | `toa-payoh` | 3.78 km | 1:19.0 / 1:20.2 |
+| Marina Bay | `marina-bay` | 3.71 km | 1:25.1 / 1:27.4 |
+| Orchard Road | `orchard` | 3.60 km | 1:22.7 / 1:24.8 |
+| Chinatown | `chinatown` | 2.83 km | 1:06.4 / 1:08.0 |
+| Toa Payoh | `toa-payoh` | 3.77 km | 1:17.5 / 1:18.5 |
 
 The lap times are from the computer driver. They can be beaten.
 
@@ -82,7 +82,9 @@ Leave the track out for Marina Bay. A new track also needs an entry in `src/trac
 
 ## What is real and what is not
 
-Buildings without a height in OpenStreetMap get an estimate, and a few towers were set by hand. Road widths are evened out and the tightest junctions eased, so that you can take them at speed. Shop signs, traffic, people, planting and the plain blocks beyond the mapped area are invented.
+Buildings without a height in OpenStreetMap get an estimate, and a few towers were set by hand. Trees, crossings, traffic lights, bus stops and benches stand where the map has them, with extra planting where it has none.
+
+The road itself is wider than the real one, mostly 20 to 24 m, and the tightest junctions are eased so that you can take them at speed. A few buildings are trimmed or left out to make room. The glass rails, shop signs, facade details and the plain blocks beyond the mapped area are invented. There is no traffic.
 
 ## Contributing
 

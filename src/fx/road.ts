@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DAYLIGHT_GLSL, patchDaylight, sunUniforms } from '../world/atmosphere';
 import type { CityData, CityRoad, RoutePoint } from '../types';
 import type { PlanarReflection } from './planarReflection';
+import { CIRCUIT_DETAIL, smoothCircuit } from '../game/circuit';
 import { buildRacingLine } from '../game/racingLine';
 
 export interface RoadSystem {
@@ -80,7 +81,7 @@ const ROAD_FRAG = /* glsl */ `
     vec4 along = texture2D(uNoise, vec2(x * 0.11, s * 0.0035));   // stretched the way traffic runs
 
     // Asphalt: pale stones in dark binder, laid in lane-wide strips by the paver
-    float lane = vLine.z > 6.0 ? vLine.z / 2.0 : halfW;
+    float lane = vLine.z > 6.0 ? vLine.z / 3.0 : halfW; // three lanes each side of the middle
     float strip = floor((x + halfW) / lane);
     vec3 albedo = mix(vec3(0.078, 0.078, 0.079), vec3(0.108, 0.105, 0.101), big.a * 0.65 + mid.b * 0.35);
     albedo *= 0.94 + 0.12 * hash12(vec2(strip, floor(s / 170.0)));
@@ -143,7 +144,7 @@ const ROAD_FRAG = /* glsl */ `
       // 2.75 m lane dashes, 5.5 m gaps
       float dash = abs(fract(s / 8.25) - 0.5) * 8.25;
       dash = 1.0 - smoothstep(1.375 - sFw, 1.375 + sFw, dash);
-      float lines = max(band(ax, lane, 0.06, xFw) * step(lane + 1.0, halfW), band(ax, 0.0, 0.06, xFw)) * dash;
+      float lines = max(max(band(ax, lane, 0.06, xFw), band(ax, lane * 2.0, 0.06, xFw)), band(ax, 0.0, 0.06, xFw)) * dash;
 
       // Straight-ahead arrows in the middle lanes
       vec2 a = vec2(ax - lane * 0.5, mod(s, 187.0) - 90.0);
@@ -155,7 +156,7 @@ const ROAD_FRAG = /* glsl */ `
       if (back < 62.0 && back > 0.6) {
         // Staggered grid slots behind the line
         float col = step(0.0, x);
-        vec2 g = vec2(ax - lane * 0.62, back - 5.0 - col * 4.5);
+        vec2 g = vec2(ax - lane * 0.75, back - 5.0 - col * 4.5);
         float row = mod(g.y, 9.0);
         float bar = band(row, 0.06, 0.06, sFw) * step(abs(g.x), 1.25);
         float legs = band(abs(g.x), 1.25, 0.05, xFw) * step(row, 0.75);
@@ -242,7 +243,7 @@ const ROAD_FRAG = /* glsl */ `
   }
 `;
 
-const COLUMNS = 8;
+const COLUMNS = 6;
 
 /** The circuit as a closed ribbon, split across its width so markings stay smooth through corners. */
 function buildRouteGeometry(route: RoutePoint[], routeLength: number, y: number): THREE.BufferGeometry {
@@ -269,14 +270,23 @@ function buildRouteGeometry(route: RoutePoint[], routeLength: number, y: number)
     return sum / 5;
   };
 
-  for (let i = 0; i <= n; i++) {
-    const pt = route[i % n];
-    const s = i === n ? routeLength : pt.s;
-    const hw = Math.max(pt.halfWidth, 8.0);
-    const rubber = rubberAt(i % n);
-    // Lane lines ease between widths instead of stepping wherever the street gets wider
-    let marked = 0;
-    for (let k = -14; k <= 14; k++) marked += Math.max(route[(i + k + n) % n].halfWidth, 8) / 29;
+  // Lane lines ease between widths instead of following every small change in the street
+  const markedAt = (i: number) => {
+    let sum = 0;
+    for (let k = -14; k <= 14; k++) sum += route[(i + k + n) % n].halfWidth;
+    return sum / 29;
+  };
+  const laid = route.map((_, i) => [line.offset[i], rubberAt(i), markedAt(i)]);
+  const curve = smoothCircuit(route, routeLength);
+  const total = curve.length;
+
+  for (let i = 0; i <= total; i++) {
+    const pt = curve[i % total];
+    const s = i === total ? routeLength : pt.s;
+    const hw = pt.halfWidth;
+    const from = laid[Math.floor(i / CIRCUIT_DETAIL) % n];
+    const to = laid[(Math.floor(i / CIRCUIT_DETAIL) + 1) % n];
+    const mix = (i % CIRCUIT_DETAIL) / CIRCUIT_DETAIL;
     for (let c = 0; c <= COLUMNS; c++) {
       const across = (c / COLUMNS) * 2 - 1;
       // Right vector matching src/types.ts: forward (tx, tz) -> right (-tz, tx).
@@ -284,8 +294,8 @@ function buildRouteGeometry(route: RoutePoint[], routeLength: number, y: number)
       normals.push(0, 1, 0);
       uvs.push(across, s);
       meta.push(1, hw, pt.curvature, pt.bridge ? 1 : 0);
-      lines.push(line.offset[i % n], rubber, marked);
-      if (i < n && c < COLUMNS) {
+      lines.push(...from.map((v, k) => v + (to[k] - v) * mix));
+      if (i < total && c < COLUMNS) {
         const a = i * row + c;
         indices.push(a, a + 1, a + row + 1, a, a + row + 1, a + row);
       }
@@ -328,8 +338,8 @@ function buildBridgeSkirtGeometry(route: RoutePoint[], topY: number, bottomY: nu
     const p1 = route[(i + 1) % n];
     if (!p0.bridge && !p1.bridge) continue;
 
-    const hw0 = Math.max(p0.halfWidth, 8.0) + 0.3;
-    const hw1 = Math.max(p1.halfWidth, 8.0) + 0.3;
+    const hw0 = p0.halfWidth + 0.3;
+    const hw1 = p1.halfWidth + 0.3;
     const r0x = -p0.tz;
     const r0z = p0.tx;
     const r1x = -p1.tz;
@@ -525,7 +535,7 @@ export function buildRoadSystem(
     group.add(routeMesh);
     hiddenRefs.push(routeMesh);
 
-    const skirtGeo = buildBridgeSkirtGeometry(data.route, 0.03, -0.45);
+    const skirtGeo = buildBridgeSkirtGeometry(smoothCircuit(data.route, data.routeLength), 0.03, -0.45);
     if (skirtGeo) {
       geos.push(skirtGeo);
       const skirtMat = new THREE.MeshStandardMaterial({

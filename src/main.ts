@@ -11,6 +11,8 @@ import { buildSkyAndEnv } from './world/skyAndEnv';
 import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, buildVegetation, createLeafAtlas } from './world/vegetation';
 import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, patchDaylight } from './world/atmosphere';
 import { createCarModel, type CarModelHandle } from './car/carModel';
+import { railBarriers } from './game/circuit';
+import { buildRails } from './world/rails';
 import { buildStreet } from './world/street';
 import { SpatialGrid } from './car/spatialGrid';
 import { buildRacingLine } from './game/racingLine';
@@ -271,7 +273,8 @@ async function boot(): Promise<void> {
   const props = buildProps(data);
   const street = buildStreet(data, cityMeshes.fronts, props.lamps, track.banner);
   const vegetation = buildVegetation(data, leafAtlas, street.keepOut, track.palms);
-  scene.add(cityMeshes.group, landBase, vegetation.group, landmarks.group, props.group, street.group);
+  const rails = buildRails(data);
+  scene.add(cityMeshes.group, landBase, vegetation.group, landmarks.group, props.group, street.group, rails.group);
 
   const reflection = new PlanarReflection(renderer, { planeY: 0, scale: 0.5, maxDimension: 960 });
   reflection.mirrorCamera.layers.enable(LAYER_SECONDARY_VIEWS);
@@ -298,7 +301,7 @@ async function boot(): Promise<void> {
   const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion);
 
   // Phase 2+ Car, spatial grid, physics, chase camera
-  const spatialGrid = new SpatialGrid(data.buildings, [...data.barriers, ...street.colliders]);
+  const spatialGrid = new SpatialGrid(data.buildings, [...data.barriers, ...railBarriers(data)]);
   const carPhysics = new CarPhysics(data, spatialGrid);
   const racingLine = buildRacingLine(data.route);
   let car = CAR_SPECS.find((c) => c.id === (params.get('car') ?? readStored('axlr8.car'))) ?? CAR_SPECS[0];
@@ -338,7 +341,6 @@ async function boot(): Promise<void> {
 
   // Frame metrics & adaptive quality fallback
   const carPosVec = new THREE.Vector3();
-  const viewDir = new THREE.Vector3();
   let fpsAvg = 60;
   let lowFpsTimer = 0;
   let totalCalls = 0;
@@ -964,7 +966,7 @@ async function boot(): Promise<void> {
     skyEnv.skyMesh.position.copy(camera.position);
     skyEnv.skyMesh.updateMatrix();
     vegetation.update(elapsed, camera.position);
-    street.update(mode === 'paused' ? 0 : dt, elapsed, camera.position, camera.getWorldDirection(viewDir), carPosVec.x, carPosVec.z);
+    street.update(camera.position);
     landmarks.update(elapsed);
     checkpoints?.update(elapsed);
 
@@ -973,6 +975,7 @@ async function boot(): Promise<void> {
     }
 
     road.update(interpState ? carPosVec : undefined, interpState?.yaw);
+    rails.update(carPosVec);
     bayWater.update(elapsed);
     postFx?.setSpeedFactor(interpState ? Math.min(1, interpState.speedKmh / 230) : 0);
 
@@ -1016,6 +1019,7 @@ async function boot(): Promise<void> {
     bayWater?.dispose();
     vegetation.dispose();
     street.dispose();
+    rails.dispose();
     leafAtlas.dispose();
     sunShadows.dispose();
     reflection?.dispose();

@@ -19,6 +19,7 @@ if (!TRACK) {
   process.exit(1);
 }
 const OUT_FILE = path.join(CACHE_DIR, TRACK.raw);
+const DETAILS_FILE = OUT_FILE.replace(/\.json$/, '-details.json');
 
 // Slight padding so ways/relations crossing the edge keep full geometry.
 const PAD = 0.0016;
@@ -73,6 +74,20 @@ out skel qt;
 `.trim();
 }
 
+/** Single points along the streets: trees, signals, bus stops, crossings and seats. */
+function buildDetailsQuery(b) {
+  return `
+[out:json][timeout:50][bbox:${b.south},${b.west},${b.north},${b.east}];
+(
+  node["natural"="tree"];
+  way["natural"="tree_row"];
+  node["highway"~"^(traffic_signals|bus_stop|crossing)$"];
+  node["amenity"~"^(bench|waste_basket)$"];
+);
+out geom;
+`.trim();
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -118,15 +133,15 @@ async function fetchFromEndpoint(endpoint, query, attemptTimeoutMs) {
   }
 }
 
-async function main() {
-  if (!FORCE && fs.existsSync(OUT_FILE)) {
-    const stat = fs.statSync(OUT_FILE);
+async function download(outFile, query) {
+  if (!FORCE && fs.existsSync(outFile)) {
+    const stat = fs.statSync(outFile);
     if (stat.size > 10000) {
       try {
-        const existing = JSON.parse(fs.readFileSync(OUT_FILE, 'utf8'));
+        const existing = JSON.parse(fs.readFileSync(outFile, 'utf8'));
         if (Array.isArray(existing.elements) && existing.elements.length > 100) {
           console.log(
-            `[fetch-city] Cache exists (${(stat.size / 1024 / 1024).toFixed(2)} MB, ${existing.elements.length} elements). Skipping download (pass --force to refresh).`
+            `[fetch-city] ${path.basename(outFile)} exists (${(stat.size / 1024 / 1024).toFixed(2)} MB, ${existing.elements.length} elements). Skipping download (pass --force to refresh).`
           );
           return;
         }
@@ -137,7 +152,6 @@ async function main() {
   }
 
   fs.mkdirSync(CACHE_DIR, { recursive: true });
-  const query = buildQuery(FETCH_BBOX);
 
   let lastErr = null;
   const maxRounds = 3;
@@ -159,12 +173,12 @@ async function main() {
             bbox: FETCH_BBOX,
           },
         };
-        const tmpFile = `${OUT_FILE}.tmp`;
+        const tmpFile = `${outFile}.tmp`;
         fs.writeFileSync(tmpFile, JSON.stringify(payload));
-        fs.renameSync(tmpFile, OUT_FILE);
-        const sizeMb = (fs.statSync(OUT_FILE).size / 1024 / 1024).toFixed(2);
+        fs.renameSync(tmpFile, outFile);
+        const sizeMb = (fs.statSync(outFile).size / 1024 / 1024).toFixed(2);
         console.log(
-          `[fetch-city] Saved ${OUT_FILE} (${sizeMb} MB, ${data.elements.length} elements) in ${elapsed}s`
+          `[fetch-city] Saved ${outFile} (${sizeMb} MB, ${data.elements.length} elements) in ${elapsed}s`
         );
         return;
       } catch (err) {
@@ -181,4 +195,5 @@ async function main() {
   process.exit(1);
 }
 
-main();
+await download(OUT_FILE, buildQuery(FETCH_BBOX));
+await download(DETAILS_FILE, buildDetailsQuery(FETCH_BBOX));

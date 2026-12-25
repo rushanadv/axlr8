@@ -176,7 +176,7 @@
     "name": "Chinatown",
     "checkpoints": 9,
     "shophouses": true,
-    "halfWidth": 7.5,
+    "halfWidth": 9,
     "streets": [
       "South Bridge Road",
       "Neil Road",

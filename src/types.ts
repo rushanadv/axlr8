@@ -101,7 +101,7 @@ export interface RoutePoint {
   /** Unit tangent along anticlockwise racing direction. */
   tx: number;
   tz: number;
-  /** Half-width of route road at this point (at least 8 m -> total width >= 16 m). */
+  /** Half the width of the road here: 12 m where the street has room, less between close walls. */
   halfWidth: number;
   /** Signed curvature (rad/m); high magnitude = sharp corner for chevrons. */
   curvature: number;
@@ -139,7 +139,7 @@ export interface LandmarkAnchor {
 export interface CityBarrier {
   /** Closed or open polyline of soft barrier vertices [x0, z0, x1, z1, ...]. */
   points: FlatRing;
-  kind: 'edge' | 'waterfront' | 'bridge';
+  kind: 'edge' | 'waterfront' | 'bridge' | 'rail';
   closed?: boolean;
 }
 
@@ -147,6 +147,15 @@ export interface StreetLabel {
   name: string;
   points: FlatRing;
   width: number;
+}
+
+/** Street furniture OSM knows about. `s` is metres along the lap; positions are flat [x0, z0, ...] lists. */
+export interface StreetDetails {
+  trees: number[];
+  benches: number[];
+  crossings: number[];
+  signals: number[];
+  stops: Array<{ s: number; side: 1 | -1; name: string }>;
 }
 
 export interface CityData {
@@ -163,6 +172,7 @@ export interface CityData {
   landmarks: LandmarkAnchor[];
   barriers: CityBarrier[];
   streets: StreetLabel[];
+  details: StreetDetails;
   /** Stats embedded by build-city.mjs for verification & diagnostics. */
   stats: {
     buildingCount: number;

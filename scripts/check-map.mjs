@@ -16,8 +16,8 @@ const TRACK_ID = process.argv[2] ?? 'marina-bay';
 const TRACK = TRACKS[TRACK_ID];
 if (!TRACK) throw new Error(`Unknown track "${TRACK_ID}"`);
 const IS_BAY = TRACK_ID === 'marina-bay';
-const MAX_TURN = IS_BAY ? 0.95 : 0.62; // the Bay keeps one tight real corner
-const MIN_WIDTH = (TRACK.halfWidth ?? 8) * 2;
+const MAX_TURN = 0.62;
+const MIN_WIDTH = (TRACK.halfWidth ?? 10) * 2;
 const CITY_FILE = path.join(ROOT, 'public', TRACK.out);
 const SVG_FILE = path.join(ROOT, '.cache', `map-check-${TRACK_ID}.svg`);
 
@@ -123,6 +123,10 @@ function main() {
   const routePath =
     city.route.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.z}`).join('') + 'Z';
 
+  const edge = (side) => city.route.map((p) => `${(p.x - p.tz * p.halfWidth * side).toFixed(1)},${(p.z + p.tx * p.halfWidth * side).toFixed(1)}`);
+  const roadShape = `<path d="M${edge(1).join('L')}ZM${edge(-1).join('L')}Z" fill="#7d8794" fill-rule="evenodd"/>`;
+  const dots = (list, colour) => list.reduce((out, v, i) => (i % 2 ? out : `${out}<circle cx="${v}" cy="${list[i + 1]}" r="2" fill="${colour}"/>`), '');
+
   const barrierPaths = city.barriers
     .map((br) => {
       let d = br.points.reduce((acc, v, i) => (i % 2 === 0 ? `${acc}${i === 0 ? 'M' : 'L'}${v},` : `${acc}${v}`), '');
@@ -156,8 +160,10 @@ ${waterPaths}
 ${parkPaths}
 ${roadPaths}
 ${bldPaths}
+${roadShape}
 ${barrierPaths}
-<path d="${routePath}" fill="none" stroke="#19e3ff" stroke-width="7" stroke-linejoin="round"/>
+${dots(city.details?.trees ?? [], '#5fae62')}
+<path d="${routePath}" fill="none" stroke="#19e3ff" stroke-width="1.5" stroke-linejoin="round"/>
 <line x1="${city.route[0].x}" y1="${city.route[0].z}" x2="${city.route[0].x + city.route[0].tx * 90}" y2="${city.route[0].z + city.route[0].tz * 90}" stroke="#fff" stroke-width="6"/>
 ${cpMarkers}
 ${lmMarkers}
@@ -176,8 +182,8 @@ ${lmMarkers}
   const bridgePts = city.route.filter((p) => p.bridge).length;
   const elevatedRoads = city.roads.filter((r) => r.elevated).length;
 
-  // Verify ZERO building overlaps within 8.0 m of route centerline
-  let overlaps8m = 0;
+  // No building may stand on the road or its kerb
+  let onRoad = 0;
   let minBuildingClearance = Infinity;
   let closestBld = null;
   for (const bl of city.buildings) {
@@ -203,13 +209,14 @@ ${lmMarkers}
           if (d2 < dMin) dMin = d2;
         }
       }
+      dMin -= Math.max(a.halfWidth, c.halfWidth);
       if (dMin < minBuildingClearance) {
         minBuildingClearance = dMin;
         closestBld = `${bl.id} (${bl.name || 'unnamed'})`;
       }
-      if (dMin < 8.0) {
-        overlaps8m++;
-        console.error(`[FAIL] Building ${bl.id} (${bl.name || ''}) is ${dMin.toFixed(2)}m from route pt ${i} (${a.street})`);
+      if (dMin < 0.7) {
+        onRoad++;
+        console.error(`[FAIL] Building ${bl.id} (${bl.name || ''}) is ${dMin.toFixed(2)}m from the edge of the road at ${i} (${a.street})`);
         break;
       }
     }
@@ -274,7 +281,7 @@ ${lmMarkers}
   console.log(`Route min width: ${minW.toFixed(1)} m (${minW >= MIN_WIDTH ? 'OK' : 'FAIL'})`);
   console.log(`Route bridge points: ${bridgePts} | Elevated viaduct road segments: ${elevatedRoads}`);
   console.log(`Route start pt[0]: x=${city.route[0].x}, z=${city.route[0].z}, tx=${city.route[0].tx}, tz=${city.route[0].tz}, street=${city.route[0].street}`);
-  console.log(`Closest building to route: ${minBuildingClearance.toFixed(2)} m (${closestBld}) | overlaps < 8m: ${overlaps8m}`);
+  console.log(`Closest building to the edge of the road: ${minBuildingClearance.toFixed(2)} m (${closestBld}) | too close: ${onRoad}`);
   console.log(`Closest barrier margin beyond halfWidth: +${minBarrierMargin.toFixed(2)} m (${closestBarrierInfo}) | violations (< +0.5m or intersecting): ${barrierViolations}`);
   console.log('Water checks:', waterChecks);
   console.log('Landmarks:');
@@ -307,7 +314,7 @@ ${lmMarkers}
   }));
   console.log(`Sharpest turn between samples: ${((worstTurn * 180) / Math.PI).toFixed(0)} deg (${worstTurn < MAX_TURN ? 'OK' : 'FAIL'})`);
 
-  if (worstTurn >= MAX_TURN || (IS_BAY && !routeCCW) || minW < MIN_WIDTH || overlaps8m > 0 || barrierViolations > 0 || city.routeLength < 2500 || city.routeLength > 4500) {
+  if (worstTurn >= MAX_TURN || (IS_BAY && !routeCCW) || minW < MIN_WIDTH || onRoad > 0 || barrierViolations > 0 || city.routeLength < 2500 || city.routeLength > 4500) {
     process.exitCode = 1;
   }
 }

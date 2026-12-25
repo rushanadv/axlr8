@@ -6,7 +6,9 @@
  */
 import fs from 'node:fs';
 import { CarPhysics } from '../src/car/physics';
+import { SpatialGrid } from '../src/car/spatialGrid';
 import { CAR_SPECS } from '../src/car/specs';
+import { railBarriers } from '../src/game/circuit';
 import { buildRacingLine } from '../src/game/racingLine';
 import { TRACKS } from '../src/tracks';
 import type { CityData } from '../src/types';
@@ -42,7 +44,7 @@ for (const track of TRACKS) {
   let passed: number[] = [];
 
   for (const spec of CAR_SPECS) {
-    const p = new CarPhysics(data);
+    const p = new CarPhysics(data, new SpatialGrid(data.buildings, [...data.barriers, ...railBarriers(data)]));
     p.setSpec(spec);
     p.resetToCheckpoint(data.checkpoints[0]);
     let t = 0;

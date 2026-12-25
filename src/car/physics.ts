@@ -142,6 +142,12 @@ export class CarPhysics {
   private shiftTimer = 0;
   private steerInput = 0;
   private slideTime = 0;
+  /** 0..1: how far the car has settled into a drift that the driver is holding on the throttle. */
+  private drift = 0;
+  /** Seconds the wheel has been left straight during it. */
+  private handsOff = 0;
+  /** Seconds left in which the car, just off the handbrake or out of a drift, is easily thrown into the next one. */
+  private loose = 0;
   /** Speed of each tyre's tread (m/s): equals ground speed when rolling, more when spinning, less when locking. */
   private readonly tread = [0, 0, 0, 0];
   private readonly ground = [0, 0, 0, 0];
@@ -233,6 +239,8 @@ export class CarPhysics {
     s.speed = s.speedAbs = speed;
     s.speedKmh = speed * 3.6;
     this.tread.fill(speed);
+    this.drift = 0;
+    this.loose = 0;
     this.gear = 1;
     while (this.gear < this.spec.gears.length && this.spec.gears[this.gear - 1] * 0.9 < speed) this.gear++;
     s.gear = this.gear;
@@ -281,6 +289,8 @@ export class CarPhysics {
     this.shiftTimer = 0;
     this.steerInput = 0;
     this.slideTime = 0;
+    this.drift = 0;
+    this.loose = 0;
     this.tread.fill(0);
     this.ground.fill(0);
     this.heaveVel = 0;
@@ -384,7 +394,18 @@ export class CarPhysics {
     // Holding steering into the slide with the power on keeps it alive; easing off lets it straighten.
     const holding = this.steerInput * travel > 0 ? Math.abs(this.steerInput) * throttle : 0;
     const castor = clamp(-beyond * (handbrake ? 0.3 : lerp(0.85, 0.42 + 0.2 * (1 - spec.rearDrive), holding)), -0.5, 0.5);
-    s.steerAngle = clamp(this.steerInput * maxSteer + castor, -0.62, 0.62);
+    // A big enough slide with the power on becomes a drift; closing the throttle or straightening up ends it.
+    const slide = speedMag > 3 && u > 0 ? Math.atan2(v, u) : 0;
+    const way = Math.sign(slide);
+    const into = this.steerInput * way; // +1 steering into the slide, -1 on opposite lock
+    this.loose = this.drift > 0.5 ? 0.9 : handbrake && speedMag > 8 ? 0.6 : Math.max(0, this.loose - dt);
+    const entry = this.loose > 0 && into > 0.5 ? 0.03 : 0.24;
+    const keep = throttle > 0.3 && speedMag > 8 && Math.abs(slide) > (this.drift > 0.05 ? Math.min(entry, 0.07) : entry);
+    this.handsOff = this.drift > 0 && Math.abs(this.steerInput) < 0.15 ? this.handsOff + dt : 0;
+    this.drift = clamp(this.drift + (keep ? 5 : handbrake ? 0 : -3.2) * dt, 0, 1);
+    // While it lasts the front wheels follow the direction of travel, turned in just enough to pull the nose round
+    const follow = -travel + way * (0.075 + 0.05 * into);
+    s.steerAngle = clamp(lerp(this.steerInput * maxSteer + castor, follow, this.drift), -0.62, 0.62);
     const steer = s.steerAngle;
 
     // --- Gearbox ------------------------------------------------------------
@@ -556,6 +577,21 @@ export class CarPhysics {
     s.heave = clamp(s.heave + this.heaveVel * dt, -0.09, 0.12);
     s.pitch = clamp(s.pitch + this.pitchVel * dt, -0.08, 0.08);
     s.roll = clamp(s.roll + this.rollVel * dt, -0.11, 0.11);
+
+    // In a drift the wheel sets the angle and the throttle keeps it alive: the car is steered toward that angle
+    // instead of being left to spin or snap straight. Opposite lock swings it through to the other side.
+    if (this.drift > 0) {
+      // Left alone it holds for a moment, long enough to tap the keys, and then straightens itself
+      const rest = spec.driftHold * (1 - clamp((this.handsOff - 0.25) / 0.7, 0, 1));
+      const angle = way * (into >= 0 ? lerp(rest, spec.driftMax, into) : lerp(rest, -0.12, -into));
+      const pathTurn = (accelU * v - accelV * u) / Math.max(speedMag * speedMag, 25);
+      const wanted = 22 * (angle - slide) - 8.5 * (w - pathTurn);
+      accelW = lerp(accelW, clamp(wanted, -14, 14), this.drift * 0.9);
+      // Spinning rear tyres push along the slide, so an angle costs some speed but not all of it
+      const push = this.drift * throttle * spec.driftPush * Math.abs(Math.sin(slide));
+      accelU += (push * u) / speedMag;
+      accelV += (push * v) / speedMag;
+    }
 
     // Spin control: damps the rotation only past the angle where a slide would become a spin
     const bodySlip = speedMag > 3 ? Math.atan2(v, Math.max(Math.abs(u), 2)) : 0;
