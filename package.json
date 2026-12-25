@@ -2,6 +2,9 @@
   "name": "axlr8",
   "private": true,
   "version": "1.0.0",
+  "description": "A browser racing game on the real streets of Singapore",
+  "homepage": "https://axlr8.top",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
