@@ -33,9 +33,9 @@ The lap times are from the computer driver. They can be beaten.
 | Graphics High / Low | `Q` | `Q` |
 | Hide / Show HUD | `H` | Pause screen |
 
-`Esc` opens everything else: car, volume, graphics, km/h or mph, full screen, and Spotify. Paste a Spotify link to drive to your own music. Signed-in listeners hear whole songs, others get previews.
+`Esc` opens everything else: car, volume, graphics, km/h or mph, full screen, and Spotify. Paste a Spotify link to drive to your own music. Signed-in listeners hear whole songs, others get previews. The car gets quieter while a song plays.
 
-There are two cars. The **Wedge 88** is a rear-wheel-drive V8 that slides when you ask for too much. The **Meridian GT** is a turbo flat-six with all-wheel drive, quicker and calmer.
+There are two cars. The **Wedge 88** is a rear-wheel-drive V8 that slides when you ask for too much. The **Meridian GT** is a turbo flat-six with all-wheel drive, quicker and calmer. Open **Garage** on the start screen to walk round them, blow smoke over them in the wind tunnel and see where the air presses on the body.
 
 ## Run it locally
 
@@ -49,6 +49,7 @@ npm run dev
 Useful address options for `play.html`:
 
 - `?track=orchard&car=gt` opens a track and car directly
+- `&garage` goes straight to the garage
 - `&quality=low` starts on low graphics
 - `&touch=1` shows the touch controls on a computer
 - `&intro=1` replays the map intro
@@ -62,6 +63,7 @@ Useful address options for `play.html`:
 | `src/world/` | Buildings, streets, trees, landmarks and light |
 | `src/fx/` | Road surface, water, smoke and post-processing |
 | `public/engine-worklet.js` | Engine sound, built up from each cylinder's firing pulse |
+| `src/garage/` | Wind tunnel: the hall, smoke lines, pressure colours and its controls |
 | `src/hud/`, `src/music/` | Driving display, pause screen and Spotify player |
 
 On the development Mac a frame takes 7 to 11 ms on high graphics at 1920x1200, once the track has warmed up. If the frame rate stays low, the game reduces resolution first and effects second.
@@ -76,6 +78,7 @@ node scripts/fetch-city.mjs orchard   # download once from Overpass
 node scripts/build-city.mjs orchard   # write public/orchard.json
 node scripts/check-map.mjs orchard    # check geometry, draw .cache/map-check-orchard.svg
 npm run lap-data                      # simulate laps and refresh the landing page's figures
+npm run airflow                       # blow air over both cars again after changing their shape (5 minutes)
 ```
 
 Leave the track out for Marina Bay. A new track also needs an entry in `src/tracks.ts`, and a clip and poster in `public/landing/`.

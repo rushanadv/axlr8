@@ -29,6 +29,7 @@ import { GameFlow } from './game/flow';
 import { trackById } from './tracks';
 import { HudController } from './hud/hud';
 import { SoundEngine } from './audio/engine';
+import type { Garage } from './garage/garage';
 
 declare global {
   interface Window {
@@ -444,6 +445,7 @@ async function boot(): Promise<void> {
     carPhysics.setSpec(car);
     sound.setCar(car);
     hud?.setCar(id);
+    if (inGarage) garage?.setCar(id, carModel);
     if (mode === 'paused') startNewRace(); // half a lap in one car and half in the other would not count
   }
 
@@ -464,6 +466,53 @@ async function boot(): Promise<void> {
     sound.setMusicPlaying(now?.playing === true);
     hud?.setMusic(now);
   });
+  let garage: Garage | null = null;
+  let inGarage = false;
+  let garageLoading = false;
+
+  async function openGarage(): Promise<void> {
+    if (inGarage || garageLoading || flow?.getMode() !== 'title') return;
+    garageLoading = true;
+    try {
+      if (!garage) {
+        const { Garage } = await import('./garage/garage');
+        garage = new Garage(renderer, canvas, sunShadows, {
+          onCar: selectCar,
+          onDrive: () => {
+            sound.unlock();
+            closeGarage();
+            startNewRace();
+          },
+          onLeave: closeGarage,
+        });
+        uiRoot.append(garage.panel.element);
+      }
+      if (flow.getMode() !== 'title') return; // the race was started meanwhile
+      inGarage = true;
+      hud?.closeMenu();
+      hud?.setGarage(true);
+      garage.panel.setUnits(options.units);
+      garage.enter(car.id, carModel);
+      postFx.setScene(garage.scene, false);
+      postFx.setSpeedFactor(0);
+    } catch (err) {
+      console.warn('[axlr8] the garage did not open:', err);
+    } finally {
+      garageLoading = false;
+    }
+  }
+
+  function closeGarage(): void {
+    if (!inGarage || !garage) return;
+    inGarage = false;
+    garage.leave(camera);
+    for (const model of carModels.values()) scene.add(model.group);
+    postFx.setScene(scene, true);
+    applyPixelRatio();
+    titleStart = elapsed;
+    hud?.setGarage(false);
+  }
+
   let pausedFor = 0;
   let pausedTurn = 0.72;
   const posts = [...vegetation.trunks, ...props.lamps, ...vegetation.shrubs.map((s) => ({ ...s, low: true }))];
@@ -544,6 +593,10 @@ async function boot(): Promise<void> {
         sound?.unlock();
         if (sound) hud?.setMuted(sound.toggleMute());
       },
+      onGarage: () => {
+        sound.unlock();
+        void openGarage();
+      },
       onReplayIntro: () => {
         sound?.unlock();
         flow?.replayIntro();
@@ -598,6 +651,16 @@ async function boot(): Promise<void> {
     if (flow) {
       const m = flow.getMode();
       const menuOpen = hud?.menu.isOpen() ?? false;
+      if (inGarage) {
+        if (code === 'Escape') closeGarage();
+        else if (code === 'Enter') {
+          closeGarage();
+          startNewRace();
+        } else if (code === 'ArrowLeft' || code === 'ArrowRight') selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + 1) % CAR_SPECS.length].id);
+        else if (code === 'KeyP') music.toggle();
+        else if (code === 'KeyM') hud?.setMuted(sound.toggleMute());
+        return;
+      }
       if (menuOpen && (code === 'Escape' || code === 'Enter')) {
         hud?.closeMenu();
         return;
@@ -795,6 +858,7 @@ async function boot(): Promise<void> {
       const snap = flow?.getSnapshot();
       return {
         quality,
+        carLevel: Number(sound.getCarLevel().toFixed(2)),
         mode: flow?.getMode() ?? 'boot',
         fps: Number(fpsAvg.toFixed(1)),
         drawCalls: totalCalls,
@@ -928,6 +992,19 @@ async function boot(): Promise<void> {
       }
     }
 
+    if (inGarage && garage) {
+      const parked = carPhysics.getState();
+      garage.update(dt, parked, camera, reducedMotion);
+      sound.update(parked, 0, 'title', dt);
+      renderer.info.reset();
+      probeTick = !probeTick;
+      if (quality === 'high' && probeTick) carModel.renderReflections(garage.scene);
+      postFx.render(dt);
+      totalCalls = renderer.info.render.calls;
+      totalTris = renderer.info.render.triangles;
+      return;
+    }
+
     const input = gatherInput();
     stepFrame(dt, input);
 
@@ -1003,6 +1080,11 @@ async function boot(): Promise<void> {
   };
   renderer.setAnimationLoop(drawFrame);
 
+  if (params.has('garage')) {
+    flow.skipIntro();
+    void openGarage();
+  }
+
   // Dispose on page unload
   window.addEventListener('pagehide', () => {
     renderer.setAnimationLoop(null);
@@ -1025,6 +1107,7 @@ async function boot(): Promise<void> {
     reflection?.dispose();
     postFx?.dispose();
     smoke.dispose();
+    garage?.dispose();
     for (const model of carModels.values()) model.dispose();
     checkpoints?.dispose();
     hud?.dispose();

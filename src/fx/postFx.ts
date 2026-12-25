@@ -33,6 +33,8 @@ export interface PostFxSystem {
    */
   setSpeedFactor: (speedT: number) => void;
   setReducedMotion: (reduced: boolean) => void;
+  /** Draws another scene through the same camera. Motion blur belongs to driving only. */
+  setScene: (scene: THREE.Scene, driving: boolean) => void;
   dispose: () => void;
 }
 
@@ -98,6 +100,7 @@ export function createPostFx(
 ): PostFxSystem {
   let currentQuality: QualityTier = quality;
   let isReducedMotion = reducedMotion;
+  let isDriving = true;
 
   // Use multisampling: 0 to avoid the WebGL2 HalfFloat MSAA resolve NaN bug with mipmapBlur on Metal/ANGLE GPUs.
   const composer = new EffectComposer(renderer, {
@@ -190,7 +193,7 @@ export function createPostFx(
     bloom.intensity = tier === 'high' ? 0.34 : 0.26;
     bloom.mipmapBlurPass.levels = tier === 'high' ? 7 : 5;
     smaaPass.enabled = tier === 'high';
-    motionPass.enabled = tier === 'high' && !isReducedMotion;
+    motionPass.enabled = tier === 'high' && !isReducedMotion && isDriving;
     syncOutputPass();
     composer.multisampling = 0;
     if (tier === 'low') {
@@ -202,7 +205,7 @@ export function createPostFx(
 
   const setReducedMotion = (reduced: boolean) => {
     isReducedMotion = reduced;
-    motionPass.enabled = currentQuality === 'high' && !reduced;
+    motionPass.enabled = currentQuality === 'high' && !reduced && isDriving;
     if (reduced) {
       currentOffsetX = 0;
       chromaticAberration.offset.set(0, 0);
@@ -244,6 +247,12 @@ export function createPostFx(
     composer.render(dt);
   };
 
+  const setScene = (next: THREE.Scene, driving: boolean) => {
+    renderPass.mainScene = next;
+    isDriving = driving;
+    motionPass.enabled = currentQuality === 'high' && !isReducedMotion && driving;
+  };
+
   const dispose = () => {
     composer.dispose();
   };
@@ -259,6 +268,7 @@ export function createPostFx(
     setQuality,
     setSpeedFactor,
     setReducedMotion,
+    setScene,
     dispose,
   };
 }

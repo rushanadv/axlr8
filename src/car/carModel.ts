@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import type { CarState } from '../types';
 import { LAYER_NEAR_CASTER, castsShadow, patchDaylight } from '../world/atmosphere';
 import { LAYER_SECONDARY_VIEWS } from '../world/vegetation';
-import { GT_SHAPE, WEDGE_SHAPE, bodyPanels, type Axle } from './bodySurface';
+import { GT_SHAPE, WEDGE_SHAPE, bodyPanels, hoopWing, type Axle } from './bodySurface';
 import type { CarSpec } from './specs';
+import { AIR_RAMP } from '../garage/airRamp';
+import { AIR } from '../garage/airGrid';
 
 export interface CarModelHandle {
   group: THREE.Group;
@@ -12,6 +14,9 @@ export interface CarModelHandle {
   /** Where the wheels are, front-left first, from the middle of the car. */
   wheels: ReadonlyArray<{ x: number; z: number }>;
   update: (state: CarState, dt: number) => void;
+  /** Air pressure to colour the body with, for the garage. `on` runs from paint (0) to pressure (1). */
+  setPressure: (field: THREE.Data3DTexture | null, on: number) => void;
+  setSkin: (on: number) => void;
   dispose: () => void;
 }
 
@@ -167,7 +172,7 @@ interface WheelSpec {
 export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id']): CarModelHandle {
   const isGt = id === 'gt';
   const shape = isGt ? GT_SHAPE : WEDGE_SHAPE;
-  const { buildHull, buildCabinPatch, buildArchLip, buildWheelWell, buildSplitter } = bodyPanels(shape);
+  const { buildHull, buildTailBlade, tailZ, buildCabinPatch, buildArchLip, buildWheelWell, buildSplitter } = bodyPanels(shape);
   const FRONT_AXLE = shape.front;
   const REAR_AXLE = shape.rear;
   const disposables: { geometries: THREE.BufferGeometry[]; materials: THREE.Material[]; textures: THREE.Texture[] } = {
@@ -305,11 +310,30 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
   let probeFace = 0;
   let probeFaces = 0;
 
+  const noAir = trackTex(new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1));
+  noAir.needsUpdate = true;
+  const airUniforms = { uAir: { value: noAir }, uAirOn: { value: 0 } };
+
   const glossy = (mat: THREE.MeshPhysicalMaterial, colorGlsl = '') =>
     patchDaylight(mat, (shader) => {
-      Object.assign(shader.uniforms, probeUniforms, lampUniforms);
+      Object.assign(shader.uniforms, probeUniforms, lampUniforms, airUniforms);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform samplerCube uProbe;\nuniform float uProbeOn;\nuniform float uTail;\nuniform float uReverse;')
+        .replace('#include <common>', '#include <common>\nuniform samplerCube uProbe;\nuniform float uProbeOn;\nuniform float uTail;\nuniform float uReverse;\nuniform sampler3D uAir;\nuniform float uAirOn;\n' + AIR_RAMP)
+        .replace(
+          '#include <opaque_fragment>',
+          `if (uAirOn > 0.0) {
+            // Pressure just outside the skin, with a line at every tenth of the range
+            vec3 face = normalize(cross(dFdx(vObjPos), dFdy(vObjPos)));
+            vec3 cell = vec3(abs(vObjPos.x + face.x * 0.05), vObjPos.y + face.y * 0.05, vObjPos.z + face.z * 0.05 - ${AIR.z0.toFixed(2)}) / ${AIR.cell.toFixed(3)};
+            float cp = mix(${AIR.cpLow.toFixed(2)}, ${AIR.cpHigh.toFixed(2)}, texture(uAir, cell / vec3(${AIR.nx}.0, ${AIR.ny}.0, ${AIR.nz}.0)).a);
+            float level = cp * 8.0;
+            float line = 1.0 - smoothstep(0.0, 1.4, abs(fract(level + 0.5) - 0.5) / max(fwidth(level), 1e-4)) * smoothstep(0.004, 0.02, fwidth(level));
+            vec3 skin = airRamp(cp * (cp < 0.0 ? 1.05 : 1.15)) * (0.34 + 0.42 * (face.y * 0.5 + 0.5)) * (1.0 - 0.28 * line);
+            outgoingLight = mix(outgoingLight, skin + outgoingLight * 0.12, uAirOn);
+            diffuseColor.a = mix(diffuseColor.a, 1.0, uAirOn);
+          }
+          #include <opaque_fragment>`,
+        )
         .replace('#include <color_fragment>', `#include <color_fragment>\n${colorGlsl}`)
         .replace(
           '#include <lights_fragment_maps>',
@@ -368,9 +392,37 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
       float slat = smoothstep(0.30, 0.42, abs(fract(op.y / 0.022) - 0.5));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004 + 0.022 * slat), CUT(intake));
     }
+    if (op.z > 2.05 && op.y < 0.80) {
+      // Smoked panel: a lamp of three stacked tubes at each end, joined by one thin line
+      float panel = BOX(vec2(ax, op.y), vec2(0.0, 0.7025), vec2(0.838, 0.080), 0.012);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006), CUT(panel));
+      vec3 red = vec3(1.0, 0.022, 0.030) * uTail;
+      float row = (op.y - 0.7025) / 0.0285;
+      float tube = 1.0 - smoothstep(0.16, 0.40, abs(row - clamp(floor(row + 0.5), -1.0, 1.0)));
+      float cell = 0.72 + 0.28 * smoothstep(0.02, 0.10, abs(fract(ax / 0.052) - 0.5));
+      float lens = CUT(BOX(vec2(ax, op.y), vec2(0.575, 0.7025), vec2(0.205, 0.045), 0.01));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.004, 0.006), lens);
+      totalEmissiveRadiance += red * lens * tube * cell;
+      totalEmissiveRadiance += red * 0.8 * CUT(abs(op.y - 0.7025) - 0.0045) * step(ax, 0.37);
+      // Indicator at the outer end, reversing lamp at the inner one
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.16, 0.01), CUT(BOX(vec2(ax, op.y), vec2(0.803, 0.7025), vec2(0.014, 0.045), 0.004)));
+      float back = CUT(BOX(vec2(ax, op.y), vec2(0.335, 0.7025), vec2(0.022, 0.018), 0.004)) * step(0.008, abs(op.y - 0.7025));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35), back);
+      totalEmissiveRadiance += vec3(2.0) * uReverse * back;
+      // Number plate recess, a joint above the bumper, and the black valance below it
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.005), CUT(BOX(vec2(ax, op.y), vec2(0.0, 0.49), vec2(0.265, 0.068), 0.012)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004), CUT(abs(op.y - 0.616) - 0.003));
+      float vent = CUT(BOX(vec2(ax - (op.y - 0.49) * 0.35, op.y), vec2(0.60, 0.49), vec2(0.19, 0.040), 0.012));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.002 + 0.05 * smoothstep(0.28, 0.40, abs(fract(op.y / 0.016) - 0.5))), vent);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008), CUT(op.y - 0.378));
+      // Bright-rimmed oval round each pair of exhausts
+      float oval = BOX(vec2(ax, op.y), vec2(0.50, 0.31), vec2(0.162, 0.082), 0.08);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.002), CUT(oval));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.43, 0.45), CUT(abs(oval) - 0.005));
+    }
     // Black lower body, and an amber coachline along the shoulder
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), CUT(op.y - 0.262) * step(-2.0, op.z));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.24, 0.012), CUT(abs(op.y - 0.600 - op.z * 0.022) - 0.006) * step(0.86, ax) * step(-1.9, op.z) * step(op.z, 2.05));`;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.24, 0.012), CUT(abs(op.y - 0.600 - op.z * 0.022) - 0.006) * step(op.z > 2.05 ? 0.842 : 0.86, ax) * step(-1.9, op.z));`;
   const arch = (a: Axle) =>
     `if (length(vObjPos.zy - vec2(${a.z.toFixed(3)}, ${a.y.toFixed(3)})) < ${a.arch.toFixed(3)} && abs(vObjPos.x) > 0.52 && vObjPos.y < 0.80) discard;`;
   glossy(
@@ -395,6 +447,7 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
     ${isGt ? gtDetail : wedgeDetail}`,
   );
   const pillarPaint = trackMat(bodyPaint.clone());
+  pillarPaint.userData = {}; // or it counts as patched already
   const pillarParts: GeomPart[] = [];
   glossy(roofPaint);
   glossy(pillarPaint);
@@ -524,119 +577,21 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
       });
     }
     louverGeo.dispose();
+    for (const side of [-1, 1]) carbonParts.push({ geo: new THREE.BoxGeometry(0.022, 0.026, 0.92), matrix: makeTransform(side * 0.465, 0.984, 1.262, 0.317) });
 
-    // --- 6. Sculpted Ducktail + Cambered NACA Airfoil Wing + Machined Swan-Neck Uprights ---
-    const ducktailProfile: Array<[number, number]> = [
-      [1.94, 0.80],
-      [2.24, 0.82],
-      [2.31, 0.91],
-      [2.24, 0.915],
-      [2.10, 0.845],
-      [1.94, 0.83],
-    ];
-    paintParts.push({
-      geo: extrudeSideProfile(ducktailProfile, 1.96, { thickness: 0.045, size: 0.018, segments: 3 }),
-    });
+    const strake = extrudeSideProfile([[1.72, 0.17], [2.2, 0.245], [2.27, 0.24], [2.25, 0.15], [1.78, 0.125]], 0.012);
 
-    // Tapered sculpted wing uprights (brushed gunmetal titanium feel)
-    const postGeo = new THREE.BoxGeometry(0.038, 0.25, 0.22);
-    for (const side of [-1, 1]) {
-      metalParts.push({ geo: postGeo, matrix: makeTransform(side * 0.56, 0.935, 2.07, 0.28), color: C_TITANIUM });
-    }
-    postGeo.dispose();
+    // --- 6. Hoop wing: one blade that turns down at both ends and grows out of the rear wings ---
+    paintParts.push({ geo: hoopWing() });
 
-    // True cambered airfoil wing blade cross-section
-    const wingBladeProfile: Array<[number, number]> = [
-      [1.94, 1.038],
-      [2.02, 1.060],
-      [2.14, 1.076],
-      [2.27, 1.090],
-      [2.31, 1.084],
-      [2.27, 1.066],
-      [2.14, 1.044],
-      [2.02, 1.028],
-      [1.94, 1.028],
-    ];
-    paintParts.push({
-      geo: extrudeSideProfile(wingBladeProfile, 2.08, { thickness: 0.024, size: 0.012, segments: 3 }),
-    });
+    // --- 7. Tail: slats across the sunken lamp panel. The lamps behind them are drawn into the paint (see wedgeDetail) ---
+    for (let i = 0; i < 4; i++) carbonParts.push({ geo: buildTailBlade(-0.815, 0.815, 0.6595 + i * 0.0285, 0.006, -0.048, -0.004) });
 
-    const endplateProfile: Array<[number, number]> = [
-      [1.90, 0.955],
-      [2.31, 0.988],
-      [2.34, 1.142],
-      [1.96, 1.102],
-    ];
-    const endplateGeo = extrudeSideProfile(endplateProfile, 0.024, { thickness: 0.008, size: 0.008, segments: 2 });
-    for (const side of [-1, 1]) {
-      paintParts.push({ geo: endplateGeo, matrix: makeTransform(side * 1.052, 0, 0) });
-    }
-    endplateGeo.dispose();
-
-    // --- 7. Hyper-Detailed Rear Fascia: Continuous Tri-Blade Ruby LED Lightbar + Smoked Visor + Cooling Grilles ---
-    // Deep recessed dark smoked lens cavity spanning full rear width
-    const fasciaGeo = new THREE.BoxGeometry(2.02, 0.28, 0.09);
-    boreParts.push({ geo: fasciaGeo, matrix: makeTransform(0, 0.585, 2.25) });
-    fasciaGeo.dispose();
-
-    // Machined gunmetal horizontal surround bezel framing lightbar
-    const bezelTopGeo = new THREE.BoxGeometry(2.04, 0.022, 0.055);
-    metalParts.push({ geo: bezelTopGeo, matrix: makeTransform(0, 0.728, 2.275), color: C_TITANIUM });
-    metalParts.push({ geo: bezelTopGeo, matrix: makeTransform(0, 0.448, 2.275), color: C_TITANIUM });
-    bezelTopGeo.dispose();
-
-    // 3 sleek continuous horizontal ruby LED laser blades (supersedes chunky square blocks!)
-    const upperBladeGeo = new THREE.BoxGeometry(1.94, 0.024, 0.036);
-    const midBladeGeo = new THREE.BoxGeometry(1.90, 0.034, 0.038);
-    const lowerBladeGeo = new THREE.BoxGeometry(1.86, 0.018, 0.034);
-    tailRedParts.push({ geo: upperBladeGeo, matrix: makeTransform(0, 0.668, 2.295) });
-    tailRedParts.push({ geo: midBladeGeo, matrix: makeTransform(0, 0.625, 2.297) });
-    tailRedParts.push({ geo: lowerBladeGeo, matrix: makeTransform(0, 0.582, 2.294) });
-    upperBladeGeo.dispose();
-    midBladeGeo.dispose();
-    lowerBladeGeo.dispose();
-
-    // Vertical dark smoked louver mullions slicing the continuous LED lightbar into precision optical chambers
-    const mullionGeo = new THREE.BoxGeometry(0.018, 0.132, 0.044);
-    for (let m = -8; m <= 8; m++) {
-      boreParts.push({ geo: mullionGeo, matrix: makeTransform(m * 0.114, 0.625, 2.304) });
-    }
-    mullionGeo.dispose();
-
-    // Recessed side intercooler radiator grille bars flanking the license plate
-    const grilleBarGeo = new THREE.BoxGeometry(0.42, 0.014, 0.04);
-    for (const side of [-1, 1]) {
-      for (let g = 0; g < 3; g++) {
-        carbonParts.push({ geo: grilleBarGeo, matrix: makeTransform(side * 0.72, 0.37 + g * 0.035, 2.285) });
-      }
-    }
-    grilleBarGeo.dispose();
-
-    // Center F1-style rain brake beacon tucked between the quad exhaust tunnels
-    const f1BeaconGeo = new THREE.BoxGeometry(0.095, 0.055, 0.036);
-    tailRedParts.push({ geo: f1BeaconGeo, matrix: makeTransform(0, 0.255, 2.312) });
-    f1BeaconGeo.dispose();
-
-    const cornerAmberGeo = new THREE.BoxGeometry(0.11, 0.032, 0.04);
-    const revGeo = new THREE.BoxGeometry(0.13, 0.028, 0.038);
-    for (const side of [-1, 1]) {
-      emissiveParts.push({ geo: cornerAmberGeo, matrix: makeTransform(side * 0.905, 0.525, 2.296), color: C_AMBER_LED });
-      reverseParts.push({ geo: revGeo, matrix: makeTransform(side * 0.71, 0.525, 2.295) });
-    }
-    cornerAmberGeo.dispose();
-    revGeo.dispose();
-
-    // --- 8. Diffuser, Fins, Quad Titanium Exhausts & Single Merged Afterburner Flames ---
-    const diffuserBaseGeo = new THREE.BoxGeometry(1.90, 0.20, 0.34);
-    carbonParts.push({ geo: diffuserBaseGeo, matrix: makeTransform(0, 0.22, 2.13) });
-    diffuserBaseGeo.dispose();
-
-    const finGeo = new THREE.BoxGeometry(0.032, 0.22, 0.36);
-    for (const fx of [-0.84, -0.68, -0.25, 0.25, 0.68, 0.84]) {
-      paintParts.push({ geo: finGeo, matrix: makeTransform(fx, 0.21, 2.16, 0, Math.sign(fx) * 0.08) });
-    }
-    finGeo.dispose();
-
+    // --- 8. Diffuser rising between the bumper corners, with a curved trailing edge and seven strakes ---
+    carbonParts.push({ geo: new THREE.BoxGeometry(1.5, 0.016, 0.62), matrix: makeTransform(0, 0.2, 1.93, -0.16) });
+    carbonParts.push({ geo: buildTailBlade(-0.76, 0.76, 0.247, 0.014, -0.16, 0.012) });
+    for (const fx of [-0.69, -0.46, -0.23, 0, 0.23, 0.46, 0.69]) carbonParts.push({ geo: strake, matrix: makeTransform(fx, 0, 0) });
+    strake.dispose();
   }
 
   // Rear license plate 
@@ -647,17 +602,17 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
       roughness: 0.35,
     })
   );
-  const plateMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.58, 0.145)), plateMat);
-  plateMesh.position.set(0, isGt ? 0.53 : 0.395, isGt ? 2.256 : 2.296);
+  const plateMesh = new THREE.Mesh(trackGeo(isGt ? new THREE.PlaneGeometry(0.58, 0.145) : new THREE.PlaneGeometry(0.5, 0.112)), plateMat);
+  plateMesh.position.set(0, isGt ? 0.53 : 0.49, isGt ? 2.256 : tailZ(0) + 0.029);
   bodyPivot.add(plateMesh);
 
   const outerPipeGeo = new THREE.CylinderGeometry(0.064, 0.064, 0.24, 16, 1, true);
   outerPipeGeo.rotateX(Math.PI / 2);
   const lipRingGeo = new THREE.TorusGeometry(0.058, 0.011, 10, 18);
   const boreGeo = new THREE.CircleGeometry(0.052, 16);
-  const pipeY = isGt ? 0.335 : 0.245;
-  const pipeZ = isGt ? 2.17 : 2.24;
-  for (const ex of isGt ? [-0.11, 0.11] : [-0.55, -0.39, 0.39, 0.55]) {
+  const pipeY = isGt ? 0.335 : 0.31;
+  const pipeZ = isGt ? 2.17 : 2.15;
+  for (const ex of isGt ? [-0.11, 0.11] : [-0.57, -0.43, 0.43, 0.57]) {
     metalParts.push({ geo: outerPipeGeo, matrix: makeTransform(ex, pipeY, pipeZ), color: C_TITANIUM });
     metalParts.push({ geo: lipRingGeo, matrix: makeTransform(ex, pipeY, pipeZ + 0.115), color: C_EXHAUST_LIP });
     boreParts.push({ geo: boreGeo, matrix: makeTransform(ex, pipeY, pipeZ + 0.07) });
@@ -867,6 +822,11 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
     if (++probeFaces >= 6) probeUniforms.uProbeOn.value = 1;
   }
 
+  function setPressure(field: THREE.Data3DTexture | null, on: number): void {
+    airUniforms.uAir.value = field ?? noAir;
+    airUniforms.uAirOn.value = on;
+  }
+
   function dispose(): void {
     probeRT.dispose();
     for (const g of disposables.geometries) g.dispose();
@@ -874,5 +834,5 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: CarSpec['id'])
     for (const t of disposables.textures) t.dispose();
   }
 
-  return { group, wheels: wheelSpecs, renderReflections, update, dispose };
+  return { group, wheels: wheelSpecs, renderReflections, update, setPressure, setSkin: (on) => (airUniforms.uAirOn.value = on), dispose };
 }

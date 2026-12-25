@@ -4,6 +4,9 @@ import type { CarSpec } from '../car/specs';
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
+/** Car level while a song plays: about 6 dB down, clearly behind the music but still there to drive by. */
+const UNDER_MUSIC = 0.5;
+
 /**
  * Game audio. The car itself (engine, exhaust, tyres, road, wind) is synthesised in an AudioWorklet from
  * live physics; this class feeds it and plays the few one-shot cues on top. Music comes from src/music.
@@ -12,6 +15,8 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private music = false;
+  /** The car alone, so that the countdown and checkpoint sounds keep their level under music. */
+  private carLevel: GainNode | null = null;
   private cues: GainNode | null = null;
   private car: AudioWorkletNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -55,6 +60,9 @@ export class SoundEngine {
     this.master = ctx.createGain();
     this.master.gain.value = 0;
     this.master.connect(limiter);
+    this.carLevel = ctx.createGain();
+    this.carLevel.gain.value = this.music ? UNDER_MUSIC : 1;
+    this.carLevel.connect(this.master);
     this.cues = ctx.createGain();
     this.cues.gain.value = 0.7;
     this.cues.connect(this.master);
@@ -78,8 +86,8 @@ export class SoundEngine {
       slapTone.frequency.value = 1700;
       const slapGain = ctx.createGain();
       slapGain.gain.value = 0.16;
-      this.car.connect(this.master);
-      this.car.connect(slap).connect(slapTone).connect(slapGain).connect(this.master);
+      this.car.connect(this.carLevel);
+      this.car.connect(slap).connect(slapTone).connect(slapGain).connect(this.carLevel);
     } catch (err) {
       console.warn('[axlr8] car sound unavailable:', err);
     }
@@ -91,14 +99,15 @@ export class SoundEngine {
   }
 
   private applyMute(): void {
-    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : (this.music ? 0.56 : 1.06) * this.volume, this.ctx.currentTime, 0.03);
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 1.06 * this.volume, this.ctx.currentTime, 0.03);
   }
 
   /** The embedded player has no volume control, so the car makes room for the music instead. */
   setMusicPlaying(playing: boolean): void {
     if (this.music === playing) return;
     this.music = playing;
-    this.applyMute();
+    // Down quickly enough to hear the first bar, back up gently, so a gap between songs does not make it jump
+    if (this.ctx) this.carLevel?.gain.setTargetAtTime(playing ? UNDER_MUSIC : 1, this.ctx.currentTime, playing ? 0.25 : 0.7);
   }
 
   /** 0..1, where 0.8 is the level the sounds were balanced at. */
@@ -110,6 +119,11 @@ export class SoundEngine {
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.applyMute();
+  }
+
+  /** What the car is playing at right now, for checking. */
+  getCarLevel(): number {
+    return this.carLevel?.gain.value ?? 1;
   }
 
   isMuted(): boolean {

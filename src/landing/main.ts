@@ -77,6 +77,7 @@ function refreshLinks(): void {
     a.href = `./play.html?track=${track.id}&car=${car}`;
     a.textContent = label;
   }
+  $<HTMLAnchorElement>('#to-garage').href = `./play.html?track=${track.id}&car=${car}&garage`;
   for (const a of document.querySelectorAll<HTMLAnchorElement>('.circuit a')) a.href = `./play.html?track=${a.dataset.track}&car=${car}`;
 }
 

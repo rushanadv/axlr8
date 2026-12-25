@@ -1,0 +1,137 @@
+@import "@fontsource-variable/overpass/wght.css";
+
+/* The garage: the car keeps the middle of the picture, words stay on the edges. Same signs and paint as the pause screen. */
+.garage {
+  --mark: #f5b800;
+  --plate: rgb(18 23 26 / 0.8);
+  --edge: clamp(16px, 2.6vw, 44px);
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template: "leave cars" auto "info ." 1fr "air ." auto "bar bar" auto / minmax(0, 390px) 1fr;
+  gap: 14px 24px;
+  padding: max(20px, env(safe-area-inset-top)) max(var(--edge), env(safe-area-inset-right)) max(36px, env(safe-area-inset-bottom)) max(var(--edge), env(safe-area-inset-left));
+  pointer-events: none;
+  font-family: "Overpass Variable", "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.35;
+  color: #fff;
+  background: linear-gradient(to right, rgb(18 23 26 / 0.84) 0%, rgb(18 23 26 / 0.68) 18%, rgb(18 23 26 / 0) 40%);
+}
+.garage[data-look='smoke'] { background: linear-gradient(to right, rgb(18 23 26 / 0.96) 0%, rgb(18 23 26 / 0.9) 22%, rgb(18 23 26 / 0) 42%); }
+.garage[hidden], .garage [hidden] { display: none; }
+.garage button {
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.garage :is(button, input):focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
+.garage h2:focus { outline: none; }
+
+.garage .garage-leave {
+  grid-area: leave;
+  justify-self: start;
+  min-height: 44px;
+  padding: 5px 18px 2px;
+  background: #006b3f;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.75);
+}
+.garage .garage-leave:hover { background: #00804b; }
+
+.garage-cars { grid-area: cars; justify-self: end; }
+.garage :is(.garage-cars, .garage-looks, .garage-angles) {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--plate);
+  border-radius: 8px;
+}
+.garage :is(.garage-cars, .garage-looks, .garage-angles) button {
+  min-height: 44px;
+  padding: 5px 16px 2px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.garage :is(.garage-cars, .garage-looks, .garage-angles) button:hover { background: rgb(255 255 255 / 0.14); }
+.garage :is(.garage-cars, .garage-looks, .garage-angles) button[aria-pressed='true'] { color: #1b1d1e; background: #fff; }
+
+.garage-info { grid-area: info; align-self: start; padding-top: clamp(6px, 3vh, 36px); }
+.garage-info h2 { font-size: clamp(2.5rem, 4.4vw, 4rem); font-weight: 800; line-height: 0.98; letter-spacing: -0.03em; }
+.garage-about { margin: 10px 0 22px; max-width: 26ch; font-size: 1.0625rem; }
+.garage-figures { display: flex; flex-wrap: wrap; gap: 12px 24px; font-variant-numeric: tabular-nums; }
+.garage-figures dd { font-size: 1.375rem; font-weight: 700; line-height: 1.15; }
+.garage-figures dt { font-size: 0.9375rem; color: rgb(255 255 255 / 0.84); }
+
+.garage-air { grid-area: air; display: grid; gap: 14px; max-width: 320px; }
+.garage[data-look='studio'] .garage-air { display: none; }
+.garage-air .garage-figures dd { font-size: 1.125rem; }
+.garage-note { max-width: 34ch; }
+.garage-key { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; font-size: 0.9375rem; }
+.garage-key i { grid-column: 1 / -1; height: 10px; border-radius: 5px; background: linear-gradient(to right, #2f5fe0, #58a6f5 22%, #e9edf0 44% 56%, #fdbd3c 78%, #f3661c); }
+.garage-wind { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-weight: 650; }
+.garage-wind output { font-variant-numeric: tabular-nums; }
+.garage-wind input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(#fff 0 0) 0 50% / var(--v, 50%) 4px no-repeat, linear-gradient(rgb(255 255 255 / 0.34) 0 0) 0 50% / 100% 4px no-repeat;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+.garage-wind input::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; }
+.garage-wind input::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: #fff; }
+
+.garage-bar { grid-area: bar; display: flex; align-items: center; gap: 12px; }
+.garage .garage-drive {
+  margin-left: auto;
+  min-height: 54px;
+  padding: 5px 30px 1px;
+  font-size: 1.25rem;
+  font-weight: 750;
+  color: #1b1d1e;
+  background: var(--mark);
+  border-radius: 6px;
+}
+.garage .garage-drive:hover { background: #ffcb2e; }
+
+@media (max-width: 900px), (max-height: 620px) {
+  .garage-air .garage-figures, .garage-note { display: none; }
+  .garage-about { margin-bottom: 12px; }
+  .garage-info h2 { font-size: 2rem; }
+  .garage-figures dd { font-size: 1.125rem; }
+  .garage :is(.garage-cars, .garage-looks, .garage-angles) button { padding-inline: 12px; }
+}
+/* Phones on their side: one thing at a time on the left */
+@media (max-height: 500px) and (min-width: 721px) {
+  .garage { gap: 8px 16px; padding-top: 14px; }
+  .garage-info { padding-top: 0; }
+  .garage-info h2 { font-size: 1.75rem; }
+  .garage-air { max-width: 250px; gap: 8px; }
+  .garage:not([data-look='studio']) .garage-info > :not(h2) { display: none; }
+  .garage-figures { max-width: 250px; gap: 8px 20px; }
+  .garage .garage-drive { min-height: 46px; padding-inline: 20px; font-size: 1.0625rem; }
+}
+/* Upright phones: car above, controls stacked at the bottom */
+@media (max-width: 720px) {
+  .garage, .garage[data-look='smoke'] {
+    grid-template: "leave" auto "info" auto "." 1fr "air" auto "cars" auto "bar" auto / minmax(0, 1fr);
+    gap: 10px;
+    background: linear-gradient(to bottom, rgb(18 23 26 / 0.74) 0%, rgb(18 23 26 / 0) 32%), linear-gradient(to top, rgb(18 23 26 / 0.86) 0%, rgb(18 23 26 / 0.6) 28%, rgb(18 23 26 / 0) 46%);
+  }
+  .garage-info { padding-top: 0; }
+  .garage-air { max-width: none; }
+  .garage:not([data-look='studio']) .garage-info > .garage-figures { display: none; }
+  .garage-about { max-width: none; font-size: 1rem; margin: 4px 0 10px; }
+  .garage-cars { justify-self: stretch; }
+  .garage-bar { flex-wrap: wrap; gap: 10px; }
+  .garage :is(.garage-looks, .garage-angles, .garage-drive) { width: 100%; margin: 0; }
+  .garage :is(.garage-cars, .garage-looks, .garage-angles) button { flex: 1; padding-inline: 6px; }
+}

@@ -223,7 +223,7 @@ export class MusicPlayer {
     this.renderPicks();
     const hint = document.createElement('p');
     hint.className = 'music-hint';
-    hint.textContent = 'Sign in to Spotify in this browser for whole songs. Otherwise you hear previews.';
+    hint.textContent = 'The car gets quieter while a song plays. Sign in to Spotify in this browser for whole songs; otherwise you hear previews.';
     el.append(title, this.now, this.frame, form, this.picks, hint);
   }
 

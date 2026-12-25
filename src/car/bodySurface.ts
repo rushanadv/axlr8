@@ -32,6 +32,8 @@ export interface BodyShape {
   noseFace: number;
   tailRound: number;
   tailFace: number;
+  /** Relief of the tail face from top to bottom, as [height, how far it stands out]. Flat without it. */
+  tailRelief?: ReadonlyArray<readonly [number, number]>;
   /** How far the wheel-arch lips stand out from the flank. */
   flare: number;
 }
@@ -40,15 +42,15 @@ export const WEDGE_SHAPE: BodyShape = {
   front: { z: -1.32, y: 0.34, arch: 0.378 },
   rear: { z: 1.3, y: 0.355, arch: 0.398 },
   hull: {
-    z: [-2.27, -2.0, -1.32, -0.8, 0, 0.7, 1.3, 2.0, 2.28],
+    z: [-2.27, -2.0, -1.32, -0.8, 0, 0.7, 1.3, 1.9, 2.14, 2.28],
     lines: [
-      { x: [0.8, 0.88, 0.9, 0.86, 0.86, 0.87, 0.92, 0.92, 0.88], y: [0.17, 0.16, 0.17, 0.165, 0.165, 0.165, 0.175, 0.2, 0.26] },
-      { x: [0.83, 0.92, 0.95, 0.92, 0.915, 0.93, 0.99, 0.985, 0.94], y: [0.25, 0.26, 0.3, 0.28, 0.28, 0.28, 0.32, 0.34, 0.38], crease: 0.5 },
-      { x: [0.83, 0.925, 0.965, 0.9, 0.885, 0.9, 1.0, 1.0, 0.95], y: [0.36, 0.42, 0.52, 0.5, 0.48, 0.5, 0.55, 0.58, 0.6] },
-      { x: [0.8, 0.9, 0.955, 0.94, 0.935, 0.955, 1.01, 0.995, 0.945], y: [0.42, 0.5, 0.65, 0.655, 0.66, 0.68, 0.72, 0.735, 0.73], crease: 0.9 },
-      { x: [0.74, 0.83, 0.87, 0.86, 0.85, 0.87, 0.92, 0.9, 0.86], y: [0.455, 0.55, 0.755, 0.745, 0.755, 0.785, 0.865, 0.86, 0.835], crease: 0.55 },
-      { x: [0.5, 0.56, 0.6, 0.62, 0.62, 0.62, 0.64, 0.6, 0.6], y: [0.465, 0.555, 0.695, 0.735, 0.77, 0.8, 0.83, 0.85, 0.835], crease: 0.35 },
-      { x: [0, 0, 0, 0, 0, 0, 0, 0, 0], y: [0.47, 0.56, 0.69, 0.74, 0.78, 0.81, 0.83, 0.85, 0.835] },
+      { x: [0.8, 0.88, 0.9, 0.86, 0.86, 0.87, 0.92, 0.92, 0.91, 0.89], y: [0.17, 0.16, 0.17, 0.165, 0.165, 0.165, 0.175, 0.2, 0.22, 0.235] },
+      { x: [0.83, 0.92, 0.95, 0.92, 0.915, 0.93, 0.99, 0.985, 0.97, 0.945], y: [0.25, 0.26, 0.3, 0.28, 0.28, 0.28, 0.32, 0.34, 0.36, 0.375], crease: 0.5 },
+      { x: [0.83, 0.925, 0.965, 0.9, 0.885, 0.9, 1.0, 1.0, 0.985, 0.955], y: [0.36, 0.42, 0.52, 0.5, 0.48, 0.5, 0.55, 0.58, 0.6, 0.61] },
+      { x: [0.8, 0.9, 0.955, 0.94, 0.935, 0.955, 1.01, 0.995, 0.975, 0.945], y: [0.42, 0.5, 0.65, 0.655, 0.66, 0.68, 0.72, 0.745, 0.765, 0.785], crease: 0.8 },
+      { x: [0.74, 0.83, 0.87, 0.86, 0.85, 0.87, 0.92, 0.905, 0.885, 0.87], y: [0.455, 0.55, 0.755, 0.745, 0.755, 0.785, 0.865, 0.862, 0.875, 0.9], crease: 0.45 },
+      { x: [0.5, 0.56, 0.6, 0.62, 0.62, 0.62, 0.64, 0.61, 0.6, 0.6], y: [0.465, 0.555, 0.695, 0.735, 0.77, 0.8, 0.83, 0.85, 0.872, 0.912], crease: 0.35 },
+      { x: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], y: [0.47, 0.56, 0.69, 0.74, 0.78, 0.81, 0.83, 0.85, 0.872, 0.916] },
     ],
   },
   cabin: {
@@ -62,12 +64,17 @@ export const WEDGE_SHAPE: BodyShape = {
     ],
   },
   noseSweep: 0.14,
-  tailSweep: 0,
+  tailSweep: 0.15,
   screenSweep: 0.16,
   noseRound: 0.09,
   noseFace: 0.8,
-  tailRound: 0.06,
-  tailFace: 0.94,
+  tailRound: 0.055,
+  tailFace: 0.98,
+  // Lip, sunken lamp panel, bumper, then the valance tucking under
+  tailRelief: [
+    [0.812, 0], [0.785, -0.004], [0.779, -0.05], [0.626, -0.05], [0.62, 0.002], [0.607, 0.018], [0.56, 0.026],
+    [0.42, 0.026], [0.385, 0.018], [0.376, -0.012], [0.3, -0.03], [0.1, -0.06],
+  ],
   flare: 0.022,
 };
 
@@ -161,6 +168,54 @@ function loftPoint(loft: Loft, z: number, v: number): [number, number] {
   return out;
 }
 
+/** The wedge's rear wing: an aerofoil swept along a hoop from one rear wing, over the deck, to the other. */
+export function hoopWing(): THREE.BufferGeometry {
+  // Half the path in the plane across the car: up from the bodywork, round the corner, in to the middle
+  const path: Array<[number, number, number, number]> = []; // x, y and the direction outward from the hoop
+  const corner = 0.13;
+  const [foot, top, half] = [0.83, 1.055, 0.845];
+  for (let i = 0; i < 5; i++) path.push([half, foot + ((top - corner - foot) * i) / 5, 1, 0]);
+  for (let i = 0; i <= 12; i++) {
+    const a = (i / 12) * (Math.PI / 2);
+    path.push([half - corner + Math.cos(a) * corner, top - corner + Math.sin(a) * corner, Math.cos(a), Math.sin(a)]);
+  }
+  for (let i = 1; i <= 8; i++) path.push([(half - corner) * (1 - i / 8), top + 0.012 * Math.sin((i / 8) * (Math.PI / 2)), 0, 1]);
+  const all = [...path, ...path.slice(0, -1).reverse().map(([x, y, nx, ny]) => [-x, y, -nx, ny] as [number, number, number, number])];
+  // Section: chord runs front to back, thickness along the outward direction
+  const section: Array<[number, number]> = [];
+  const n = 14;
+  for (let i = 0; i < n * 2; i++) {
+    const t = i < n ? i / n : 2 - i / n;
+    const thick = 0.034 * (2.6 * Math.sqrt(t) * (1 - t) + 0.12 * t);
+    section.push([t, i < n ? thick * 0.65 : -thick * 0.35]);
+  }
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (const [x, y, nx, ny] of all) {
+    const rise = Math.max(0, Math.min(1, (y - foot) / (top - foot)));
+    const lead = 1.8 + rise * 0.2;
+    const chord = 0.4 - rise * 0.12;
+    for (const [t, out] of section) {
+      // Trailing edge kicked up, more so on the level part
+      const lift = out + ny * 0.045 * t * t;
+      pos.push(x + nx * lift, y + ny * lift, lead + t * chord);
+    }
+  }
+  const m = section.length;
+  for (let i = 0; i < all.length - 1; i++) {
+    for (let k = 0; k < m; k++) {
+      const a = i * m + k;
+      const b = i * m + ((k + 1) % m);
+      idx.push(a, b, a + m, b, b + m, a + m);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Builds the skin panels of one car from its shape. */
 export function bodyPanels(shape: BodyShape) {
   const { hull, cabin } = shape;
@@ -234,7 +289,41 @@ export function bodyPanels(shape: BodyShape) {
 
   /** Whole lower body as one continuous skin, with rounded nose and tail edges closing onto flat faces. */
   function buildHull(): THREE.BufferGeometry {
-    return patch(132, 96, (u, q) => skinPoint(u, q < 0.5 ? q * 2 : 2 - q * 2, q < 0.5 ? -1 : 1), false);
+    const rings = 132;
+    const relief = shape.tailRelief ?? [];
+    const rows = relief.length ? rings - 1 + relief.length : rings;
+    return patch(
+      rows,
+      96,
+      (u, q) => {
+        const v = q < 0.5 ? q * 2 : 2 - q * 2;
+        const side = q < 0.5 ? -1 : 1;
+        const row = Math.round(u * rows);
+        const step = row - rings;
+        if (!relief.length || step < 0) return skinPoint(row / rings, v, side);
+        // Down the tail face from its rounded edge
+        const p = skinPoint((rings - 1) / rings, v, side);
+        const low = loftPoint(hull, z1, 0)[1];
+        p.z += relief[step][1] * smooth(0.862, relief[step][1] > 0 ? 0.6 : 0.812, Math.abs(p.x)) * smooth(0, 0.03, p.y - relief[step][0]);
+        p.y = Math.min(p.y, Math.max(low, relief[step][0]));
+        return p;
+      },
+      false,
+    );
+  }
+
+  /** z of the tail face at a distance x from the centreline, before any relief. */
+  function tailZ(x: number): number {
+    return z1 - shape.tailSweep * Math.pow(Math.abs(x) / (0.9 - shape.tailRound), 2.4);
+  }
+
+  /** A level blade across the tail that follows its curve, from `back` to `front` metres behind the face. */
+  function buildTailBlade(x0: number, x1: number, y: number, thick: number, back: number, front: number): THREE.BufferGeometry {
+    const outline: THREE.Vector2[] = [];
+    const n = 28;
+    for (let i = 0; i <= n; i++) outline.push(new THREE.Vector2(x0 + ((x1 - x0) * i) / n, tailZ(x0 + ((x1 - x0) * i) / n) + back));
+    for (let i = n; i >= 0; i--) outline.push(new THREE.Vector2(x0 + ((x1 - x0) * i) / n, tailZ(x0 + ((x1 - x0) * i) / n) + front));
+    return new THREE.ExtrudeGeometry(new THREE.Shape(outline), { depth: thick, bevelEnabled: false }).rotateX(Math.PI / 2).translate(0, y + thick / 2, 0);
   }
 
   /** A piece of the greenhouse between two stations and two heights, on one side or across both. */
@@ -314,5 +403,5 @@ export function bodyPanels(shape: BodyShape) {
     );
   }
 
-  return { buildHull, buildSplitter, buildCabinPatch, buildArchLip, buildWheelWell };
+  return { buildHull, buildTailBlade, tailZ, buildSplitter, buildCabinPatch, buildArchLip, buildWheelWell };
 }

@@ -26,6 +26,7 @@ export interface HudCallbacks {
   onToggleMute: () => void;
   onReplayIntro: () => void;
   onSkipIntro: () => void;
+  onGarage: () => void;
 }
 
 export class HudController {
@@ -73,6 +74,7 @@ export class HudController {
 
   private mode: GameMode = 'title';
   private hudVisible = true;
+  private readonly garageBtn: HTMLButtonElement;
   private readonly carButtons = new Map<string, HTMLButtonElement>();
   private toastTimeout: number | null = null;
   private lastCountdownShown: number | null = null;
@@ -117,7 +119,8 @@ export class HudController {
       this.menu.element.querySelector<HTMLInputElement>('#music-link')?.focus();
     });
     const titleOptionsBtn = this.makeActionButton('Controls and options', () => this.openMenu());
-    titleTop.append(tracksLink, titleMusicBtn, titleOptionsBtn);
+    this.garageBtn = this.makeActionButton('Garage', () => this.callbacks.onGarage());
+    titleTop.append(tracksLink, this.garageBtn, titleMusicBtn, titleOptionsBtn);
 
     const titleCenter = document.createElement('div');
     titleCenter.className = 'title-center';
@@ -424,6 +427,12 @@ export class HudController {
     if (bestLapMs !== undefined) {
       this.updateBestLapLabel(bestLapMs);
     }
+  }
+
+  /** Clears the title away while the garage is open. */
+  setGarage(open: boolean): void {
+    this.titleEl.hidden = open || this.mode !== 'title';
+    if (!open && !this.titleEl.hidden) this.garageBtn.focus({ preventScroll: true });
   }
 
   /** Pauses first when a lap is running, so that there is one way in. */
