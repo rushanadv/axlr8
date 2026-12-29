@@ -53,7 +53,7 @@ export class GaragePanel {
     root.setAttribute('aria-label', 'Garage');
     this.name.tabIndex = -1;
 
-    const leave = this.button('Leave garage', 'garage-leave', () => callbacks.onLeave());
+    const leave = this.button('Back', 'garage-leave', () => callbacks.onLeave());
     const cars = this.group('Car', 'garage-cars', CAR_SPECS.map((c) => [`car-${c.id}`, c.name, () => callbacks.onCar(c.id)]));
     const info = el('div', 'garage-info');
     const drive = this.button('Drive this car', 'garage-drive', () => callbacks.onDrive());

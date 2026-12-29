@@ -1,4 +1,6 @@
-export type AirCar = 'wedge' | 'gt' | 'apex';
+import type { CarSpec } from '../car/specs';
+
+export type AirCar = CarSpec['id'];
 
 /** Layout of public/garage/air-*.bin, written by scripts/airflow.ts: four bytes a cell, x fastest, then y, then z. */
 export const AIR = {
