@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fetches OSM data for one track (default marina-bay) from the Overpass API once and
+ * Fetches OSM data for one track (default fuji) from the Overpass API once and
  * caches it in .cache/. Skips the download if the cache exists unless --force.
  *   node scripts/fetch-city.mjs [track]     tracks are defined in data/tracks.json
  */
@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const CACHE_DIR = path.join(ROOT, '.cache');
 const TRACKS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tracks.json'), 'utf8'));
-const TRACK_ID = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'marina-bay';
+const TRACK_ID = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'fuji';
 const TRACK = TRACKS[TRACK_ID];
 if (!TRACK) {
   console.error(`[fetch-city] Unknown track "${TRACK_ID}". Known: ${Object.keys(TRACKS).join(', ')}`);
@@ -37,7 +37,7 @@ const ENDPOINTS = [
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
-const USER_AGENT = 'axlr8-city-builder/1.0';
+const USER_AGENT = 'osm-map-builder/1.0';
 const FORCE = process.argv.includes('--force');
 
 function buildQuery(b) {

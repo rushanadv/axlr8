@@ -1,308 +1,134 @@
 {
-  "marina-bay": {
-    "raw": "osm-raw.json",
-    "out": "city.json",
+  "fuji": {
+    "raw": "osm-fuji-hills.json",
+    "out": "fuji.json",
     "bounds": {
-      "south": 1.2775,
-      "west": 103.8475,
-      "north": 1.2965,
-      "east": 103.8665,
-      "centerLat": 1.287,
-      "centerLon": 103.857
+      "south": 35.4925,
+      "west": 138.7075,
+      "north": 35.5345,
+      "east": 138.7985,
+      "centerLat": 35.5125,
+      "centerLon": 138.744
     },
-    "name": "Marina Bay",
-    "streets": [
-      "Esplanade Drive",
-      "Fullerton Road",
-      "Collyer Quay",
-      "Marina Boulevard",
-      "Bayfront Avenue",
-      "Raffles Avenue"
-    ],
-    "via": [
-      {
-        "name": "Esplanade Drive",
-        "lat": 1.28893,
-        "lon": 103.85437
-      },
-      {
-        "name": "Fullerton Road",
-        "lat": 1.28388,
-        "lon": 103.85293
-      },
-      {
-        "name": "Collyer Quay",
-        "lat": 1.28078,
-        "lon": 103.85417
-      },
-      {
-        "name": "Marina Boulevard",
-        "lat": 1.28256,
-        "lon": 103.85942
-      },
-      {
-        "name": "Bayfront Avenue",
-        "lat": 1.28586,
-        "lon": 103.8609
-      },
-      {
-        "name": "Raffles Avenue",
-        "lat": 1.28971,
-        "lon": 103.85808
-      }
-    ]
-  },
-  "orchard": {
-    "raw": "osm-orchard.json",
-    "out": "orchard.json",
-    "bounds": {
-      "south": 1.2955,
-      "west": 103.8255,
-      "north": 1.3105,
-      "east": 103.8475,
-      "centerLat": 1.303,
-      "centerLon": 103.8365
-    },
-    "name": "Orchard Road",
-    "checkpoints": 10,
-    "malls": [
-      "Paragon",
-      "Ngee Ann City",
-      "Wisma Atria",
-      "ION Orchard",
-      "Lucky Plaza",
-      "Tang Plaza",
-      "Shaw House",
-      "Orchard Central",
-      "313",
-      "Centrepoint",
-      "Plaza Singapura",
-      "Heeren",
-      "Forum",
-      "Wheelock",
-      "Mandarin Gallery",
-      "Orchard Gateway",
-      "Cuppage",
-      "Design Orchard",
-      "SCAPE",
-      "Cathay",
-      "Far East Plaza",
-      "Shaw Centre",
-      "Orchard Plaza",
-      "Point"
-    ],
-    "streets": [
-      "Orchard Road",
-      "Penang Lane",
-      "Penang Road",
-      "Somerset Road",
-      "Grange Road",
-      "Orchard Boulevard",
-      "Paterson Road"
-    ],
-    "via": [
-      {
-        "name": "Orchard Road",
-        "lat": 1.30318,
-        "lon": 103.834883
-      },
-      {
-        "name": "Orchard Road",
-        "lat": 1.299991,
-        "lon": 103.84279
-      },
-      {
-        "name": "Penang Road",
-        "lat": 1.299137,
-        "lon": 103.843329
-      },
-      {
-        "name": "Somerset Road",
-        "lat": 1.300305,
-        "lon": 103.839196
-      },
-      {
-        "name": "Orchard Boulevard",
-        "lat": 1.301293,
-        "lon": 103.833804
-      },
-      {
-        "name": "Orchard Boulevard",
-        "lat": 1.303629,
-        "lon": 103.831468
-      }
-    ],
-    "heights": [
-      {
-        "key": "Ngee Ann City towers",
-        "height": 115,
-        "osmWayIds": [
-          539763803,
-          319657801
-        ],
-        "matchNames": [],
-        "approxLatLon": [
-          0,
-          0
-        ],
-        "radiusM": 0
-      },
-      {
-        "key": "Wisma Atria tower",
-        "height": 90,
-        "osmWayIds": [
-          319963473
-        ],
-        "matchNames": [],
-        "approxLatLon": [
-          0,
-          0
-        ],
-        "radiusM": 0
-      }
-    ]
-  },
-  "hakone": {
-    "raw": "osm-hakone.json",
-    "out": "hakone.json",
-    "bounds": {
-      "south": 35.2312,
-      "west": 138.9875,
-      "north": 35.2528,
-      "east": 139.0151,
-      "centerLat": 35.242,
-      "centerLon": 139.0013
-    },
-    "name": "Hakone",
+    "name": "Lake Kawaguchi",
     "mountain": true,
-    "seaLevel": 726.2,
-    "halfWidth": 8,
+    "halfWidth": 11,
+    "tightest": 30,
+    "checkpoints": 36,
     "via": [
       {
-        "lat": 35.238353,
-        "lon": 138.999825
+        "lat": 35.5236,
+        "lon": 138.746
       },
       {
-        "lat": 35.237813,
-        "lon": 138.998074
+        "lat": 35.5218,
+        "lon": 138.7414
       },
       {
-        "lat": 35.23531,
-        "lon": 138.998255
+        "lat": 35.5165,
+        "lon": 138.7402
       },
       {
-        "lat": 35.236989,
-        "lon": 138.997159
+        "lat": 35.5145,
+        "lon": 138.731
       },
       {
-        "lat": 35.238253,
-        "lon": 138.994975
+        "lat": 35.5128,
+        "lon": 138.7275
       },
       {
-        "lat": 35.240021,
-        "lon": 138.99336
+        "lat": 35.5108,
+        "lon": 138.719
       },
       {
-        "lat": 35.241559,
-        "lon": 138.997989
+        "lat": 35.5075,
+        "lon": 138.7146
       },
       {
-        "lat": 35.242359,
-        "lon": 138.999487
+        "lat": 35.5044,
+        "lon": 138.716
       },
       {
-        "lat": 35.244709,
-        "lon": 138.998487
+        "lat": 35.5012,
+        "lon": 138.725
       },
       {
-        "lat": 35.245988,
-        "lon": 139.002332
+        "lat": 35.5035,
+        "lon": 138.7325
       },
       {
-        "lat": 35.246916,
-        "lon": 139.00393
+        "lat": 35.5085,
+        "lon": 138.7352
       },
       {
-        "lat": 35.246601,
-        "lon": 139.005762
+        "lat": 35.5093,
+        "lon": 138.7445
       },
       {
-        "lat": 35.246212,
-        "lon": 139.007528
+        "lat": 35.5113,
+        "lon": 138.7495
       },
       {
-        "lat": 35.243796,
-        "lon": 139.008642
+        "lat": 35.5045,
+        "lon": 138.765
       },
       {
-        "lat": 35.242082,
-        "lon": 139.006659
+        "lat": 35.4985,
+        "lon": 138.771
       },
       {
-        "lat": 35.240399,
-        "lon": 139.005509
+        "lat": 35.498,
+        "lon": 138.778
       },
       {
-        "lat": 35.241004,
-        "lon": 139.00425
+        "lat": 35.5005,
+        "lon": 138.7805
       },
       {
-        "lat": 35.239981,
-        "lon": 139.003794
+        "lat": 35.504,
+        "lon": 138.7875
       },
       {
-        "lat": 35.241103,
-        "lon": 139.001649
+        "lat": 35.5025,
+        "lon": 138.7915
       },
       {
-        "lat": 35.239512,
-        "lon": 139.001915
+        "lat": 35.4985,
+        "lon": 138.791
       },
       {
-        "lat": 35.237394,
-        "lon": 139.002569
+        "lat": 35.5205,
+        "lon": 138.777
       },
       {
-        "lat": 35.238365,
-        "lon": 139.000234
+        "lat": 35.5215,
+        "lon": 138.7715
+      },
+      {
+        "lat": 35.5255,
+        "lon": 138.761
+      },
+      {
+        "lat": 35.5227,
+        "lon": 138.756
       }
     ],
-    "checkpoints": 13,
     "startAt": {
-      "lat": 35.24706,
-      "lon": 139.00745
+      "lat": 35.52188,
+      "lon": 138.74166
     },
     "streetNames": {
-      "Yugawara-Hakone-Sengokuhara Line": "Route 75",
-      "見晴し通り": "Miharashi-dori",
-      "姥子通り": "Ubako-dori",
-      "大涌谷湖尻線": "Route 735",
-      "Ōwakudani-Kojiri Line": "Route 735"
+      "林道西川新倉線": "Mt Tenjo pass",
+      "新倉河口湖トンネル": "Arakura tunnel"
     },
-    "structures": [
-      {
-        "kind": "tunnel",
-        "from": 392,
-        "to": 536
-      },
-      {
-        "kind": "bridge",
-        "at": 1590
-      },
-      {
-        "kind": "bridge",
-        "at": 3170
-      },
-      {
-        "kind": "bridge",
-        "at": 3936
-      },
-      {
-        "kind": "shed",
-        "from": 4480,
-        "to": 4592
-      }
-    ],
-    "tightest": 27
+    "pass": {
+      "south": 35.4965,
+      "west": 138.7755,
+      "north": 35.5085,
+      "east": 138.7895,
+      "halfWidth": 9,
+      "tightest": 22,
+      "apart": 46
+    }
   }
 }

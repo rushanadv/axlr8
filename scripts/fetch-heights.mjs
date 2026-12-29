@@ -11,15 +11,15 @@ import { boxTiles } from './heights.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TRACKS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tracks.json'), 'utf8'));
-const track = TRACKS[process.argv[2] ?? 'hakone'];
-const { centerLat: lat, centerLon: lon } = track.bounds;
+const track = TRACKS[process.argv[2] ?? 'fuji'];
+const { centerLat: lat, centerLon: lon, south, west, north, east } = track.bounds;
 const dir = path.join(ROOT, '.cache', 'heights');
 fs.mkdirSync(dir, { recursive: true });
 
 // Fine tiles around the lap, coarser ones for the hills beyond, and Mt Fuji
 const wanted = [
-  ...boxTiles(14, lat - 0.016, lon - 0.02, lat + 0.016, lon + 0.02),
-  ...boxTiles(12, lat - 0.07, lon - 0.085, lat + 0.07, lon + 0.085),
+  ...boxTiles(14, Math.min(south - 0.004, lat - 0.016), Math.min(west - 0.004, lon - 0.02), Math.max(north + 0.004, lat + 0.016), Math.max(east + 0.004, lon + 0.02)),
+  ...boxTiles(12, Math.min(south, lat) - 0.07, Math.min(west, lon) - 0.085, Math.max(north, lat) + 0.07, Math.max(east, lon) + 0.085),
   ...boxTiles(10, 35.24, 138.58, 35.48, 138.88),
 ];
 let fetched = 0;
