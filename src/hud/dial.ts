@@ -31,6 +31,7 @@ export class Dial {
   private readonly face = document.createElement('canvas');
   private readonly watch: ResizeObserver;
   private units: keyof typeof SCALES = 'kmh';
+  private manual = false;
   private redline = 8000;
   private full = 9000;
   private gears = 6;
@@ -62,6 +63,13 @@ export class Dial {
   setUnits(units: keyof typeof SCALES): void {
     this.units = units;
     this.print();
+  }
+
+  setManual(manual: boolean): void {
+    if (this.manual === manual) return;
+    this.manual = manual;
+    this.print();
+    this.update(this.last);
   }
 
   update(now: DialReading): void {
@@ -213,6 +221,11 @@ export class Dial {
     g.fillStyle = 'rgba(255, 255, 255, 0.8)';
     g.font = `600 ${this.small ? 18 : 13}px Oxanium, sans-serif`;
     g.fillText(scale.unit, 0, this.small ? 32 : 27);
+    if (this.manual) {
+      g.fillStyle = AMBER;
+      g.font = `700 ${this.small ? 13 : 11}px Oxanium, sans-serif`;
+      g.fillText('MANUAL', 0, this.small ? 52 : 47);
+    }
   }
 
   private centre(c: CanvasRenderingContext2D): void {

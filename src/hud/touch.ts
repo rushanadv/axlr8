@@ -2,6 +2,11 @@ import type { CarInput } from '../types';
 
 type ControlAction = 'left' | 'right' | 'gas' | 'brake' | 'drift';
 
+export interface TouchCallbacks {
+  onShiftUp?: () => void;
+  onShiftDown?: () => void;
+}
+
 function detectTouchCapable(): boolean {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -19,8 +24,10 @@ export class TouchControls {
   readonly element: HTMLDivElement;
   private readonly pads: Map<ControlAction, HTMLButtonElement> = new Map();
   private readonly steerCluster: HTMLDivElement;
+  private readonly shiftPads: HTMLButtonElement[] = [];
   private readonly activePointers: Map<number, ControlAction> = new Map();
   private visible = false;
+  private manual = false;
   private touchDetected = false;
   private readonly onFirstTouch = (): void => {
     this.touchDetected = true;
@@ -28,7 +35,7 @@ export class TouchControls {
   };
   private readonly boundHandlers: Array<() => void> = [];
 
-  constructor() {
+  constructor(private readonly callbacks: TouchCallbacks = {}) {
     this.touchDetected = detectTouchCapable();
 
     this.element = document.createElement('div');
@@ -60,8 +67,13 @@ export class TouchControls {
 
     const auxRow = document.createElement('div');
     auxRow.className = 'touch-row';
+    const shiftDownPad = this.createTapPad('Shift down', '<span>−</span>', 'touch-pad touch-aux', () => this.callbacks.onShiftDown?.());
+    const shiftUpPad = this.createTapPad('Shift up', '<span>+</span>', 'touch-pad touch-aux', () => this.callbacks.onShiftUp?.());
+    shiftDownPad.hidden = true;
+    shiftUpPad.hidden = true;
+    this.shiftPads.push(shiftDownPad, shiftUpPad);
     const driftPad = this.createPad('drift', 'Drift', '<span>DRIFT</span>', 'touch-pad touch-aux touch-drift');
-    auxRow.append(driftPad);
+    auxRow.append(shiftDownPad, shiftUpPad, driftPad);
 
     const driveRow = document.createElement('div');
     driveRow.className = 'touch-row';
@@ -117,6 +129,32 @@ export class TouchControls {
       });
     }
 
+    return btn;
+  }
+
+  private createTapPad(label: string, innerHtml: string, className: string, onTap: () => void): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = innerHtml;
+    const onDown = (e: PointerEvent) => {
+      e.preventDefault();
+      btn.classList.add('is-active');
+      onTap();
+    };
+    const onEnd = () => btn.classList.remove('is-active');
+    btn.addEventListener('pointerdown', onDown);
+    btn.addEventListener('pointerup', onEnd);
+    btn.addEventListener('pointercancel', onEnd);
+    btn.addEventListener('pointerleave', onEnd);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.boundHandlers.push(() => {
+      btn.removeEventListener('pointerdown', onDown);
+      btn.removeEventListener('pointerup', onEnd);
+      btn.removeEventListener('pointercancel', onEnd);
+      btn.removeEventListener('pointerleave', onEnd);
+    });
     return btn;
   }
 
@@ -194,6 +232,11 @@ export class TouchControls {
   hide(): void {
     this.visible = false;
     this.syncVisibility();
+  }
+
+  setManual(manual: boolean): void {
+    this.manual = manual;
+    for (const pad of this.shiftPads) pad.hidden = !this.manual;
   }
 
   isTouchCapable(): boolean {
