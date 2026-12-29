@@ -5,11 +5,11 @@
  *   node scripts/pack-car.mjs model.glb public/cars/apex.glb
  */
 import fs from 'node:fs';
-import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
+import { writeCar } from './car-file.mjs';
 
 const [, , from, to] = process.argv;
-await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
+await MeshoptSimplifier.ready;
 
 const file = fs.readFileSync(from);
 const jsonLength = file.readUInt32LE(12);
@@ -97,89 +97,7 @@ gltf.meshes[0].primitives.forEach((p, i) => {
   else add('solid', i, 0.0014, colour, NONE);
 });
 
-// ---- Write it out: 16-bit positions, 8-bit normals and colours, meshopt compression ---------------
-const buffers = [];
-let offset = 0;
-let raw = 0;
-const doc = {
-  asset: { version: '2.0', generator: 'axlr8 pack-car' },
-  extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'],
-  extensionsRequired: ['KHR_mesh_quantization', 'EXT_meshopt_compression'],
-  scene: 0,
-  scenes: [{ nodes: [] }],
-  nodes: [],
-  meshes: [],
-  materials: [],
-  accessors: [],
-  bufferViews: [],
-  buffers: [],
-};
-function view(data, count, stride, mode, target) {
-  const packed = mode === 'TRIANGLES' ? MeshoptEncoder.encodeGltfBuffer(data, count, stride, 'TRIANGLES') : MeshoptEncoder.encodeGltfBuffer(data, count, stride, 'ATTRIBUTES');
-  doc.bufferViews.push({ buffer: 1, byteOffset: raw, byteLength: count * stride, ...(target === 34962 ? { byteStride: stride } : {}), target, extensions: { EXT_meshopt_compression: { buffer: 0, byteOffset: offset, byteLength: packed.length, byteStride: stride, mode, count } } });
-  raw += Math.ceil((count * stride) / 4) * 4;
-  const padded = Buffer.alloc(Math.ceil(packed.length / 4) * 4);
-  padded.set(packed);
-  buffers.push(padded);
-  offset += padded.length;
-  return doc.bufferViews.length - 1;
-}
-let total = 0;
-for (const [name, m] of out) {
-  const tris = Uint32Array.from(m.I);
-  const [order, used] = MeshoptEncoder.reorderMesh(tris, true, true);
-  const pick = new Uint32Array(used);
-  order.forEach((to, k) => to !== 0xffffffff && (pick[to] = k));
-  let lo = [Infinity, Infinity, Infinity];
-  let hi = [-Infinity, -Infinity, -Infinity];
-  for (const k of pick) for (let c = 0; c < 3; c++) {
-    lo[c] = Math.min(lo[c], m.P[k * 3 + c]);
-    hi[c] = Math.max(hi[c], m.P[k * 3 + c]);
-  }
-  const size = Math.max(...hi.map((v, c) => v - lo[c]));
-  const pos = new Uint16Array(used * 4);
-  const nor = new Int8Array(used * 4);
-  const col = new Uint8Array(used * 4);
-  pick.forEach((k, v) => {
-    const len = Math.hypot(...m.N.slice(k * 3, k * 3 + 3)) || 1;
-    for (let c = 0; c < 3; c++) {
-      pos[v * 4 + c] = Math.round(((m.P[k * 3 + c] - lo[c]) / size) * 65535);
-      nor[v * 4 + c] = Math.round((m.N[k * 3 + c] / len) * 127);
-    }
-    for (let c = 0; c < 4; c++) col[v * 4 + c] = Math.round(m.C[k * 4 + c] * 255);
-  });
-  const small = used < 65536;
-  const index = small ? Uint16Array.from(tris) : tris;
-  const bytes = (a) => new Uint8Array(a.buffer);
-  const acc = (o) => doc.accessors.push(o) - 1;
-  const max = [0, 1, 2].map((c) => Math.round(((hi[c] - lo[c]) / size) * 65535));
-  const attributes = {
-    POSITION: acc({ bufferView: view(bytes(pos), used, 8, 'ATTRIBUTES', 34962), componentType: 5123, normalized: true, count: used, type: 'VEC3', min: [0, 0, 0], max }),
-    NORMAL: acc({ bufferView: view(bytes(nor), used, 4, 'ATTRIBUTES', 34962), componentType: 5120, normalized: true, count: used, type: 'VEC3' }),
-    COLOR_0: acc({ bufferView: view(bytes(col), used, 4, 'ATTRIBUTES', 34962), componentType: 5121, normalized: true, count: used, type: 'VEC4' }),
-  };
-  const indices = acc({ bufferView: view(bytes(index), index.length, small ? 2 : 4, 'TRIANGLES', 34963), componentType: small ? 5123 : 5125, count: index.length, type: 'SCALAR' });
-  const glass = name === 'glass';
-  doc.materials.push({ name, ...(glass ? { alphaMode: 'BLEND' } : {}), pbrMetallicRoughness: { baseColorFactor: glass ? [0.02, 0.03, 0.04, 0.7] : [1, 1, 1, 1], metallicFactor: 0.2, roughnessFactor: glass ? 0.05 : 0.45 } });
-  doc.meshes.push({ name, primitives: [{ attributes, indices, material: doc.materials.length - 1 }] });
+writeCar(to, out, (name, corner) => {
   const axle = AXLES.find((a) => name.endsWith(a.name));
-  doc.nodes.push({ name, mesh: doc.meshes.length - 1, translation: axle ? [lo[0] - axle.x - axle.tuck, lo[1] + axle.y, lo[2] - axle.z] : lo, scale: [size, size, size] });
-  doc.scenes[0].nodes.push(doc.nodes.length - 1);
-  total += index.length / 3;
-  console.log(name.padEnd(14), String(index.length / 3).padStart(7), 'triangles', String(used).padStart(7), 'vertices');
-}
-doc.buffers.push({ byteLength: offset }, { byteLength: raw, extensions: { EXT_meshopt_compression: { fallback: true } } });
-let json = Buffer.from(JSON.stringify(doc));
-json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)]);
-const body = Buffer.concat(buffers);
-const head = Buffer.alloc(20);
-head.writeUInt32LE(0x46546c67, 0);
-head.writeUInt32LE(2, 4);
-head.writeUInt32LE(28 + json.length + body.length, 8);
-head.writeUInt32LE(json.length, 12);
-head.writeUInt32LE(0x4e4f534a, 16);
-const mid = Buffer.alloc(8);
-mid.writeUInt32LE(body.length, 0);
-mid.writeUInt32LE(0x004e4942, 4);
-fs.writeFileSync(to, Buffer.concat([head, json, mid, body]));
-console.log(`${total} triangles, ${(fs.statSync(from).size / 1e6).toFixed(1)} MB to ${(fs.statSync(to).size / 1024).toFixed(0)} KB`);
+  return axle ? [corner[0] - axle.x - axle.tuck, corner[1] + axle.y, corner[2] - axle.z] : corner;
+});
