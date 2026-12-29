@@ -3,130 +3,163 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>axlr8: free racing game on real roads, in your browser</title>
-    <meta name="description" content="Free 3D racing game in your browser. Drive real roads at Marina Bay and Orchard Road in Singapore, and Hakone in Japan. Nothing to install, no account." />
-    <meta name="theme-color" content="#006b3f" />
+    <title>axlr8: drive the lake road at Mt Fuji, free in your browser</title>
+    <meta name="description" content="Free 3D driving game in your browser. One 22 km lap of real road at the foot of Mt Fuji: round Lake Kawaguchi and over a mountain pass. Six cars, ten songs. No install, no account." />
+    <meta name="theme-color" content="#14181b" />
     <link rel="canonical" href="https://www.axlr8.top/" />
     <meta property="og:url" content="https://www.axlr8.top/" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="axlr8: free racing game on real roads, in your browser" />
-    <meta property="og:description" content="Free 3D racing game in your browser. Drive real roads at Marina Bay and Orchard Road in Singapore, and Hakone in Japan. Nothing to install, no account." />
+    <meta property="og:title" content="axlr8: drive the lake road at Mt Fuji, free in your browser" />
+    <meta property="og:description" content="Free 3D driving game in your browser. One 22 km lap of real road at the foot of Mt Fuji: round Lake Kawaguchi and over a mountain pass. Six cars, ten songs. No install, no account." />
     <meta property="og:image" content="https://www.axlr8.top/landing/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta property="og:site_name" content="axlr8" />
-    <meta property="og:image:alt" content="A red sports car on a race track built from real city streets in axlr8" />
-    <meta name="twitter:title" content="axlr8: free racing game on real roads, in your browser" />
-    <meta name="twitter:description" content="Free 3D racing game in your browser. Drive real roads at Marina Bay and Orchard Road in Singapore, and Hakone in Japan. Nothing to install, no account." />
+    <meta property="og:image:alt" content="Six cars in a car park below Mt Fuji, in front of the name axlr8 in lit letters" />
+    <meta name="twitter:title" content="axlr8: drive the lake road at Mt Fuji, free in your browser" />
+    <meta name="twitter:description" content="Free 3D driving game in your browser. One 22 km lap of real road at the foot of Mt Fuji: round Lake Kawaguchi and over a mountain pass. Six cars, ten songs. No install, no account." />
     <meta name="twitter:image" content="https://www.axlr8.top/landing/og.jpg" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="96x96" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <script type="application/ld+json">
-      {"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"axlr8","url":"https://www.axlr8.top/"},{"@type":["VideoGame","WebApplication"],"name":"axlr8","url":"https://www.axlr8.top/","description":"Free 3D racing game in your browser. Drive real roads at Marina Bay and Orchard Road in Singapore, and Hakone in Japan. Nothing to install, no account.","image":"https://www.axlr8.top/landing/og.jpg","genre":"Racing","playMode":"SinglePlayer","gamePlatform":"Web browser","applicationCategory":"GameApplication","operatingSystem":"Any","browserRequirements":"Requires WebGL2","inLanguage":"en","isAccessibleForFree":true,"sameAs":"https://github.com/rushanadv/axlr8","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}
+      {"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"axlr8","url":"https://www.axlr8.top/"},{"@type":["VideoGame","WebApplication"],"name":"axlr8","url":"https://www.axlr8.top/","description":"Free 3D driving game in your browser. One 22 km lap of real road at the foot of Mt Fuji: round Lake Kawaguchi and over a mountain pass. Six cars, ten songs. No install, no account.","image":"https://www.axlr8.top/landing/og.jpg","genre":"Racing","playMode":"SinglePlayer","gamePlatform":"Web browser","applicationCategory":"GameApplication","operatingSystem":"Any","browserRequirements":"Requires WebGL2","inLanguage":"en","isAccessibleForFree":true,"sameAs":"https://github.com/rushanadv/axlr8","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}
     </script>
+    <link rel="preload" href="/landing/garage.jpg" as="image" fetchpriority="high" />
     <link rel="stylesheet" href="/src/landing/landing.css" />
   </head>
   <body>
-    <a class="skip" href="#places">Skip to the map</a>
+    <a class="skip" href="#cars">Skip to the cars</a>
 
     <header class="hero" id="top">
-      <div class="footage" id="footage" aria-hidden="true">
-        <img src="/landing/hakone.jpg" alt="" width="1280" height="720" fetchpriority="high" />
+      <div class="scene" id="opening" aria-hidden="true">
+        <img src="/landing/garage.jpg" alt="" width="1920" height="1080" fetchpriority="high" />
+        <div class="unlit"><i></i><i></i><i></i><i></i><i></i></div>
       </div>
 
       <div class="bar">
         <p class="wordmark">axlr8</p>
         <nav aria-label="On this page">
-          <a href="#places">The map</a>
           <a href="#cars">The cars</a>
-          <a href="#driving">How to drive</a>
+          <a href="#lap">The lap</a>
+          <a href="#driving">The keys</a>
           <a href="https://github.com/rushanadv/axlr8">Source on GitHub</a>
         </nav>
       </div>
 
-      <fieldset class="gantry" id="gantry">
-        <legend class="sr">Choose a track</legend>
-        <div class="signs" id="signs"></div>
-      </fieldset>
-
       <div class="pitch">
-        <h1>Race on real roads in Singapore and Japan</h1>
+        <h1>Pick a car and drive&nbsp;Mt&nbsp;Fuji</h1>
         <div class="start">
-          <p class="about" id="about" aria-live="polite">Down through the forest from the hot springs to Lake Ashi, then all the way back up. Hairpins, a tunnel, and Mt Fuji over the far ridge.</p>
-          <a class="go" data-go href="./play.html?track=hakone"><span>Race Hakone</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 9h-5v11H9V11H4z" /></svg></a>
-          <p class="terms">Free, and it runs in this browser. Keyboard or touch.</p>
+          <a class="go" data-go href="./play.html"><span>Start driving</span></a>
+          <p>Free, in your browser. You need a computer with a keyboard.</p>
         </div>
       </div>
 
+      <section class="songs" id="songs" aria-labelledby="songs-title">
+        <h2 id="songs-title">Songs for the drive</h2>
+      </section>
       <button class="motion" type="button">Pause motion</button>
     </header>
 
     <main>
-      <section class="places" id="places" aria-labelledby="places-title">
-        <div class="table" id="table">
-          <img class="map" id="map" alt="" width="1600" height="900" loading="lazy" />
-          <div class="above"><img id="above" alt="" width="1600" height="900" loading="lazy" /></div>
-          <div class="seam" aria-hidden="true"><span>Map</span><i></i><span>Game</span></div>
-          <input id="seam" type="range" min="0" max="100" value="80" step="0.5" aria-label="Move the line between the map and the game" />
-          <div class="legend">
-            <h2 id="places-title">The map is the track</h2>
-            <p>The same ground twice: OpenStreetMap to the left of the line, and the game seen from straight above to the right. The green road is your lap.</p>
-            <p class="hint">Scroll, or drag the line.</p>
-          </div>
+      <section class="cars" id="cars" aria-labelledby="cars-title">
+        <h2 class="sr" id="cars-title">The cars</h2>
+        <div class="deck" id="deck">
+          <nav class="bays" id="bays" aria-label="Cars by bay"></nav>
         </div>
       </section>
 
-      <section class="cars" id="cars" aria-labelledby="cars-title">
-        <div class="cars-head">
-          <h2 id="cars-title">One grips.<br />One slides.<br />One bites.</h2>
-          <p>All three cars from a standstill over 400 m, in real time, as the game’s own physics drives them.</p>
-          <button class="again" id="run" type="button">Run it</button>
+      <section class="lap" id="lap" aria-labelledby="lap-title">
+        <div class="views" id="views"></div>
+        <div class="lap-head">
+          <h2 id="lap-title">22 km of real road</h2>
+          <p>Round Lake Kawaguchi, over a pass at 975 m, through Fujiyoshida and home by a 2.5 km tunnel.</p>
         </div>
-        <div class="strip" id="strip"></div>
-        <ol class="marks" aria-hidden="true"><li>0</li><li>100</li><li>200</li><li>300</li><li>400 m</li></ol>
-        <fieldset class="garage" id="garage">
-          <legend class="sr">Choose a car</legend>
-        </fieldset>
-        <p class="note">Lap times are a computer driver’s clean lap. You can beat them. <a id="to-garage" href="./play.html?track=hakone&amp;garage">Look round the cars in the garage</a>, and see how the air flows over each one.</p>
+        <div class="profile">
+          <p class="where" id="where" aria-live="polite"></p>
+          <div class="hills" id="hills"></div>
+        </div>
       </section>
 
       <section class="driving" id="driving" aria-labelledby="driving-title">
-        <div>
-          <h2 id="driving-title">How to drive</h2>
-          <div class="board-keys">
-            <p class="try">Press a key and it lights up here.</p>
-            <dl class="keys">
-              <div><dt><kbd data-key="KeyW">W</kbd> or <kbd data-key="ArrowUp">↑</kbd></dt><dd>Accelerate</dd></div>
-              <div><dt><kbd data-key="KeyS">S</kbd> or <kbd data-key="ArrowDown">↓</kbd></dt><dd>Brake, then reverse</dd></div>
-              <div><dt><kbd data-key="KeyA">A</kbd> <kbd data-key="KeyD">D</kbd> or <kbd data-key="ArrowLeft">←</kbd> <kbd data-key="ArrowRight">→</kbd></dt><dd>Steer</dd></div>
-              <div><dt><kbd data-key="Space" class="wide">Space</kbd></dt><dd>Handbrake, for tight corners</dd></div>
-              <div><dt><kbd data-key="KeyR">R</kbd></dt><dd>Back to the last checkpoint</dd></div>
-              <div><dt><kbd data-key="KeyP">P</kbd></dt><dd>Play or pause your music</dd></div>
-              <div><dt><kbd data-key="Escape">Esc</kbd></dt><dd>Pause, options and music</dd></div>
-            </dl>
-          </div>
-          <p class="keyboard">On a phone, the steering and pedals appear on the screen.</p>
-          <p class="touch">Steer with your left thumb. The pedals and the handbrake are under your right. Turn the phone sideways for the widest view.</p>
+        <div class="driving-head">
+          <h2 id="driving-title">Everything is on the keyboard</h2>
+          <p class="try">Try the keys now. They light up here. The arrow keys drive too.</p>
         </div>
-        <div class="real">
-          <h2>Bring your own music</h2>
-          <p>Press Music on the start screen, or <kbd>Esc</kbd> while driving, and paste any Spotify link: a song, an album or a playlist. Sign in to Spotify in the same browser to hear whole songs.</p>
-          <h2>What is real</h2>
-          <p>Road positions, one-way directions, street names, building outlines, trees, crossings, bus stops and most building heights come from OpenStreetMap. A few tall towers were set by hand. In Hakone the hills, the lake and Mt Fuji come from Japan’s national height survey.</p>
-          <p>The road is wider than the real one, and the tightest junctions are eased so that you can take them at speed. Side roads are closed off, so the lap has one way round. The glass rails, shop signs, facade details and some of the planting are invented. So are Hakone’s tunnel, rock shed and bridges.</p>
-          <p>You have the streets to yourself.</p>
+        <div class="board">
+          <ul>
+            <li class="cap w2" data-key="Escape"><kbd>Esc</kbd><span>Pause, options, music</span></li>
+          </ul>
+          <ul>
+            <li class="cap" data-key="KeyQ"><kbd>Q</kbd><span>Graphics</span></li>
+            <li class="cap" data-key="KeyW"><kbd>W</kbd><span>Accelerate</span></li>
+            <li class="cap" data-key="KeyE"><kbd>E</kbd><span>Start the engine</span></li>
+            <li class="cap" data-key="KeyR"><kbd>R</kbd><span>Last checkpoint</span></li>
+            <li class="cap spare" data-key="KeyT" aria-hidden="true"><kbd>T</kbd></li>
+            <li class="cap spare" data-key="KeyY" aria-hidden="true"><kbd>Y</kbd></li>
+            <li class="cap spare" data-key="KeyU" aria-hidden="true"><kbd>U</kbd></li>
+            <li class="cap spare" data-key="KeyI" aria-hidden="true"><kbd>I</kbd></li>
+            <li class="cap spare" data-key="KeyO" aria-hidden="true"><kbd>O</kbd></li>
+            <li class="cap" data-key="KeyP"><kbd>P</kbd><span>Play or pause music</span></li>
+          </ul>
+          <ul>
+            <li class="cap" data-key="KeyA"><kbd>A</kbd><span>Steer left</span></li>
+            <li class="cap" data-key="KeyS"><kbd>S</kbd><span>Brake, reverse</span></li>
+            <li class="cap" data-key="KeyD"><kbd>D</kbd><span>Steer right</span></li>
+            <li class="cap" data-key="KeyF"><kbd>F</kbd><span>Get in the car</span></li>
+            <li class="cap" data-key="KeyG"><kbd>G</kbd><span>Look closer</span></li>
+            <li class="cap" data-key="KeyH"><kbd>H</kbd><span>Hide the dials</span></li>
+            <li class="cap spare" data-key="KeyJ" aria-hidden="true"><kbd>J</kbd></li>
+            <li class="cap spare" data-key="KeyK" aria-hidden="true"><kbd>K</kbd></li>
+            <li class="cap spare" data-key="KeyL" aria-hidden="true"><kbd>L</kbd></li>
+          </ul>
+          <ul>
+            <li class="cap spare" data-key="KeyZ" aria-hidden="true"><kbd>Z</kbd></li>
+            <li class="cap spare" data-key="KeyX" aria-hidden="true"><kbd>X</kbd></li>
+            <li class="cap spare" data-key="KeyC" aria-hidden="true"><kbd>C</kbd></li>
+            <li class="cap spare" data-key="KeyV" aria-hidden="true"><kbd>V</kbd></li>
+            <li class="cap spare" data-key="KeyB" aria-hidden="true"><kbd>B</kbd></li>
+            <li class="cap spare" data-key="KeyN" aria-hidden="true"><kbd>N</kbd></li>
+            <li class="cap" data-key="KeyM"><kbd>M</kbd><span>Mute the car</span></li>
+          </ul>
+          <ul>
+            <li class="cap space" data-key="Space"><kbd>Space</kbd><span>Handbrake, for tight corners</span></li>
+          </ul>
+        </div>
+        <div class="notes">
+          <div>
+            <h3>Bring your own music</h3>
+            <p>The song you start on this page goes on playing when you drive. For anything else, press Esc in the game and paste a Spotify link. Sign in to Spotify in the same browser to hear whole songs.</p>
+          </div>
+          <div>
+            <h3>What is real</h3>
+            <p>The course of the road, its side roads and street names, the outlines of the houses and the shape of the lake come from OpenStreetMap. The hills, the climbs and Mt Fuji come from Japan’s national height survey.</p>
+          </div>
+          <div>
+            <h3>What is not</h3>
+            <p>The road is wider and its tightest bends are eased, so that you can take them at speed. The pagoda and the big gate stand closer to it than they do in Fujiyoshida. The car park, the rails, the planting and the faces of the houses are invented. So is the empty road: there is no traffic.</p>
+          </div>
         </div>
       </section>
     </main>
 
     <footer>
-      <a class="exit" data-go href="./play.html?track=hakone"><span>Race Hakone</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3v11l-3.7-3.7L7 20.5 3.5 17 13.7 6.7 10 3z" /></svg></a>
+      <div class="leave" id="leave">
+        <div class="scene" aria-hidden="true">
+          <img src="/landing/garage-off.jpg" alt="" width="1920" height="1080" loading="lazy" />
+          <img class="relit" src="/landing/garage.jpg" alt="" width="1920" height="1080" loading="lazy" />
+        </div>
+        <a class="exit" data-go href="./play.html"><span>Start driving</span></a>
+      </div>
+      <div class="credits">
       <p>The code is open: <a href="https://github.com/rushanadv/axlr8">rushanadv/axlr8 on GitHub</a>.</p>
-      <p>Map data <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>. Hakone heights: <a href="https://maps.gsi.go.jp/development/ichiran.html">Geospatial Information Authority of Japan</a>, processed</p>
+      <p>Map data <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>. Heights: <a href="https://maps.gsi.go.jp/development/ichiran.html">Geospatial Information Authority of Japan</a>, processed.</p>
+      <p>Two of the cars began as other people’s models, changed for the game: Vandal V12 from <a href="https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786">Fictional Supercar, V12 Goblin</a> by ollitei, and Razor 63 from <a href="https://sketchfab.com/3d-models/selva-hypercar-concept-by-max-hordin-2019-e426a6e57b364b3fa6c29775c72cac05">Selva Hypercar Concept</a> by Max Hordin, both <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Kestrel R10 began as a public domain concept car by Unity Fan.</p>
+      </div>
     </footer>
+    <aside class="radio" id="radio" aria-label="Music player" hidden></aside>
     <script type="module" src="/src/landing/main.ts"></script>
   </body>
 </html>

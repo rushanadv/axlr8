@@ -1,8 +1,11 @@
+import { isPhone } from '../device';
+
 /**
  * Fetches the game while the visitor reads, so that "Race" opens on a road and not on a wait. It starts when the page
- * has gone quiet, or at once when a hand moves toward the button. `mapFile` names the chosen track's map.
+ * has gone quiet, or at once when a hand moves toward the button. `mapFile` is the map of the lap.
  */
-export function readyGame(mapFile: () => string): void {
+export function readyGame(mapFile: string): void {
+  if (isPhone()) return; // it would not be played there
   const asked = new Set<string>();
   const ask = (href: string, rel: 'modulepreload' | 'prefetch'): void => {
     if (asked.has(href)) return;
@@ -27,7 +30,7 @@ export function readyGame(mapFile: () => string): void {
     .catch(() => undefined));
   const all = () => {
     void code();
-    ask(`./${mapFile()}`, 'prefetch');
+    ask(`./${mapFile}`, 'prefetch');
   };
   for (const a of document.querySelectorAll('[data-go]')) for (const on of ['pointerenter', 'focus', 'touchstart']) a.addEventListener(on, all, { passive: true });
   addEventListener('load', () => setTimeout(() => void code(), 3500));
