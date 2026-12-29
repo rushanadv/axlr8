@@ -145,6 +145,7 @@ export class CarPhysics {
 
   private accumulator = 0;
   private spec: CarSpec = CAR_SPECS[0];
+  private manual = false;
   private gear = 1;
   private shiftTimer = 0;
   private steerInput = 0;
@@ -193,6 +194,48 @@ export class CarPhysics {
 
   public setSpec(spec: CarSpec): void {
     this.spec = spec;
+  }
+
+  public setManual(manual: boolean): void {
+    this.manual = manual;
+  }
+
+  public isManual(): boolean {
+    return this.manual;
+  }
+
+  /** Manual upshift (O): R -> 1 -> 2 -> ... -> top gear. */
+  public shiftUp(): boolean {
+    if (!this.manual) return false;
+    if (this.gear < 1) {
+      this.gear = 1;
+      this.shiftTimer = this.spec.shift * 0.7;
+      this.currState.gear = this.gear;
+      return true;
+    }
+    if (this.gear >= this.spec.gears.length) return false;
+    this.gear++;
+    this.shiftTimer = this.spec.shift;
+    this.currState.gear = this.gear;
+    return true;
+  }
+
+  /** Manual downshift (K): top gear -> ... -> 1 -> R (when nearly stopped). */
+  public shiftDown(): boolean {
+    if (!this.manual) return false;
+    if (this.gear > 1) {
+      this.gear--;
+      this.shiftTimer = this.spec.shift * 0.7;
+      this.currState.gear = this.gear;
+      return true;
+    }
+    if (this.gear === 1 && this.currState.speed < 1.5) {
+      this.gear = -1;
+      this.shiftTimer = this.spec.shift * 0.7;
+      this.currState.gear = this.gear;
+      return true;
+    }
+    return false;
   }
 
   public getState(): CarState {
@@ -444,7 +487,13 @@ export class CarPhysics {
     // --- Gearbox ------------------------------------------------------------
     const gears = spec.gears;
     if (this.shiftTimer > 0) this.shiftTimer = Math.max(0, this.shiftTimer - dt);
-    if (u < -0.6 || (isReversing && u <= 0.1)) {
+    if (this.manual) {
+      if (isReversing && u <= 0.1) {
+        this.gear = -1;
+      } else if (this.gear < 1 && u >= -0.6 && throttle > 0.05) {
+        this.gear = 1;
+      }
+    } else if (u < -0.6 || (isReversing && u <= 0.1)) {
       this.gear = -1;
     } else {
       if (this.gear < 1) this.gear = 1;
@@ -518,7 +567,11 @@ export class CarPhysics {
       const r = clamp(rev, 0, 1) * 8;
       const k = Math.min(7, Math.floor(r));
       const torque = lerp(spec.torque[k], spec.torque[k + 1], r - k) * (1 - spec.lag * (1 - this.spool));
-      drive = rev > 1.01 ? 0 : (spec.power * torque * pedal) / (ratio * 0.84);
+      if (this.manual && rev > 1.04) {
+        drive = -Math.sign(u) * (0.35 + 0.9 * Math.min(rev, 1.4)) * Math.min(3, 79 / ratio) * 0.5;
+      } else {
+        drive = rev > 1.01 ? 0 : (spec.power * torque * pedal) / (ratio * 0.84);
+      }
       if (this.shiftTimer > 0) drive = 0;
     } else if (isReversing) {
       drive = -6.5 * brake * (1 - clamp(-u / V_MAX_REVERSE, 0, 1));

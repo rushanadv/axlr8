@@ -430,6 +430,23 @@
   color: #1b1d1e;
   background: #fff;
 }
+.menu .seg button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.menu .seg button:disabled:hover {
+  background: none;
+}
+.menu .seg button[aria-pressed="true"]:disabled:hover {
+  background: #fff;
+}
+.option.is-locked .option-name::after {
+  content: "Mid-lap";
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--dim);
+  opacity: 0.75;
+}
 .menu .switch {
   display: flex;
   align-items: center;
@@ -498,6 +515,9 @@
   max-width: 410px;
   padding-bottom: 28px;
   user-select: none;
+}
+.keyboard.is-manual {
+  grid-template: ". w . . . u ." "a s d . l n r" "space space space space . shup shdn" / minmax(0, 60px) minmax(0, 60px) minmax(0, 60px) minmax(0, 18px) minmax(0, 60px) minmax(0, 60px) minmax(0, 60px);
 }
 .key {
   display: flex;

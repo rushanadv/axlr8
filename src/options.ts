@@ -6,10 +6,11 @@ export interface Options {
   /** Camera shake, motion blur and the pause screen's camera move. Null follows the device's reduced-motion setting. */
   motion: boolean | null;
   quality: 'high' | 'low';
+  transmission: 'auto' | 'manual';
 }
 
 const KEY = 'axlr8.options';
-const DEFAULTS: Options = { volume: 0.8, units: 'kmh', motion: null, quality: 'high' };
+const DEFAULTS: Options = { volume: 0.8, units: 'kmh', motion: null, quality: 'high', transmission: 'auto' };
 
 export function loadOptions(): Options {
   try {
@@ -19,6 +20,7 @@ export function loadOptions(): Options {
       units: o.units === 'mph' ? 'mph' : 'kmh',
       motion: typeof o.motion === 'boolean' ? o.motion : null,
       quality: o.quality === 'low' ? 'low' : 'high',
+      transmission: o.transmission === 'manual' ? 'manual' : 'auto',
     };
   } catch {
     return { ...DEFAULTS };

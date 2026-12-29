@@ -239,6 +239,7 @@ async function boot(): Promise<void> {
   const racingLine = buildRacingLine(data.route);
   let car = CAR_SPECS.find((c) => c.id === (params.get('car') ?? readStored('axlr8.car'))) ?? CAR_SPECS[0];
   carPhysics.setSpec(car);
+  carPhysics.setManual(options.transmission === 'manual');
   const carModels = new Map<string, CarModelHandle>();
   // The race car is a model file, fetched only when somebody picks it
   const buildCar = async (id: typeof car.id): Promise<CarModelHandle> =>
@@ -339,11 +340,17 @@ async function boot(): Promise<void> {
   }
 
   function changeOptions(change: Partial<typeof options>): void {
-    Object.assign(options, change);
+    const next = { ...change };
+    const mode = flow?.getMode();
+    if (next.transmission !== undefined && (mode === 'countdown' || mode === 'racing' || mode === 'paused')) {
+      delete next.transmission;
+    }
+    Object.assign(options, next);
     saveOptions(options);
-    if (change.quality) applyQuality(change.quality);
-    if (change.motion !== undefined) applyMotion();
-    if (change.volume !== undefined) {
+    if (next.quality) applyQuality(next.quality);
+    if (next.motion !== undefined) applyMotion();
+    if (next.transmission !== undefined) carPhysics.setManual(!autoPilot && options.transmission === 'manual');
+    if (next.volume !== undefined) {
       sound.setVolume(options.volume);
       if (sound.isMuted() && options.volume > 0) hud?.setMuted(sound.toggleMute());
     }
@@ -608,6 +615,12 @@ async function boot(): Promise<void> {
         sound.unlock();
         void openGarage();
       },
+      onShiftUp: () => {
+        if (flow?.getMode() === 'racing') carPhysics.shiftUp();
+      },
+      onShiftDown: () => {
+        if (flow?.getMode() === 'racing') carPhysics.shiftDown();
+      },
       onReplayIntro: () => {
         sound?.unlock();
         flow?.replayIntro();
@@ -725,6 +738,16 @@ async function boot(): Promise<void> {
       if (code === 'KeyM' && sound) {
         hud?.setMuted(sound.toggleMute());
         return;
+      }
+      if (!menuOpen && options.transmission === 'manual' && (m === 'racing' || m === 'countdown')) {
+        if (code === 'KeyO') {
+          if (m === 'racing') carPhysics.shiftUp();
+          return;
+        }
+        if (code === 'KeyK') {
+          if (m === 'racing') carPhysics.shiftDown();
+          return;
+        }
       }
       if (code === 'KeyP') {
         if (!music.toggle() && menuOpen) {
@@ -960,6 +983,7 @@ async function boot(): Promise<void> {
     getCitySummary: () => data.stats,
     setAutoPilot: (enabled) => {
       autoPilot = enabled;
+      carPhysics.setManual(!enabled && options.transmission === 'manual');
     },
     replayIntro: () => flow?.replayIntro(),
     skipIntro: () => flow?.skipIntro(),

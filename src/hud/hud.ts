@@ -30,6 +30,8 @@ export interface HudCallbacks {
   onReplayIntro: () => void;
   onSkipIntro: () => void;
   onGarage: () => void;
+  onShiftUp: () => void;
+  onShiftDown: () => void;
   onShare: () => Promise<'copied' | 'shared' | 'failed'>;
 }
 
@@ -118,7 +120,10 @@ export class HudController {
 
     this.minimap = new Minimap(cityData);
     this.climb = cityData.mountain ? new Climb(cityData) : null;
-    this.touch = new TouchControls();
+    this.touch = new TouchControls({
+      onShiftUp: () => this.callbacks.onShiftUp(),
+      onShiftDown: () => this.callbacks.onShiftDown(),
+    });
     if (this.touch.isTouchCapable()) {
       this.root.classList.add('hud-root-touch');
     }
@@ -508,7 +513,16 @@ export class HudController {
 
   setOptions(o: Options, motion: boolean): void {
     this.units = o.units;
+    const manual = o.transmission === 'manual';
     this.dial.setUnits(o.units);
+    this.dial.setManual(manual);
+    this.touch.setManual(manual);
+    this.hintsEl.innerHTML =
+      '<span><kbd>WASD</kbd>Drive</span>' +
+      '<span><kbd>SPACE</kbd>Drift</span>' +
+      (manual ? '<span><kbd>O</kbd><kbd>K</kbd>Shift</span>' : '') +
+      '<span><kbd>R</kbd>Reset</span>' +
+      '<span><kbd>T</kbd>Restart lap</span>';
     this.menu.setOptions(o, motion);
   }
 

@@ -27,7 +27,7 @@ export interface MenuFacts {
 type Action = 'close' | 'reset';
 
 /** The driving keys, laid out as they sit on the keyboard. Everything else has its key shown beside its option. */
-const DRIVING: ReadonlyArray<{ code: string; cap: string; does: string; at: string }> = [
+const DRIVING: ReadonlyArray<{ code: string; cap: string; does: string; at: string; manualOnly?: boolean }> = [
   { code: 'KeyW', cap: 'W', does: 'Go', at: 'w' },
   { code: 'KeyA', cap: 'A', does: 'Left', at: 'a' },
   { code: 'KeyS', cap: 'S', does: 'Brake', at: 's' },
@@ -37,6 +37,8 @@ const DRIVING: ReadonlyArray<{ code: string; cap: string; does: string; at: stri
   { code: 'ArrowDown', cap: '↓', does: 'Brake', at: 'n' },
   { code: 'ArrowRight', cap: '→', does: 'Right', at: 'r' },
   { code: 'Space', cap: 'Space', does: 'Handbrake, to slide the back', at: 'space' },
+  { code: 'KeyO', cap: 'O', does: 'Gear +', at: 'shup', manualOnly: true },
+  { code: 'KeyK', cap: 'K', does: 'Gear −', at: 'shdn', manualOnly: true },
 ];
 
 const TOUCH: ReadonlyArray<readonly [string, string]> = [
@@ -44,6 +46,7 @@ const TOUCH: ReadonlyArray<readonly [string, string]> = [
   ['GAS', 'Accelerate'],
   ['BRK', 'Brake, then reverse'],
   ['DRIFT', 'Handbrake, to slide the back'],
+  ['+ and −', 'Shift up or down (manual transmission)'],
   ['R', 'Reset car to the last checkpoint'],
   ['M', 'Car sound on or off'],
   ['ESC', 'Pause'],
@@ -97,6 +100,9 @@ export class PauseMenu {
   private readonly introBtn: HTMLButtonElement;
   private readonly cars = new Map<string, HTMLButtonElement>();
   private readonly choices = new Map<string, HTMLButtonElement>();
+  private readonly transmissionOption: HTMLElement;
+  private readonly keyboardEl: HTMLElement;
+  private readonly manualKeys: HTMLElement[] = [];
   private readonly volume = el('input');
   private readonly volumeText = el('output');
   private readonly soundBtn: HTMLButtonElement;
@@ -172,8 +178,13 @@ export class PauseMenu {
     this.motionBtn = this.switchButton((on) => callbacks.onOptions({ motion: on }));
     this.hudBtn = this.switchButton(() => callbacks.onToggleHud());
     this.fullBtn = this.switchButton(() => void this.toggleFullscreen());
+    this.transmissionOption = this.option(
+      'Transmission',
+      this.segment('transmission', [['auto', 'Auto'], ['manual', 'Manual']], (v) => callbacks.onOptions({ transmission: v as Options['transmission'] })),
+    );
     options.append(
       this.option('Car', carRow),
+      this.transmissionOption,
       this.option('Car sound', vol, 'M'),
       this.option('Graphics', this.segment('quality', [['high', 'High'], ['low', 'Low']], (v) => callbacks.onOptions({ quality: v as Options['quality'] })), 'Q'),
       this.option('Speed', this.segment('units', [['kmh', 'km/h'], ['mph', 'mph']], (v) => callbacks.onOptions({ units: v as Options['units'] }))),
@@ -188,7 +199,8 @@ export class PauseMenu {
 
     const side = el('div', 'menu-side');
     side.append(music, options);
-    root.append(board, this.buildKeyboard(), this.buildTouch(), side);
+    this.keyboardEl = this.buildKeyboard();
+    root.append(board, this.keyboardEl, this.buildTouch(), side);
 
     window.addEventListener('keydown', (e) => this.light(e.code, true));
     window.addEventListener('keyup', (e) => this.light(e.code, false));
@@ -271,6 +283,10 @@ export class PauseMenu {
       const key = el('div', 'key');
       key.style.gridArea = k.at;
       key.append(el('b', '', k.cap), el('span', '', k.does));
+      if (k.manualOnly) {
+        key.hidden = true;
+        this.manualKeys.push(key);
+      }
       this.keys.set(k.code, key);
       board.append(key);
     }
@@ -311,6 +327,12 @@ export class PauseMenu {
     this.closeBtn.querySelector('span')!.textContent = lap ? 'Resume' : 'Done';
     for (const b of this.lapOnly) b.hidden = !lap;
     this.introBtn.hidden = lap !== null; // it would throw the lap away
+    const locked = lap !== null;
+    this.transmissionOption.classList.toggle('is-locked', locked);
+    this.transmissionOption.title = locked ? 'Finish or quit the lap to change transmission' : '';
+    for (const [id, b] of this.choices) {
+      if (id.startsWith('transmission-')) b.disabled = locked;
+    }
     this.you.style.display = lap ? '' : 'none';
     if (lap) this.you.setAttribute('transform', `translate(${lap.x} ${lap.z}) rotate(${(-lap.yaw * 180) / Math.PI})`);
     const best = bestMs === null ? '' : `Best lap ${formatLapTime(bestMs)}`;
@@ -347,9 +369,12 @@ export class PauseMenu {
 
   setOptions(o: Options, motion: boolean): void {
     this.showVolume(o.volume);
-    for (const [name, value] of [['quality', o.quality], ['units', o.units]] as const) {
+    for (const [name, value] of [['quality', o.quality], ['units', o.units], ['transmission', o.transmission]] as const) {
       for (const [id, b] of this.choices) if (id.startsWith(`${name}-`)) b.setAttribute('aria-pressed', String(id === `${name}-${value}`));
     }
+    const manual = o.transmission === 'manual';
+    this.keyboardEl.classList.toggle('is-manual', manual);
+    for (const k of this.manualKeys) k.hidden = !manual;
     this.setSwitch(this.motionBtn, motion);
   }
 
