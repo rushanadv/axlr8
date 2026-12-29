@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { CarState } from '../types';
 import { LAYER_NEAR_CASTER, castsShadow, patchDaylight } from '../world/atmosphere';
-import { GT_SHAPE, WEDGE_SHAPE, bodyPanels, hoopWing, type Axle } from './bodySurface';
+import { GT_SHAPE, RALLY_SHAPE, STRADA_SHAPE, WEDGE_SHAPE, bodyPanels, hoopWing, type Axle, type BodyShape } from './bodySurface';
 import { createGloss } from './carPaint';
 
 export interface CarModelHandle {
@@ -165,13 +165,24 @@ interface WheelSpec {
 /** The most the body leans in a turn (radians). */
 const LEAN = 0.034;
 
+export type ProceduralCarId = 'wedge' | 'gt' | 'strada' | 'rally';
+
+const SHAPES: Record<ProceduralCarId, BodyShape> = {
+  wedge: WEDGE_SHAPE,
+  gt: GT_SHAPE,
+  strada: STRADA_SHAPE,
+  rally: RALLY_SHAPE,
+};
+
 /**
- * Two original designs with no real make, badge or logo: an 1980s-style wedge and a rounded fastback GT.
+ * Original procedural designs with no real make, badge or logo.
  * Nose at -Z, tail at +Z. Static parts are merged by material to keep draw calls low.
  */
-export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'): CarModelHandle {
+export function createCarModel(renderer: THREE.WebGLRenderer, id: ProceduralCarId): CarModelHandle {
   const isGt = id === 'gt';
-  const shape = isGt ? GT_SHAPE : WEDGE_SHAPE;
+  const isStrada = id === 'strada';
+  const isRally = id === 'rally';
+  const shape = SHAPES[id];
   const { buildHull, buildTailBlade, tailZ, buildCabinPatch, buildArchLip, buildWheelWell, buildSplitter } = bodyPanels(shape);
   const FRONT_AXLE = shape.front;
   const REAR_AXLE = shape.rear;
@@ -218,9 +229,9 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
   // --- Shared PBR / Emissive Materials ---
   const bodyPaint = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: isGt ? 0xa81610 : 0x15181d,
-      metalness: isGt ? 0.25 : 0.55,
-      roughness: 0.34,
+      color: isGt ? 0xa81610 : isStrada ? 0x11367a : isRally ? 0xdce2e8 : 0x15181d,
+      metalness: isGt ? 0.25 : isStrada ? 0.62 : isRally ? 0.08 : 0.55,
+      roughness: isRally ? 0.28 : 0.34,
       clearcoat: 1.0,
       clearcoatRoughness: 0.02,
     })
@@ -236,9 +247,9 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
 
   const roofPaint = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: isGt ? 0xa81610 : 0xf0980c,
-      metalness: 0.1,
-      roughness: 0.38,
+      color: isGt ? 0xa81610 : isStrada ? 0x0f1218 : isRally ? 0xdce2e8 : 0xf0980c,
+      metalness: isStrada ? 0.4 : 0.1,
+      roughness: 0.34,
       clearcoat: 1.0,
       clearcoatRoughness: 0.03,
     })
@@ -377,6 +388,62 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
     // Black lower body, and an amber coachline along the shoulder
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), CUT(op.y - 0.262) * step(-2.0, op.z));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.24, 0.012), CUT(abs(op.y - 0.600 - op.z * 0.022) - 0.006) * step(op.z > 2.05 ? 0.842 : 0.86, ax) * step(-1.9, op.z));`;
+  const stradaDetail = /* glsl */ `
+    if (op.z < -1.65) {
+      // Swept vertical-slash LED headlights and aggressive front air dam
+      vec2 hl = vec2(ax - 0.64 - (op.y - 0.50) * 0.42, op.y - 0.50);
+      float housing = BOX(hl, vec2(0.0), vec2(0.075, 0.095), 0.02);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008), CUT(housing));
+      totalEmissiveRadiance += vec3(3.4, 3.5, 3.8) * CUT(BOX(hl, vec2(0.015, 0.0), vec2(0.014, 0.078), 0.006));
+      totalEmissiveRadiance += vec3(2.8, 2.9, 3.2) * CUT(BOX(hl, vec2(-0.028, -0.025), vec2(0.016, 0.042), 0.006));
+      float dam = min(BOX(vec2(ax, op.y), vec2(0.0, 0.235), vec2(0.36, 0.065), 0.018), BOX(vec2(ax, op.y), vec2(0.58, 0.255), vec2(0.18, 0.075), 0.02));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.005), CUT(dam));
+    }
+    if (op.z > 1.85) {
+      // Full-width smoked tail fascia with razor-thin LED blade + mesh engine vents
+      float fascia = BOX(vec2(ax, op.y), vec2(0.0, 0.665), vec2(0.84, 0.085), 0.014);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006), CUT(fascia) * step(2.02, op.z));
+      totalEmissiveRadiance += vec3(1.0, 0.025, 0.03) * uTail * CUT(abs(op.y - 0.685) - 0.0075) * step(ax, 0.80) * step(2.02, op.z);
+      totalEmissiveRadiance += vec3(1.0, 0.025, 0.03) * uTail * CUT(BOX(vec2(ax, op.y), vec2(0.68, 0.645), vec2(0.10, 0.012), 0.004)) * step(2.02, op.z);
+      totalEmissiveRadiance += vec3(2.0) * uReverse * CUT(BOX(vec2(ax, op.y), vec2(0.32, 0.635), vec2(0.055, 0.007), 0.003)) * step(2.02, op.z);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008), CUT(op.y - 0.365) * step(2.0, op.z));
+    }
+    if (ax > 0.72 && op.z > 0.30 && op.z < 0.92) {
+      float scoop = BOX(vec2(op.z - (op.y - 0.54) * 0.5, op.y), vec2(0.64, 0.54), vec2(0.05, 0.11), 0.022);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.005), CUT(scoop));
+    }
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), CUT(op.y - 0.21) * step(-2.1, op.z));`;
+  const rallyDetail = /* glsl */ `
+    // Motorsport twin stripes along the bonnet, roof and flanks
+    float cStripe = CUT(abs(ax - 0.10) - 0.032) * step(0.62, op.y);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.14, 0.56), cStripe);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.05, 0.06), CUT(abs(ax - 0.155) - 0.016) * step(0.62, op.y));
+    float sideStripe = step(0.84, ax) * step(-1.85, op.z) * step(op.z, 1.95);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.14, 0.56), CUT(abs(op.y - 0.44) - 0.024) * sideStripe);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.05, 0.06), CUT(abs(op.y - 0.482) - 0.012) * sideStripe);
+    if (op.z < -1.78) {
+      // Dark rally grille with quad round headlamps and amber fogs
+      float grille = BOX(vec2(ax, op.y), vec2(0.0, 0.53), vec2(0.78, 0.082), 0.014);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008), CUT(grille));
+      float outerLamp = length(vec2(ax - 0.63, op.y - 0.53)) - 0.068;
+      float innerLamp = length(vec2(ax - 0.45, op.y - 0.53)) - 0.058;
+      totalEmissiveRadiance += vec3(3.2, 3.15, 2.9) * max(CUT(outerLamp), CUT(innerLamp));
+      float fog = length(vec2(ax - 0.54, op.y - 0.34)) - 0.048;
+      totalEmissiveRadiance += vec3(2.4, 1.35, 0.08) * CUT(fog);
+      float lowerIntake = BOX(vec2(ax, op.y), vec2(0.0, 0.31), vec2(0.38, 0.068), 0.014);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006), CUT(lowerIntake));
+    }
+    if (op.z > 1.95) {
+      // Classic boxy rally rear cluster
+      float cluster = BOX(vec2(ax, op.y), vec2(0.60, 0.72), vec2(0.21, 0.062), 0.01);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.04, 0.005, 0.005), CUT(cluster));
+      totalEmissiveRadiance += vec3(1.0, 0.03, 0.03) * uTail * CUT(BOX(vec2(ax, op.y), vec2(0.62, 0.735), vec2(0.16, 0.028), 0.006));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.25, 0.02), CUT(BOX(vec2(ax, op.y), vec2(0.74, 0.685), vec2(0.05, 0.018), 0.004)));
+      totalEmissiveRadiance += vec3(2.0) * uReverse * CUT(BOX(vec2(ax, op.y), vec2(0.47, 0.685), vec2(0.05, 0.018), 0.004));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), CUT(op.y - 0.36));
+    }
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.015), CUT(op.y - 0.24) * step(-2.0, op.z));`;
+  const detailShader = isGt ? gtDetail : isStrada ? stradaDetail : isRally ? rallyDetail : wedgeDetail;
   const arch = (a: Axle) =>
     `if (length(vObjPos.zy - vec2(${a.z.toFixed(3)}, ${a.y.toFixed(3)})) < ${a.arch.toFixed(3)} && abs(vObjPos.x) > 0.52 && vObjPos.y < 0.80) discard;`;
   glossy(
@@ -398,7 +465,7 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
     float px = max(fwidth(op.y) + fwidth(ax), 0.002) * 0.7;
     #define CUT(d) (1.0 - smoothstep(-px, px, d))
     #define BOX(p, c, h, r) (length(max(abs((p) - (c)) - (h) + (r), 0.0)) - (r))
-    ${isGt ? gtDetail : wedgeDetail}`,
+    ${detailShader}`,
   );
   const pillarPaint = trackMat(bodyPaint.clone());
   pillarPaint.userData = {}; // or it counts as patched already
@@ -424,8 +491,8 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
   {
     const put = (geo: THREE.BufferGeometry, m: THREE.Matrix4, color: [number, number, number]) => cabinParts.push({ geo, matrix: m, color });
     const trim: [number, number, number] = [0.012, 0.012, 0.013];
-    const hide: [number, number, number] = isGt ? [0.2, 0.11, 0.055] : [0.03, 0.03, 0.032];
-    const top = isGt ? 0.03 : -0.045;
+    const hide: [number, number, number] = isGt ? [0.2, 0.11, 0.055] : isStrada ? [0.16, 0.03, 0.035] : [0.03, 0.03, 0.032];
+    const top = isGt ? 0.03 : isRally ? 0.11 : isStrada ? -0.04 : -0.045;
     put(new THREE.BoxGeometry(1.28, 0.1, 0.42), makeTransform(0, 0.83 + top, -0.5, -0.12), trim);
     put(new THREE.CapsuleGeometry(0.06, 0.2, 4, 10), makeTransform(0.34, 0.885 + top, -0.44, 0, 0, Math.PI / 2), trim);
     put(new THREE.TorusGeometry(0.165, 0.014, 8, 28), makeTransform(0.34, 0.865 + top, -0.2, -0.38), [0.02, 0.02, 0.02]);
@@ -478,6 +545,52 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
     // Rising diffuser between two bumper corners, with five strakes
     add(carbonParts, box(1.18, 0.02, 0.62), makeTransform(0, 0.235, 1.93, -0.24));
     for (const fx of [-0.56, -0.36, 0, 0.36, 0.56]) add(carbonParts, box(0.014, 0.07, 0.46), makeTransform(fx, 0.25, 1.97, -0.2));
+  } else if (isStrada) {
+    // --- Strada V12: teardrop glass canopy, flying buttresses, engine deck vents and aero diffuser ---
+    bodyPivot.add(new THREE.Mesh(trackGeo(buildCabinPatch(-1.06, 1.9, 0, 1, 0)), darkGlass));
+    bodyPivot.add(new THREE.Mesh(trackGeo(buildCabinPatch(-0.18, 0.78, 0.44, 1, 0.01)), roofPaint));
+    for (const side of [-1, 1]) {
+      pillarParts.push({ geo: buildCabinPatch(-1.04, -0.16, 0.44, 0.54, 0.009, side) }); // A pillar
+      pillarParts.push({ geo: buildCabinPatch(0.76, 1.88, 0.36, 0.6, 0.012, side) }); // flying buttress
+      carbonParts.push({ geo: buildCabinPatch(0.42, 0.5, 0, 0.46, 0.008, side) }); // B pillar
+      carbonParts.push({ geo: buildCabinPatch(-1.0, 0.85, 0.235, 0.26, 0.012, side) }); // window seal
+      paintParts.push({ geo: new THREE.BoxGeometry(0.24, 0.026, 0.05), matrix: makeTransform(side * 0.79, 0.79, -0.6, 0, 0, side * 0.14) });
+      paintParts.push({ geo: new THREE.SphereGeometry(1, 18, 12), matrix: makeTransform(side * 0.91, 0.83, -0.61, 0, side * -0.22).multiply(new THREE.Matrix4().makeScale(0.09, 0.045, 0.055)) });
+      carbonParts.push({ geo: new THREE.BoxGeometry(0.14, 0.07, 1.86), matrix: makeTransform(side * 0.855, 0.155, -0.02) });
+    }
+    carbonParts.push({ geo: buildSplitter(0.055, 0.145) });
+    // Rear engine-bay slats under the buttresses
+    for (let i = 0; i < 7; i++) {
+      carbonParts.push({ geo: new THREE.BoxGeometry(0.68 - i * 0.02, 0.012, 0.06), matrix: makeTransform(0, 1.03 - i * 0.028, 1.05 + i * 0.11, 0.24) });
+    }
+    // Deep carbon diffuser with 6 vertical strakes
+    carbonParts.push({ geo: new THREE.BoxGeometry(1.44, 0.018, 0.64), matrix: makeTransform(0, 0.22, 1.98, -0.22) });
+    for (const fx of [-0.62, -0.4, -0.2, 0.2, 0.4, 0.62]) {
+      carbonParts.push({ geo: new THREE.BoxGeometry(0.014, 0.085, 0.5), matrix: makeTransform(fx, 0.23, 2.02, -0.2) });
+    }
+  } else if (isRally) {
+    // --- Corsa RS: tall rally greenhouse, wide mud-skirt sills, roof scoop and boxy twin-strut rear wing ---
+    bodyPivot.add(new THREE.Mesh(trackGeo(buildCabinPatch(-0.88, 1.84, 0, 1, 0)), darkGlass));
+    bodyPivot.add(new THREE.Mesh(trackGeo(buildCabinPatch(-0.1, 0.92, 0.42, 1, 0.01)), roofPaint));
+    for (const side of [-1, 1]) {
+      pillarParts.push({ geo: buildCabinPatch(-0.87, -0.08, 0.42, 0.55, 0.01, side) }); // A pillar
+      pillarParts.push({ geo: buildCabinPatch(0.9, 1.84, 0.18, 0.58, 0.01, side) }); // C pillar
+      carbonParts.push({ geo: buildCabinPatch(0.36, 0.46, 0, 0.44, 0.009, side) }); // B pillar
+      carbonParts.push({ geo: buildCabinPatch(-0.85, 1.08, 0.23, 0.26, 0.012, side) }); // window seal
+      paintParts.push({ geo: new THREE.BoxGeometry(0.16, 0.085, 0.1), matrix: makeTransform(side * 0.87, 0.94, -0.46, 0, side * -0.1) });
+      carbonParts.push({ geo: new THREE.BoxGeometry(0.13, 0.09, 1.72), matrix: makeTransform(side * 0.86, 0.19, -0.03) });
+    }
+    carbonParts.push({ geo: buildSplitter(0.045, 0.185) });
+    // Roof air scoop
+    paintParts.push({ geo: new THREE.BoxGeometry(0.3, 0.065, 0.34), matrix: makeTransform(0, 1.335, 0.06, -0.08) });
+    boreParts.push({ geo: new THREE.BoxGeometry(0.24, 0.042, 0.04), matrix: makeTransform(0, 1.34, -0.105) });
+    // Boxy rally rear wing with endplates and twin struts
+    paintParts.push({ geo: new THREE.BoxGeometry(1.56, 0.045, 0.28), matrix: makeTransform(0, 1.18, 1.94, 0.08) });
+    for (const side of [-1, 1]) {
+      paintParts.push({ geo: new THREE.BoxGeometry(0.028, 0.25, 0.32), matrix: makeTransform(side * 0.78, 1.07, 1.95) });
+      carbonParts.push({ geo: new THREE.BoxGeometry(0.036, 0.26, 0.14), matrix: makeTransform(side * 0.42, 1.04, 1.93) });
+    }
+    carbonParts.push({ geo: new THREE.BoxGeometry(1.36, 0.02, 0.45), matrix: makeTransform(0, 0.24, 1.9, -0.16) });
   } else {
     // Deep side skirts, intake recesses & 80s side strakes
     const skirtGeo = new THREE.BoxGeometry(0.14, 0.09, 1.76);
@@ -548,25 +661,27 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
     strake.dispose();
   }
 
-  // Rear license plate 
-  const plateTex = trackTex(createLicensePlateTexture(isGt ? 'AXL 6 GT' : 'AXL 88 R'));
+  // Rear license plate
+  const plateText = isGt ? 'AXL 6 GT' : isStrada ? 'AXL 12 V' : isRally ? 'AXL 4 RS' : 'AXL 88 R';
+  const plateTex = trackTex(createLicensePlateTexture(plateText));
   const plateMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: plateTex,
       roughness: 0.35,
     })
   );
-  const plateMesh = new THREE.Mesh(trackGeo(isGt ? new THREE.PlaneGeometry(0.58, 0.145) : new THREE.PlaneGeometry(0.5, 0.112)), plateMat);
-  plateMesh.position.set(0, isGt ? 0.53 : 0.49, isGt ? 2.256 : tailZ(0) + 0.029);
+  const plateMesh = new THREE.Mesh(trackGeo(isGt || isStrada ? new THREE.PlaneGeometry(0.58, 0.145) : new THREE.PlaneGeometry(0.5, 0.112)), plateMat);
+  plateMesh.position.set(0, isGt ? 0.53 : isStrada ? 0.48 : isRally ? 0.56 : 0.49, isGt ? 2.256 : isStrada ? 2.304 : isRally ? 2.145 : tailZ(0) + 0.029);
   bodyPivot.add(plateMesh);
 
   const outerPipeGeo = new THREE.CylinderGeometry(0.064, 0.064, 0.24, 16, 1, true);
   outerPipeGeo.rotateX(Math.PI / 2);
   const lipRingGeo = new THREE.TorusGeometry(0.058, 0.011, 10, 18);
   const boreGeo = new THREE.CircleGeometry(0.052, 16);
-  const pipeY = isGt ? 0.335 : 0.31;
-  const pipeZ = isGt ? 2.17 : 2.15;
-  for (const ex of isGt ? [-0.11, 0.11] : [-0.57, -0.43, 0.43, 0.57]) {
+  const pipeY = isGt ? 0.335 : isStrada ? 0.31 : isRally ? 0.295 : 0.31;
+  const pipeZ = isGt ? 2.17 : isStrada ? 2.21 : isRally ? 2.04 : 2.15;
+  const pipeXs = isGt ? [-0.11, 0.11] : isStrada ? [-0.21, -0.07, 0.07, 0.21] : isRally ? [-0.46, 0.46] : [-0.57, -0.43, 0.43, 0.57];
+  for (const ex of pipeXs) {
     metalParts.push({ geo: outerPipeGeo, matrix: makeTransform(ex, pipeY, pipeZ), color: C_TITANIUM });
     metalParts.push({ geo: lipRingGeo, matrix: makeTransform(ex, pipeY, pipeZ + 0.115), color: C_EXHAUST_LIP });
     boreParts.push({ geo: boreGeo, matrix: makeTransform(ex, pipeY, pipeZ + 0.07) });
@@ -627,10 +742,15 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
     g.computeVertexNormals();
     return g;
   };
-  if (isGt) {
+  if (isGt || isStrada) {
     for (let s = 0; s < 5; s++) {
       const a = (s / 5) * Math.PI * 2;
-      for (const d of [-1, 1]) rimParts.push({ geo: spoke(a + d * 0.1, a + d * 0.21, 0.04, 0.036, 0.16) });
+      for (const d of [-1, 1]) rimParts.push({ geo: spoke(a + d * 0.1, a + d * 0.21, 0.04, 0.036, isStrada ? 0.18 : 0.16) });
+    }
+  } else if (isRally) {
+    for (let s = 0; s < 12; s++) {
+      const a = (s / 12) * Math.PI * 2;
+      rimParts.push({ geo: spoke(a, a, 0.034, 0.034, 0.09) });
     }
   } else {
     for (let s = 0; s < 15; s++) {
@@ -660,7 +780,11 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
 
   const tyreMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x141516, roughness: 0.88 }));
   const rimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: isGt ? 0x9b9ea2 : 0xb9bcc0, metalness: 0.9, roughness: 0.28 })
+    new THREE.MeshStandardMaterial({
+      color: isGt ? 0x9b9ea2 : isStrada ? 0xc5c9cf : isRally ? 0xd8dce0 : 0xb9bcc0,
+      metalness: isRally ? 0.35 : 0.9,
+      roughness: isRally ? 0.36 : 0.28,
+    })
   );
   const rotorMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -672,7 +796,7 @@ export function createCarModel(renderer: THREE.WebGLRenderer, id: 'wedge' | 'gt'
       toneMapped: false,
     })
   );
-  const caliperMat = trackMat(new THREE.MeshStandardMaterial({ color: isGt ? 0xe0a81c : 0xd9381e, metalness: 0.45, roughness: 0.38 }));
+  const caliperMat = trackMat(new THREE.MeshStandardMaterial({ color: isGt || isStrada ? 0xe0a81c : 0xd9381e, metalness: 0.45, roughness: 0.38 }));
 
   const tyresMesh = new THREE.InstancedMesh(unitTyreGeo, tyreMat, 4);
   const rimsMesh = new THREE.InstancedMesh(unitRimGeo, rimMat, 4);

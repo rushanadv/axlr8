@@ -1,4 +1,4 @@
-export type AirCar = 'wedge' | 'gt' | 'apex';
+export type AirCar = 'wedge' | 'gt' | 'apex' | 'strada' | 'rally';
 
 /** Layout of public/garage/air-*.bin, written by scripts/airflow.ts: four bytes a cell, x fastest, then y, then z. */
 export const AIR = {
