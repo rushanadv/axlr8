@@ -47,9 +47,22 @@ export function createGloss(renderer: THREE.WebGLRenderer, group: THREE.Group) {
         )
         .replace('#include <color_fragment>', `#include <color_fragment>\n${colorGlsl}`)
         .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          // Metal flakes under the lacquer, each lying at its own angle. They blur into the paint further off
+          vec3 flake = floor(vObjPos * 1100.0);
+          flake = fract(sin(vec3(dot(flake, vec3(12.99, 78.23, 37.72)), dot(flake, vec3(39.35, 11.14, 83.16)), dot(flake, vec3(73.16, 52.24, 9.15)))) * 43758.55) - 0.5;
+          normal = normalize(normal + flake * 0.13 * metalness * (1.0 - smoothstep(0.0006, 0.0030, length(fwidth(vObjPos)))));`,
+        )
+        .replace(
           '#include <lights_fragment_maps>',
           `#include <lights_fragment_maps>
-          vec3 probeDir = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
+          #ifdef USE_CLEARCOAT
+            vec3 lacquer = geometryClearcoatNormal;
+          #else
+            vec3 lacquer = geometryNormal;
+          #endif
+          vec3 probeDir = inverseTransformDirection(reflect(-geometryViewDir, lacquer), viewMatrix);
           clearcoatRadiance = mix(clearcoatRadiance, min(textureLod(uProbe, probeDir, clamp(log2(length(fwidth(probeDir)) * 200.0), 0.0, 5.0)).rgb, vec3(12.0)), uProbeOn);
           radiance = mix(radiance, min(textureLod(uProbe, probeDir, 3.5).rgb, vec3(6.0)), uProbeOn);`,
         );

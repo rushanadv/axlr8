@@ -28,6 +28,8 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       vec4 cloud = cloudLayer(d);
       float disc = smoothstep(0.99985, 0.99994, dot(d, uSunDir)) * uSunDisc;
       col = mix(skyRadiance(d) + uSunColor * 9.0 * disc, cloud.rgb, cloud.a);
+      // The mist over the lake reaches a little way up the sky
+      col = mix(col, mistColor(d), min(1.0, uMist.x * 220.0) * exp(-d.y * 26.0) * 0.85);
     }
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>

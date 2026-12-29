@@ -11,7 +11,7 @@ export interface PlanarReflectionOptions {
 
 /**
  * Single half-resolution planar reflection pass shared across both the wet road
- * (y = 0) and Marina Bay water (y = -2.2 via equivalent ray-plane projection).
+ * (y = 0) and lake water (y = -2.2 via equivalent ray-plane projection).
  *
  * Uses a right-handed mirrored PerspectiveCamera plus an explicit hiddenObjects
  * list (roads, water, etc.) instead of oblique clipping planes so custom
