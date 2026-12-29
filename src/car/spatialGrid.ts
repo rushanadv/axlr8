@@ -1,3 +1,4 @@
+import { GATE_PART } from '../game/lot';
 import type { CityBarrier, CityBuilding, CityPolygon, CityRoad, FlatRing, RoutePoint } from '../types';
 
 export interface CollisionResult {
@@ -23,7 +24,12 @@ export interface RaycastOptions {
   includeBarriers?: boolean;
   /** Minimum building height required to block camera rays (default: 3.5 m). */
   minBuildingHeight?: number;
+  /** Height the ray runs at: walls on another level are ignored. */
+  y?: number;
 }
+
+/** Walls this much above or below belong to another road (m). */
+const LEVEL = 9;
 
 const CELL_SIZE = 24;
 const CELL_OFFSET = 4096;
@@ -187,7 +193,11 @@ export class SpatialGrid {
   private readonly segNx: number[] = [];
   private readonly segNz: number[] = [];
   private readonly segIsBarrier: Uint8Array;
+  private readonly segPart: Uint8Array;
+  private readonly gone = new Uint8Array(16);
   private readonly segHeight: Float32Array;
+  /** Height of the ground at its foot, or NaN where only one level exists. */
+  private readonly segY: Float32Array;
   private readonly stamp: Int32Array;
   private currentStamp = 0;
   private segCount = 0;
@@ -210,7 +220,9 @@ export class SpatialGrid {
 
     const cap = Math.max(1, est);
     this.segIsBarrier = new Uint8Array(cap);
+    this.segPart = new Uint8Array(cap);
     this.segHeight = new Float32Array(cap);
+    this.segY = new Float32Array(cap);
     this.stamp = new Int32Array(cap);
 
     // Insert collidable building outer footprints
@@ -223,7 +235,8 @@ export class SpatialGrid {
       const h = b.height - b.minHeight;
       for (let j = 0; j < n; j += 2) {
         const k = (j + 2) % n;
-        this.addSegment(ring[j], ring[j + 1], ring[k], ring[k + 1], false, h);
+        this.addSegment(ring[j], ring[j + 1], ring[k], ring[k + 1], false, h, b.groundY);
+        if (b.part) this.segPart[this.segCount - 1] = b.part;
       }
     }
 
@@ -236,9 +249,15 @@ export class SpatialGrid {
       const limit = bar.closed ? n : n - 2;
       for (let j = 0; j < limit; j += 2) {
         const k = (j + 2) % n;
-        this.addSegment(pts[j], pts[j + 1], pts[k], pts[k + 1], true, 1.2);
+        this.addSegment(pts[j], pts[j + 1], pts[k], pts[k + 1], true, 1.2, bar.y?.[j / 2]);
+        if (bar.gate?.[j / 2]) this.segPart[this.segCount - 1] = GATE_PART;
       }
     }
+  }
+
+  /** Puts a part of the map in place, or takes it away. */
+  public setPart(part: number, there: boolean): void {
+    this.gone[part] = there ? 0 : 1;
   }
 
   public getSegmentCount(): number {
@@ -249,7 +268,7 @@ export class SpatialGrid {
     return ((cx + CELL_OFFSET) & CELL_MASK) | (((cz + CELL_OFFSET) & CELL_MASK) << 13);
   }
 
-  private addSegment(x0: number, z0: number, x1: number, z1: number, isBarrier: boolean, height: number): void {
+  private addSegment(x0: number, z0: number, x1: number, z1: number, isBarrier: boolean, height: number, y = NaN): void {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const len = Math.hypot(dx, dz);
@@ -264,6 +283,7 @@ export class SpatialGrid {
     this.segNz.push(dx / len);
     this.segIsBarrier[id] = isBarrier ? 1 : 0;
     this.segHeight[id] = height;
+    this.segY[id] = y;
 
     const inv = 1 / this.cellSize;
     const minCx = Math.floor(Math.min(x0, x1) * inv);
@@ -288,7 +308,7 @@ export class SpatialGrid {
    * Resolves overlap between a circle (x, z, radius) and nearby walls/barriers.
    * Performs up to 3 relaxation passes so multi-wall corners resolve cleanly without sticking.
    */
-  public resolveCircleCollision(x: number, z: number, radius: number): CollisionResult {
+  public resolveCircleCollision(x: number, z: number, radius: number, y = NaN): CollisionResult {
     let curX = x;
     let curZ = z;
     let hit = false;
@@ -316,6 +336,7 @@ export class SpatialGrid {
             const id = bucket[b];
             if (this.stamp[id] === stampVal) continue;
             this.stamp[id] = stampVal;
+            if (Math.abs(this.segY[id] - y) > LEVEL || this.gone[this.segPart[id]]) continue;
 
             const x0 = this.segX0[id];
             const z0 = this.segZ0[id];
@@ -398,6 +419,7 @@ export class SpatialGrid {
   public raycastWalls(x0: number, z0: number, x1: number, z1: number, options?: RaycastOptions): RaycastHit | null {
     const includeBarriers = options?.includeBarriers ?? false;
     const minHeight = options?.minBuildingHeight ?? 3.5;
+    const y = options?.y ?? NaN;
 
     const rdx = x1 - x0;
     const rdz = z1 - z0;
@@ -434,6 +456,7 @@ export class SpatialGrid {
           const id = bucket[b];
           if (this.stamp[id] === stampVal) continue;
           this.stamp[id] = stampVal;
+          if (Math.abs(this.segY[id] - y) > LEVEL) continue;
 
           if (!includeBarriers && this.segIsBarrier[id] === 1) continue;
           if (this.segIsBarrier[id] === 0 && this.segHeight[id] < minHeight) continue;

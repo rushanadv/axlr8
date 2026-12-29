@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { COVER_GLSL, DAYLIGHT_GLSL, patchDaylight, sunUniforms } from '../world/atmosphere';
 import type { CityData, CityRoad, RoutePoint } from '../types';
 import type { PlanarReflection } from './planarReflection';
+import { ASPHALT_TILE, drawAsphalt } from './asphalt';
 import { CIRCUIT_DETAIL, smoothCircuit } from '../game/circuit';
 import { buildRacingLine } from '../game/racingLine';
 
@@ -38,9 +39,9 @@ const ROAD_FRAG = /* glsl */ `
   ${DAYLIGHT_GLSL}
   ${COVER_GLSL}
   uniform float uRouteLength;
-  uniform float uCountry;   // 1 on mountain roads, which are marked and patched differently
   uniform vec3 uCarPos;
   uniform float uCarYaw;
+  uniform sampler2D uStone;
 
   varying vec3 vWorldPos;
   varying vec2 vRoadUv;
@@ -80,18 +81,31 @@ const ROAD_FRAG = /* glsl */ `
     vec4 big = texture2D(uNoise, wp * 0.0093);
     vec4 mid = texture2D(uNoise, wp * 0.083);
     vec4 fine = texture2D(uNoise, wp * 0.71);
-    vec4 grit = texture2D(uNoise, wp * 0.29);
+    // Crushed stone in tar. A second, turned layer takes over in patches, so that the pattern never shows
+    vec4 laid1 = texture2D(uStone, wp / ${ASPHALT_TILE.toFixed(1)});
+    vec4 stone = laid1;
+    vec2 turned = vec2(wp.x * 0.829 - wp.y * 0.559, wp.x * 0.559 + wp.y * 0.829) / ${(ASPHALT_TILE * 1.13).toFixed(3)} + 0.37;
+    vec2 tdx = dFdx(turned);
+    vec2 tdy = dFdy(turned);
+    float over = smoothstep(0.44, 0.56, mid.a) * (1.0 - smoothstep(28.0, 36.0, dist));
+    if (over > 0.0) {
+      vec4 laid2 = textureGrad(uStone, turned, tdx, tdy);
+      laid2.xy = vec2(0.829 * (laid2.x - 0.5) + 0.559 * (laid2.y - 0.5), -0.559 * (laid2.x - 0.5) + 0.829 * (laid2.y - 0.5)) + 0.5;
+      stone = mix(laid1, laid2, over);
+    }
     vec4 along = texture2D(uNoise, vec2(x * 0.11, s * 0.0035));   // stretched the way traffic runs
 
     // Asphalt: pale stones in dark binder, laid in lane-wide strips by the paver
-    float lane = uCountry > 0.5 ? (isRoute > 0.5 ? 3.4 : halfW) : vLine.z > 6.0 ? vLine.z / 3.0 : halfW; // three lanes each side of the middle
+    float lane = isRoute > 0.5 ? 3.4 : halfW;
     float strip = floor((x + halfW) / lane);
     vec3 albedo = mix(vec3(0.078, 0.078, 0.079), vec3(0.108, 0.105, 0.101), big.a * 0.65 + mid.b * 0.35);
     albedo *= 0.94 + 0.12 * hash12(vec2(strip, floor(s / 170.0)));
-    float stones = fine.r * 0.55 + grit.r * 0.45;
-    float speck = smoothstep(0.80, 0.97, fine.r) * (1.0 - smoothstep(8.0, 30.0, dist));
-    albedo *= 0.60 + 0.80 * stones;
-    albedo += speck * vec3(0.085, 0.080, 0.072);
+    float stones = stone.a;
+    // Tar in the gaps, stones from dark basalt to pale buff on top of it
+    vec3 rock = mix(vec3(0.62, 0.65, 0.70), vec3(1.75, 1.62, 1.44), stone.b * stone.b * 1.25);
+    albedo *= mix(vec3(0.40), rock, smoothstep(0.10, 0.42, stones));
+    float speck = smoothstep(0.78, 0.92, stone.b) * smoothstep(0.35, 0.6, stones);
+    albedo += speck * vec3(0.055, 0.050, 0.042);
     albedo *= 0.88 + 0.24 * along.b;
 
     // Paving seams between strips, and a day joint across the road now and then
@@ -113,11 +127,31 @@ const ROAD_FRAG = /* glsl */ `
       albedo *= 1.0 - 0.45 * (1.0 - smoothstep(0.018, 0.018 + fw, abs(d)));
     }
 
+    // Cracks across the lanes and along the seams, poured shut with tar that has set to a dull shine
+    float px = max(xFw, sFw);
+    float tar = 0.0;
+    vec2 tc = vec2(floor(s / 23.0), 3.0);
+    float t1 = hash12(tc);
+    if (t1 > 0.42) {
+      float wander = (texture2D(uNoise, vec2(x * 0.031, t1 * 7.0)).b - 0.5) * 3.4 + (texture2D(uNoise, vec2(x * 0.06, t1 * 3.0)).a - 0.5) * 0.9;
+      float reach = step(-halfW + 2.0 * halfW * hash12(tc + 2.0) * 0.7, x) * step(x, halfW * (0.1 + 1.4 * hash12(tc + 4.0)));
+      tar = (1.0 - smoothstep(0.028, 0.028 + px, abs(s - (tc.x + 0.5) * 23.0 - wander * 1.6))) * reach;
+    }
+    float run = (texture2D(uNoise, vec2(s * 0.011, strip * 0.37)).b - 0.5) * 1.5 + (texture2D(uNoise, vec2(s * 0.034, strip * 0.71)).a - 0.5) * 0.5;
+    float seamed = smoothstep(0.50, 0.56, texture2D(uNoise, vec2(s * 0.0031, strip * 0.23 + 0.4)).a);
+    tar = max(tar, (1.0 - smoothstep(0.026, 0.026 + px, abs(x + halfW - (strip + 0.5) * lane - run))) * seamed);
+    tar *= min(1.0, 0.07 / px) * step(ax, halfW - 0.5);
+    // Hairline crazing where the surface is tired
+    float crazed = smoothstep(0.54, 0.68, big.a) * (1.0 - smoothstep(6.0, 24.0, dist));
+    float web = min(abs(texture2D(uNoise, wp * 0.19 + 0.3).b - 0.5), abs(texture2D(uNoise, wp * 0.23 + 0.7).b - 0.5));
+    albedo *= 1.0 - 0.55 * crazed * (1.0 - smoothstep(0.004, 0.012, web));
+    albedo = mix(albedo, vec3(0.018, 0.018, 0.019), tar * 0.9);
+
     // Wheel tracks polished by daily traffic
     float inLane = abs(mod(ax, lane) - lane * 0.5);
     float track = exp(-pow((inLane - 0.82) / 0.30, 2.0));
     albedo *= 1.0 - 0.10 * track * (0.4 + big.b);
-    float rough = 0.88 - 0.10 * track;
+    float rough = mix(0.88 - 0.10 * track, 0.42, tar);
 
     // Rubber laid down on the racing line, heaviest where cars brake and turn
     float off = x - vLine.x;
@@ -137,10 +171,10 @@ const ROAD_FRAG = /* glsl */ `
     rough = mix(rough, 0.62, rubber);
 
     // Red-brown high-grip bars through the hairpins of a mountain road, and on the way into them
-    if (uCountry > 0.5 && isRoute > 0.5) {
+    if (isRoute > 0.5) {
       float bendy = smoothstep(0.014, 0.024, abs(vRoadMeta.z));
       float bars = smoothstep(0.5 - sFw, 0.5 + sFw, abs(fract(s / 3.2) - 0.5) * 2.0);
-      float grip = bendy * mix(bars, 0.5, smoothstep(0.4, 1.2, sFw)) * (1.0 - smoothstep(lane * 2.0 - 0.25, lane * 2.0 - 0.2, ax));
+      float grip = bendy * mix(bars, 0.5, smoothstep(0.4, 1.2, sFw)) * (1.0 - smoothstep(lane * 3.0 - 0.25, lane * 3.0 - 0.2, ax));
       albedo = mix(albedo, vec3(0.118, 0.066, 0.052) * (0.55 + 0.8 * stones), grip * (0.55 - 0.35 * rubber) * smoothstep(0.15, 0.4, stones * 0.6 + big.b * 0.4));
     }
 
@@ -148,21 +182,14 @@ const ROAD_FRAG = /* glsl */ `
     vec3 paint = vec3(0.62, 0.61, 0.58);
     float mask = 0.0;
     if (isRoute > 0.5) {
-      // Singapore's double yellow kerb lines; in Japan a solid yellow line down the middle bans overtaking
-      float yellow = uCountry > 0.5 ? band(ax, 0.16, 0.06, xFw) : max(band(ax, halfW - 0.62, 0.05, xFw), band(ax, halfW - 0.84, 0.05, xFw));
+      // A double yellow line down the middle bans overtaking
+      float yellow = band(ax, 0.15, 0.05, xFw);
       paint = mix(paint, vec3(0.60, 0.37, 0.035), yellow);
       mask = yellow;
       // 2.75 m lane dashes, 5.5 m gaps
       float dash = abs(fract(s / 8.25) - 0.5) * 8.25;
       dash = 1.0 - smoothstep(1.375 - sFw, 1.375 + sFw, dash);
-      float lines = max(max(band(ax, lane, 0.06, xFw), band(ax, lane * 2.0, 0.06, xFw)), band(ax, 0.0, 0.06, xFw)) * dash;
-      if (uCountry > 0.5) lines = max(band(ax, lane, 0.055, xFw) * dash, band(ax, lane * 2.0, 0.075, xFw));
-
-      // Straight-ahead arrows in the middle lanes
-      vec2 a = vec2(ax - lane * 0.5, mod(s, 187.0) - 90.0);
-      float shaft = band(a.x, 0.0, 0.085, xFw) * step(0.0, a.y) * step(a.y, 2.7);
-      float head = step(2.6, a.y) * step(a.y, 4.5) * (1.0 - smoothstep(-xFw, xFw, abs(a.x) - 0.40 * (4.5 - a.y) / 1.9));
-      if (uCountry < 0.5) lines = max(lines, max(shaft, head));
+      float lines = max(max(band(ax, lane, 0.06, xFw), band(ax, lane * 2.0, 0.06, xFw)) * dash, band(ax, lane * 3.0, 0.09, xFw));
 
       float back = uRouteLength - s;
       if (back < 62.0 && back > 0.6) {
@@ -196,7 +223,8 @@ const ROAD_FRAG = /* glsl */ `
       mask = band(ax, 0.0, 0.055, xFw) * (1.0 - smoothstep(1.5 - sFw, 1.5 + sFw, dash));
     }
     // Paint wears off the high stones first, and under the tyres
-    float worn = mask * smoothstep(0.10, 0.34, stones * 0.7 + big.b * 0.35 - 0.10 * track) * (1.0 - rubber * 0.6);
+    float wear = big.b * 0.55 + mid.b * 0.35 + 0.16 * track;
+    float worn = mask * smoothstep(-0.10, 0.12, 0.90 - wear * 0.72 - stones * 0.46) * (1.0 - rubber * 0.6);
     albedo = mix(albedo, paint * (0.80 + 0.28 * stones), worn * 0.94);
     rough = mix(rough, 0.6, worn);
 
@@ -208,18 +236,40 @@ const ROAD_FRAG = /* glsl */ `
     albedo = mix(albedo, vec3(0.035) + 0.05 * joint(gr.y, 0.012, 0.06, sFw), grate * (1.0 - smoothstep(0.0095, 0.012, abs(vRoadMeta.z))));
     albedo = mix(albedo, vec3(0.17, 0.15, 0.12), smoothstep(halfW - 0.9, halfW - 0.3, ax) * 0.30 * mid.b);
 
-    // Manhole covers
-    vec2 mc = vec2(floor(s / 53.0), 2.0);
-    float mh = hash12(mc);
-    vec2 mp = vec2(x - (mh - 0.5) * halfW * 1.1, s - (mc.x + 0.2 + 0.6 * hash12(mc + 5.0)) * 53.0);
-    float ml = length(mp);
-    if (ml < 0.6 && mh > 0.3 && isBridge < 0.5 && uCountry < 0.5) {
-      float px = max(xFw, sFw);
-      float lid = 1.0 - smoothstep(0.31, 0.31 + px, ml);
-      vec2 stud = abs(fract(mp / 0.055) - 0.5);
-      albedo = mix(albedo, vec3(0.030), 1.0 - smoothstep(0.37, 0.37 + px, ml));
-      albedo = mix(albedo, vec3(0.075, 0.070, 0.064) * (0.7 + 0.8 * step(max(stud.x, stud.y), 0.28)), lid);
-      rough = mix(rough, 0.45, lid);
+    // Studs that throw headlights back, between the lane dashes
+    if (isRoute > 0.5 && dist < 90.0) {
+      vec2 st = vec2(min(abs(ax - lane), abs(ax - lane * 2.0)), abs(fract((s + 4.125) / 16.5) - 0.5) * 16.5);
+      float body = 1.0 - smoothstep(-px, px, max(abs(st.x) - 0.055, abs(st.y) - 0.05));
+      albedo = mix(albedo, vec3(0.42, 0.40, 0.36), body);
+      albedo = mix(albedo, vec3(0.85, 0.30, 0.03), (1.0 - smoothstep(-px, px, max(abs(st.x) - 0.04, abs(abs(st.y) - 0.043) - 0.01))) * body);
+      rough = mix(rough, 0.35, body);
+    }
+
+    // Damp that lingers in the low places and along the edge, dark and with a shine
+    float damp = smoothstep(0.56, 0.72, big.b * 0.6 + big.a * 0.4 + 0.10 * smoothstep(halfW - 3.0, halfW, ax)) * (1.0 - 0.5 * track);
+    albedo *= 1.0 - 0.36 * damp;
+    rough = mix(rough, 0.40, damp * (0.6 + 0.4 * mid.g));
+
+    // Autumn leaves, blown to the sides
+    float fallen = 0.0;
+    if (dist < 60.0 && isBridge < 0.5) {
+      float drifts = smoothstep(halfW - 3.6, halfW - 0.2, ax) * smoothstep(0.35, 0.65, mid.a) * 0.55 + 0.012;
+      if (isRoute > 0.5) drifts *= smoothstep(0.25, 0.95, coverLight(s));   // few blow into the tunnels
+      for (int k = 0; k < 2; k++) {
+        vec2 q = wp / (0.19 + 0.05 * float(k)) + float(k) * 17.3;
+        vec2 id = floor(q);
+        float p1 = hash12(id + 0.5);
+        if (p1 > drifts) continue;
+        float p2 = hash12(id + 9.1);
+        float turn = p2 * 6.283;
+        vec2 o = fract(q) - 0.5 - (vec2(hash12(id + 3.3), hash12(id + 5.7)) - 0.5) * 0.4;
+        o = vec2(o.x * cos(turn) - o.y * sin(turn), o.x * sin(turn) + o.y * cos(turn));
+        float leaf = 1.0 - smoothstep(0.9, 1.1 + px * 4.0, length(o * vec2(3.4, 5.6 + 5.0 * abs(o.x))));
+        vec3 hue = p2 < 0.4 ? vec3(0.42, 0.17, 0.035) : p2 < 0.62 ? vec3(0.36, 0.055, 0.025) : p2 < 0.82 ? vec3(0.50, 0.32, 0.05) : vec3(0.16, 0.09, 0.045);
+        albedo = mix(albedo, hue * (0.7 + 0.5 * p1 / drifts), leaf);
+        fallen = max(fallen, leaf);
+      }
+      rough = mix(rough, 0.75, fallen);
     }
 
     // Steel expansion joints across the bridges
@@ -229,9 +279,10 @@ const ROAD_FRAG = /* glsl */ `
 
     // Relief from the stones; the finest scale only near the eye
     float near = 1.0 - smoothstep(6.0, 40.0, dist);
-    float e = 0.011;
-    vec2 slope = vec2(fine.r - texture2D(uNoise, (wp + vec2(e, 0.0)) * 0.71).r, fine.r - texture2D(uNoise, (wp + vec2(0.0, e)) * 0.71).r);
-    vec3 n = normalize(vec3(slope.x * 0.42 * near, 1.0, slope.y * 0.42 * near));
+    vec2 slope = (stone.xy - 0.5) * (1.0 - 0.75 * tar) * (1.0 - 0.35 * worn) * (1.0 - 0.5 * damp) * (1.0 - fallen);
+    // Long waves left by the roller and by years of lorries, which bend the light far down the road
+    vec2 roll = vec2(texture2D(uNoise, wp * 0.021 + 0.2).b, texture2D(uNoise, wp * 0.021 + 0.7).b) - 0.5;
+    vec3 n = normalize(vec3(slope.x * 1.5 * near + roll.x * 0.035, 1.0, slope.y * 1.5 * near + roll.y * 0.035));
 
     float vis = sunVisibility(vWorldPos, vec3(0.0, 1.0, 0.0));
     float ao = mix(1.0, 0.72, smoothstep(halfW - 0.5, halfW, ax));
@@ -245,11 +296,11 @@ const ROAD_FRAG = /* glsl */ `
     }
     float open = isRoute > 0.5 ? coverLight(s) : 1.0;
     vec3 col = daylight(albedo, n, v, rough, 0.04, vis, ao * open);
-    if (open < 0.9) col += albedo * ao * 1.7 * tunnelLamps(s, ax - 5.0, 6.0);
+    if (open < 0.9) col += albedo * ao * 1.7 * tunnelLamps(s, ax - 6.7, 6.0);
 
     // Dry tarmac still picks up the sky at a low angle, more so where it is polished
     float graze = pow(1.0 - max(v.y, 0.0), 6.0);
-    col = mix(col, skyRadiance(normalize(vec3(-v.x, max(v.y, 0.04) + 0.10, -v.z))), graze * (0.14 + 0.10 * track + 0.14 * rubber) * ao * open);
+    col = mix(col, skyRadiance(normalize(vec3(-v.x, max(v.y, 0.04) + 0.10, -v.z))), graze * (0.14 + 0.10 * track + 0.14 * rubber + 0.20 * tar + 0.42 * damp) * (1.0 - fallen) * ao * open);
 
     gl_FragColor = vec4(min(max(aerial(col, vWorldPos), 0.0), vec3(20.0)), 1.0);
     #include <tonemapping_fragment>
@@ -514,6 +565,7 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number, ground?: 
 }
 
 export function buildRoadSystem(
+  renderer: THREE.WebGLRenderer,
   data: CityData,
   reflection: PlanarReflection,
   ground?: (x: number, z: number) => number,
@@ -521,12 +573,13 @@ export function buildRoadSystem(
   const group = new THREE.Group();
   group.name = 'RoadSystem';
 
+  const asphalt = drawAsphalt(renderer);
   const sharedUniforms: Record<string, THREE.IUniform> = {
     ...sunUniforms,
     uRouteLength: { value: Math.max(data.routeLength, 1) },
     uCarPos: { value: new THREE.Vector3(0, -100, 0) },
     uCarYaw: { value: 0 },
-    uCountry: { value: data.mountain ? 1 : 0 },
+    uStone: { value: asphalt.texture },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -594,6 +647,7 @@ export function buildRoadSystem(
 
   const dispose = () => {
     reflection.removeHidden(...hiddenRefs);
+    asphalt.dispose();
     for (const g of geos) g.dispose();
     for (const m of mats) m.dispose();
   };

@@ -34,12 +34,16 @@ export type FlatRing = number[];
 
 export interface CityBuilding {
   id: string;
+  /** Something that is not always there: see SpatialGrid.setPart. */
+  part?: number;
   /** Outer footprint ring, flat [x0, z0, ...] (CCW or CW, handled by earcut). */
   outer: FlatRing;
   /** Optional hole rings inside outer footprint. */
   holes?: FlatRing[];
   /** Base elevation in metres (0 for ground buildings, >0 for elevated building:part). */
   minHeight: number;
+  /** Height of the ground it stands on (m), for a map where one road passes over another. */
+  groundY?: number;
   /** Top elevation in metres (must be > minHeight). */
   height: number;
   /** Building classification for subtle shader/material variation. */
@@ -103,19 +107,24 @@ export interface HeightGrid {
   heights: string;
 }
 
-/** Something the lap passes under. Distances are metres along the lap. */
+/** Something the lap passes through or over. Distances are metres along the lap. */
 export type Structure =
   | { kind: 'tunnel'; from: number; to: number }
-  | { kind: 'shed'; from: number; to: number }
-  | { kind: 'bridge'; at: number };
+  | { kind: 'lakeBridge'; from: number; to: number };
 
 /** Only mountain tracks have this; everywhere else the ground is flat. */
 export interface MountainData {
   near: HeightGrid;
   far: HeightGrid;
-  /** Mt Fuji and where its summit is, 28 km away. */
+  /** Mt Fuji and where its summit is, 17 km away. */
   fuji: HeightGrid & { x: number; z: number };
   structures: Structure[];
+  /** Height of the lap's zero above the sea (m). */
+  seaLevel: number;
+  /** How built-up the land is, one digit 0..9 for each square. */
+  town: { x0: number; z0: number; cell: number; cols: number; rows: number; density: string };
+  /** Every building as a box: x, z, half length, half width, height (negative if `buildings` has it too), turn in hundredths. */
+  roofs: string;
 }
 
 export interface RoutePoint {
@@ -169,6 +178,10 @@ export interface CityBarrier {
   points: FlatRing;
   kind: 'edge' | 'waterfront' | 'bridge' | 'rail';
   closed?: boolean;
+  /** Height of each vertex (m), for a map where one road passes over another. */
+  y?: number[];
+  /** Stretches that can be opened, by the vertex they start at. */
+  gate?: boolean[];
 }
 
 export interface StreetLabel {
@@ -261,7 +274,7 @@ export interface CarState {
   streetName: string;
 }
 
-export type GameMode = 'intro' | 'title' | 'countdown' | 'racing' | 'paused' | 'results';
+export type GameMode = 'lot' | 'countdown' | 'racing' | 'paused' | 'results';
 export type QualityTier = 'high' | 'low';
 
 export interface LapResult {

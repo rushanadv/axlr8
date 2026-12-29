@@ -78,12 +78,14 @@ export const sunUniforms = {
   uCityShadowMat: { value: new THREE.Matrix4() },
   uNearShadow: { value: null as THREE.Texture | null },
   uNearShadowMat: { value: new THREE.Matrix4() },
-  /** Where the lap runs under cover, in metres: tunnel from and to, rock shed from and to. */
+  /** The two tunnels nearest the car, in metres along the lap: from and to, from and to. */
   uCover: { value: new THREE.Vector4(-9, -9, -9, -9) },
   /** Where the clouds have drifted to (x, z) and how much sun their shadows take away. */
   uClouds: { value: new THREE.Vector3(0, 0, 0.5) },
   /** How thick the haze is, how much thicker it lies in valleys, and the height its top fades out at. */
   uHaze: { value: new THREE.Vector3(0.00025, 0, 1) },
+  /** Mist: how thick it is at the water, the water's height, how many metres up it thins to a third, and how far it has drifted. */
+  uMist: { value: new THREE.Vector4(0, 0, 20, 0) },
   /** Share of the sky's light where the car is. */
   uShelter: { value: 1 },
 };
@@ -100,6 +102,7 @@ export const DAYLIGHT_GLSL = /* glsl */ `
   uniform mat4 uNearShadowMat;
   uniform vec3 uClouds;
   uniform vec3 uHaze;
+  uniform vec4 uMist;
 
   vec3 skyRadiance(vec3 d) {
     float h = max(d.y, 0.0);
@@ -142,6 +145,12 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     return mix(sky, c.rgb, c.a);
   }
 
+  // Lit through by a low sun: pale all round, golden towards it
+  vec3 mistColor(vec3 d) {
+    float mu = max(dot(d, uSunDir), 0.0);
+    return mix(vec3(0.57, 0.64, 0.71), vec3(1.00, 0.82, 0.62), 0.22 * mu + 0.55 * pow(mu, 7.0));
+  }
+
   // Distance haze takes the colour of the sky behind it, so skylines recede instead of greying out.
   vec3 aerial(vec3 col, vec3 worldPos) {
     vec3 ray = worldPos - cameraPosition;
@@ -150,7 +159,16 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     float thick = uHaze.x + uHaze.y * (1.0 - smoothstep(uHaze.z - 90.0, uHaze.z, worldPos.y));
     float f = 1.0 - exp(-max(dist - 30.0, 0.0) * thick);
     vec3 haze = skyRadiance(normalize(vec3(d.x, abs(d.y) * 0.35 + 0.035, d.z)));
-    return mix(col, min(haze, vec3(1.05)), f * 0.92);
+    col = mix(col, min(haze, vec3(1.05)), f * 0.92);
+    if (uMist.x <= 0.0) return col;
+    // The mist between here and there, which thins with height, in banks that drift over the water
+    float rise = clamp((max(worldPos.y, uMist.y) - max(cameraPosition.y, uMist.y)) / uMist.z, -8.0, 80.0);
+    float through = exp(-max(cameraPosition.y - uMist.y, 0.0) / uMist.z) * (abs(rise) > 0.01 ? (1.0 - exp(-rise)) / rise : 1.0);
+    vec2 at = cameraPosition.xz + d.xz * min(dist * 0.75, 420.0);
+    float bank = 0.5 + 0.27 * sin(at.x * 0.0083 + at.y * 0.0031 + uMist.w * 6.0) + 0.23 * sin(at.y * 0.0117 - at.x * 0.0052 - uMist.w * 4.0);
+    float m = 1.0 - exp(-max(dist - 22.0, 0.0) * uMist.x * through * (0.35 + 1.5 * bank));
+    // Hills behind the lake stay hills: they stand clear of it
+    return mix(col, mistColor(d), m * mix(0.97, 0.62, smoothstep(40.0, 190.0, worldPos.y - uMist.y)));
   }
 
   float tapShadow(sampler2DShadow map, vec3 c, vec2 r) {
@@ -237,23 +255,23 @@ export const DAYLIGHT_GLSL = /* glsl */ `
   }
 `;
 
-/** Light under the tunnel and the rock shed, for materials that know how far along the lap they are. */
+/** Light inside the tunnels, for materials that know how far along the lap they are. */
 export const COVER_GLSL = /* glsl */ `
   uniform vec4 uCover;
-  // Metres in from the nearer mouth of the tunnel (x) and of the shed (y); negative outside
-  vec2 underCover(float s) {
-    return min(vec2(s - uCover.x, s - uCover.z), vec2(uCover.y - s, uCover.w - s));
+  // Metres in from the nearer mouth of a tunnel; negative outside
+  float underCover(float s) {
+    vec2 d = min(vec2(s - uCover.x, s - uCover.z), vec2(uCover.y - s, uCover.w - s));
+    return max(d.x, d.y);
   }
   // Share of the sky's light that still gets in
   float coverLight(float s) {
-    vec2 d = underCover(s);
-    return mix(1.0, 0.05, smoothstep(-3.0, 16.0, d.x)) * mix(1.0, 0.42, smoothstep(-2.0, 4.0, d.y));
+    return mix(1.0, 0.05, smoothstep(-3.0, 16.0, underCover(s)));
   }
   // Lamps along both sides of the tunnel roof
   vec3 tunnelLamps(float s, float aside, float below) {
-    float d = underCover(s).x;
-    if (d < 0.0) return vec3(0.0);
-    float along = (fract((s - uCover.x) / 9.0) - 0.5) * 9.0;
+    if (underCover(s) < 0.0) return vec3(0.0);
+    float from = s > uCover.x && s < uCover.y ? uCover.x : uCover.z;
+    float along = (fract((s - from) / 9.0) - 0.5) * 9.0;
     float r2 = along * along + aside * aside + below * below;
     return vec3(1.0, 0.72, 0.40) * 26.0 / (6.0 + r2);
   }
@@ -299,6 +317,8 @@ export function patchDaylight(
 export const LAYER_CITY_CASTER = 1;
 export const LAYER_NEAR_CASTER = 2;
 export const LAYER_LEAF_CASTER = 3;
+/** Light tree crowns for the wide shadow map only. */
+export const LAYER_BAKE_LEAF = 4;
 
 export function castsShadow(obj: THREE.Object3D, ...layers: number[]): void {
   obj.traverse((o) => {
@@ -316,19 +336,25 @@ function makeDepthTarget(w: number, h: number): THREE.WebGLRenderTarget {
 
 const BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
+/** Half the ground the wide map covers, across the sunlight and along it (m), and how far the car may stray from its middle. */
+const WIDE = { across: 700, up: 480, stray: 110 };
+
 /**
- * Sun shadows in two parts: the whole city is baked once at load, and a small sharp map
- * follows the car for everything close to the camera.
+ * Sun shadows in two parts: a wide map that is only drawn again when the car has moved on or something new has come
+ * into view, and a small sharp one that follows the car for everything close to the camera.
  */
 export class SunShadows {
   private readonly cityRT = makeDepthTarget(4096, 2048);
   private readonly cityTreeRT = makeDepthTarget(4096, 2048);
   private readonly nearRT = makeDepthTarget(2048, 2048);
-  private readonly cityCam = new THREE.OrthographicCamera(-1420, 1420, 830, -660, 100, 5200);
+  private readonly cityCam = new THREE.OrthographicCamera(-WIDE.across, WIDE.across, WIDE.up, -WIDE.up, 100, 4200);
   private readonly nearCam = new THREE.OrthographicCamera(-46, 46, 46, -46, 10, 420);
   private readonly solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false });
   private readonly leaf: THREE.MeshBasicMaterial;
   private readonly tmp = new THREE.Vector3();
+  private readonly middle = new THREE.Vector3(1e9, 0, 0);
+  private drawn = -1;
+  private wait = 0;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, leafMap: THREE.Texture) {
     this.leaf = new THREE.MeshBasicMaterial({
@@ -342,20 +368,24 @@ export class SunShadows {
     sunUniforms.uNearShadow.value = this.nearRT.depthTexture;
   }
 
-  /** Bake static shadows for the whole map (call once, after the world is built). */
-  bakeCity(scene: THREE.Scene, area?: { center: THREE.Vector3; across: number; up: number }): void {
+  /** Redraws the wide map if the car has left its middle, or if `changes` has gone up, but not twice within a moment. */
+  updateWide(scene: THREE.Scene, eye: THREE.Vector3, changes: number, dt: number, now = false): void {
+    this.wait -= dt;
+    const strayed = Math.hypot(eye.x - this.middle.x, eye.z - this.middle.z);
+    if (!now && (this.wait > 0 || (strayed < WIDE.stray && changes === this.drawn))) return;
+    this.wait = 0.5;
+    this.drawn = changes;
+    this.middle.copy(eye);
     const cam = this.cityCam;
-    const center = area?.center ?? new THREE.Vector3();
-    if (area) {
-      [cam.left, cam.right, cam.top, cam.bottom] = [-area.across, area.across, area.up, -area.up];
-    }
-    cam.position.copy(center).addScaledVector(SUN_DIR, 2600);
-    cam.lookAt(center);
+    cam.position.copy(eye).addScaledVector(SUN_DIR, 2000);
+    cam.lookAt(eye);
+    cam.updateMatrixWorld(true);
+    this.snap(cam, (2 * WIDE.across) / 4096, (2 * WIDE.up) / 2048);
     this.sync(cam, sunUniforms.uCityShadowMat.value);
     this.draw(scene, cam, this.cityRT, [[LAYER_CITY_CASTER, this.solid]]);
     this.draw(scene, cam, this.cityTreeRT, [
       [LAYER_CITY_CASTER, this.solid],
-      [LAYER_LEAF_CASTER, this.leaf],
+      [LAYER_BAKE_LEAF, this.leaf],
     ]);
   }
 
@@ -371,21 +401,24 @@ export class SunShadows {
     cam.position.copy(this.tmp).addScaledVector(SUN_DIR, 200);
     cam.lookAt(this.tmp);
     cam.updateMatrixWorld(true);
-    // Snap to whole texels so shadow edges don't crawl while driving.
-    const texel = 92 / 2048;
-    const e = cam.matrixWorld.elements;
-    const px = cam.position.x * e[0] + cam.position.y * e[1] + cam.position.z * e[2];
-    const py = cam.position.x * e[4] + cam.position.y * e[5] + cam.position.z * e[6];
-    const dx = Math.round(px / texel) * texel - px;
-    const dy = Math.round(py / texel) * texel - py;
-    cam.position.x += e[0] * dx + e[4] * dy;
-    cam.position.y += e[1] * dx + e[5] * dy;
-    cam.position.z += e[2] * dx + e[6] * dy;
+    this.snap(cam, 92 / 2048, 92 / 2048);
     this.sync(cam, sunUniforms.uNearShadowMat.value);
     this.draw(scene, cam, this.nearRT, [
       [LAYER_NEAR_CASTER, this.solid],
       [LAYER_LEAF_CASTER, this.leaf],
     ]);
+  }
+
+  /** Moves the camera to whole texels, so that shadow edges don't crawl while driving. */
+  private snap(cam: THREE.OrthographicCamera, w: number, h: number): void {
+    const e = cam.matrixWorld.elements;
+    const px = cam.position.x * e[0] + cam.position.y * e[1] + cam.position.z * e[2];
+    const py = cam.position.x * e[4] + cam.position.y * e[5] + cam.position.z * e[6];
+    const dx = Math.round(px / w) * w - px;
+    const dy = Math.round(py / h) * h - py;
+    cam.position.x += e[0] * dx + e[4] * dy;
+    cam.position.y += e[1] * dx + e[5] * dy;
+    cam.position.z += e[2] * dx + e[6] * dy;
   }
 
   private sync(cam: THREE.OrthographicCamera, out: THREE.Matrix4): void {

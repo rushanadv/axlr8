@@ -2,15 +2,15 @@ import { CAR_SPECS } from '../car/specs';
 import { formatLapTime } from '../game/flow';
 import type { Options } from '../options';
 import circuits from '../landing/circuits.json';
-import { TRACKS, type TrackInfo } from '../tracks';
+import type { TrackInfo } from '../tracks';
+import { LapRelief, type ReliefSign } from './relief';
 import './menu.css';
 
 export interface MenuCallbacks {
   onClose: () => void;
   onRestart: () => void;
   onResetCar: () => void;
-  onTitle: () => void;
-  onReplayIntro: () => void;
+  onQuit: () => void;
   onSelectCar: (id: string) => void;
   onToggleHud: () => void;
   onToggleMute: () => void;
@@ -20,11 +20,25 @@ export interface MenuCallbacks {
 
 export interface MenuFacts {
   /** Null when the menu was opened outside a lap. */
-  lap: { street: string; timeMs: number; checkpoint: number; total: number; x: number; z: number; yaw: number } | null;
+  lap: { street: string; timeMs: number; checkpoint: number; total: number; along: number } | null;
   bestMs: number | null;
 }
 
 type Action = 'close' | 'reset';
+export type MenuView = 'music' | 'cars' | 'keys' | 'options';
+
+const VIEWS: ReadonlyArray<readonly [MenuView, string]> = [['music', 'Music'], ['cars', 'Cars'], ['keys', 'Keys'], ['options', 'Options']];
+
+/** What the roads are called on the signs beside them. */
+const SIGNED: Record<string, string> = {
+  'Route 21': '県道21号',
+  'Route 710': '県道710号',
+  'Route 707': '県道707号',
+  'Route 714': '県道714号',
+  'Route 137': '国道137号',
+  'Mt Tenjo pass': '天上山峠',
+  'Arakura tunnel': '新倉トンネル',
+};
 
 /** The driving keys, laid out as they sit on the keyboard. Everything else has its key shown beside its option. */
 const DRIVING: ReadonlyArray<{ code: string; cap: string; does: string; at: string; manualOnly?: boolean }> = [
@@ -67,16 +81,15 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
   return e;
 }
 
-/** The lap as it would be drawn on a road sign: one thick white line. */
-function drawLap(id: string, pad: number): SVGSVGElement {
-  const p = (circuits.tracks as Record<string, { points: number[] }>)[id].points;
-  const xs = p.filter((_, i) => i % 2 === 0);
-  const zs = p.filter((_, i) => i % 2 === 1);
-  const [x, z] = [Math.min(...xs) - pad, Math.min(...zs) - pad];
-  const map = svg('svg', { viewBox: `${x} ${z} ${Math.max(...xs) - x + pad} ${Math.max(...zs) - z + pad}`, 'aria-hidden': 'true' });
-  svg('path', { d: `M${xs.map((v, i) => `${v} ${zs[i]}`).join('L')}Z`, class: 'lap-road', pathLength: 1 }, map);
-  return map;
+interface Lap {
+  metres: number;
+  points: number[];
+  heights: number[];
+  streets: Array<{ name: string; at: number; length: number }>;
 }
+
+/** Metres above the sea at the height the game counts from. */
+const SEA_LEVEL = 832.7;
 
 /** Arrows as they are painted on direction signs. */
 const ARROWS = {
@@ -87,17 +100,23 @@ const ARROWS = {
   view: 'M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7zm0 11a4 4 0 110-8 4 4 0 010 8z',
 };
 
-/** The pause screen, which is also the options screen when opened from the title. A direction sign carries the lap and where to go next; the rest stands beside the car. */
+/** The pause screen, which is also the options screen when opened in the car park. The car stands in the middle, the lap lies below it as a model. */
 export class PauseMenu {
   readonly element = el('div', 'menu');
   /** What lights up when a key is pressed, by key code. */
   private readonly keys = new Map<string, HTMLElement>();
-  private readonly heading = el('h2', '', 'Paused');
+  private readonly state = el('p', 'menu-state');
+  private readonly heading = el('h2');
+  private readonly signed = el('span', 'menu-signed');
   private readonly facts = el('p', 'menu-facts');
+  private readonly lap: Lap;
+  private readonly relief: LapRelief;
+  private readonly tabs = new Map<MenuView, HTMLButtonElement>();
+  private readonly pages = new Map<MenuView, HTMLElement>();
+  private readonly carNote = el('p', 'menu-note', 'Changing car starts the lap again.');
+  private shown: MenuFacts = { lap: null, bestMs: null };
   private readonly closeBtn = this.way('Resume', 'ahead', 'Esc', () => this.act('close'), 'menu-resume');
-  private readonly you: SVGGElement;
   private readonly lapOnly: HTMLButtonElement[];
-  private readonly introBtn: HTMLButtonElement;
   private readonly cars = new Map<string, HTMLButtonElement>();
   private readonly choices = new Map<string, HTMLButtonElement>();
   private readonly transmissionOption: HTMLElement;
@@ -119,47 +138,40 @@ export class PauseMenu {
     root.tabIndex = -1;
     root.inert = true;
     this.heading.id = 'menu-title';
-
-    const tracks = el('nav', 'menu-tracks');
-    tracks.setAttribute('aria-label', 'Tracks');
-    for (const t of TRACKS) {
-      const a = el('a');
-      a.href = `./play.html?track=${t.id}`;
-      a.append(drawLap(t.id, 90), el('span', '', t.name));
-      if (t.id === track.id) a.setAttribute('aria-current', 'page');
-      tracks.append(a);
-    }
-
-    const map = drawLap(track.id, 130);
-    map.classList.add('menu-map');
-    this.you = svg('g', { class: 'you' }, map);
-    svg('circle', { r: 60, class: 'you-ring' }, this.you);
-    svg('path', { d: 'M0-92L62 70 0 34-62 70z', class: 'you-arrow' }, this.you);
+    this.lap = (circuits.tracks as Record<string, Lap>)[track.id];
+    this.relief = new LapRelief(this.lap.points, this.lap.heights, this.signs(), (at) => this.describe(at));
 
     const go = el('div', 'menu-go');
     const restart = this.way('Restart lap', 'back', 'T', () => callbacks.onRestart());
     const reset = this.way('Last checkpoint', 'left', 'R', () => this.act('reset'));
-    this.introBtn = this.way('Watch the map intro', 'view', '', () => callbacks.onReplayIntro());
-    const quit = this.way('Quit to title', 'off', '', () => callbacks.onTitle());
+    const quit = this.way('Back to the garage', 'off', '', () => callbacks.onQuit());
     this.lapOnly = [restart, reset, quit];
-    const all = el('a', 'menu-all', 'Compare tracks and cars');
+    const all = el('a', 'menu-all', 'About the lap and the cars');
     all.href = `./index.html#${track.id}`;
-    go.append(this.closeBtn, restart, reset, quit, this.introBtn);
+    go.append(this.closeBtn, restart, reset, quit);
 
-    const board = el('div', 'menu-sign');
     const head = el('div', 'menu-head');
-    head.append(this.heading, this.facts);
-    board.append(head, map, go, tracks, all);
+    const place = el('div', 'menu-place');
+    place.append(this.heading, this.signed);
+    head.append(this.state, place, this.facts);
 
     // Options
-    const options = el('section', 'menu-options');
-    options.setAttribute('aria-label', 'Options');
-    const carRow = el('div', 'seg');
+    const options = el('div', 'menu-options');
+    const garage = el('div', 'menu-cars');
     for (const c of CAR_SPECS) {
-      const b = this.button(c.name, '', () => callbacks.onSelectCar(c.id));
+      const b = this.button('', 'menu-car', () => callbacks.onSelectCar(c.id));
+      const m = circuits.cars[c.id];
+      const numbers = el('span', 'menu-car-figures');
+      for (const [value, unit] of [[m.to100.toFixed(1), 's to 100'], [String(m.top), 'km/h']] as const) {
+        const f = el('span', '', unit);
+        f.prepend(el('b', '', value), ' ');
+        numbers.append(f);
+      }
+      b.append(el('strong', '', c.name), numbers, el('span', 'menu-car-about', c.blurb));
       this.cars.set(c.id, b);
-      carRow.append(b);
+      garage.append(b);
     }
+    garage.append(this.carNote);
     this.soundBtn = this.switchButton(() => callbacks.onToggleMute());
     this.volume.type = 'range';
     this.volume.min = '0';
@@ -183,7 +195,6 @@ export class PauseMenu {
       this.segment('transmission', [['auto', 'Auto'], ['manual', 'Manual']], (v) => callbacks.onOptions({ transmission: v as Options['transmission'] })),
     );
     options.append(
-      this.option('Car', carRow),
       this.transmissionOption,
       this.option('Car sound', vol, 'M'),
       this.option('Graphics', this.segment('quality', [['high', 'High'], ['low', 'Low']], (v) => callbacks.onOptions({ quality: v as Options['quality'] })), 'Q'),
@@ -197,14 +208,109 @@ export class PauseMenu {
     }
     this.setSwitch(this.fullBtn, false);
 
-    const side = el('div', 'menu-side');
-    side.append(music, options);
     this.keyboardEl = this.buildKeyboard();
-    root.append(board, this.keyboardEl, this.buildTouch(), side);
+    const keys = el('div', 'menu-keys');
+    keys.append(this.keyboardEl, this.buildTouch());
+
+    const side = el('div', 'menu-side');
+    const tabs = el('div', 'menu-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Music, cars, keys and options');
+    const stack = el('div', 'menu-pages');
+    for (const [id, name] of VIEWS) {
+      const tab = this.button(name, '', () => this.view(id));
+      tab.id = `menu-tab-${id}`;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', `menu-page-${id}`);
+      this.tabs.set(id, tab);
+      tabs.append(tab);
+      const page = el('section', `menu-page menu-page-${id}`);
+      page.id = `menu-page-${id}`;
+      page.setAttribute('role', 'tabpanel');
+      page.setAttribute('aria-labelledby', tab.id);
+      page.append({ music, cars: garage, keys, options }[id]);
+      this.pages.set(id, page);
+      stack.append(page);
+    }
+    tabs.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      const at = VIEWS.findIndex(([id]) => this.tabs.get(id) === document.activeElement);
+      const next = VIEWS[(at + step + VIEWS.length) % VIEWS.length][0];
+      this.view(next);
+      this.tabs.get(next)!.focus();
+    });
+    go.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+      if (!step) return;
+      const list = [...go.querySelectorAll<HTMLButtonElement>('.way:not([hidden])')];
+      list[(list.indexOf(document.activeElement as HTMLButtonElement) + step + list.length) % list.length].focus();
+    });
+    side.append(tabs, stack);
+    go.append(all);
+    root.append(head, go, side, this.relief.element);
+    this.view('music');
 
     window.addEventListener('keydown', (e) => this.light(e.code, true));
     window.addEventListener('keyup', (e) => this.light(e.code, false));
     window.addEventListener('blur', () => this.keys.forEach((k) => k.classList.remove('is-down')));
+  }
+
+  view(id: MenuView): void {
+    for (const [key, tab] of this.tabs) {
+      const on = key === id;
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      const page = this.pages.get(key)!;
+      page.classList.toggle('is-on', on);
+      page.inert = !on;
+    }
+  }
+
+  private height(at: number): number {
+    const { heights } = this.lap;
+    return heights[Math.floor(at * heights.length) % heights.length];
+  }
+
+  /** The names that stand on the model: the start, the top of the pass, and the lowest and longest parts. */
+  private signs(): ReliefSign[] {
+    const { heights, streets, metres } = this.lap;
+    const at = (i: number) => i / heights.length;
+    const [top, foot] = [heights.indexOf(Math.max(...heights)), heights.indexOf(Math.min(...heights))];
+    const signs: ReliefSign[] = [{ at: 0.004, name: 'Start', detail: `${(metres / 1000).toFixed(1)} km lap` }];
+    signs.push({ at: at(top), name: 'Mt Tenjo pass', detail: `${Math.round(heights[top] + SEA_LEVEL)} m` });
+    signs.push({ at: at(foot), name: 'Fujiyoshida', detail: `${Math.round(heights[foot] + SEA_LEVEL)} m` });
+    const tunnel = streets.find((s) => s.name === 'Arakura tunnel');
+    if (tunnel) signs.push({ at: at(tunnel.at), name: 'Arakura tunnel', detail: `${(tunnel.length / 1000).toFixed(1)} km` });
+    return signs;
+  }
+
+  private street(at: number): string {
+    const i = at * this.lap.heights.length;
+    // Each name is given with the middle of its stretch
+    const half = this.lap.heights.length / this.lap.metres / 2;
+    const on = this.lap.streets.find((s) => Math.abs(i - s.at) <= s.length * half + 2);
+    return (on ?? this.lap.streets.reduce((a, b) => (Math.abs(b.at - i) < Math.abs(a.at - i) ? b : a))).name;
+  }
+
+  /** Says where the car is, or what lies under the pointer on the model. */
+  private describe(at: number | null): void {
+    const { lap, bestMs } = this.shown;
+    const facts: string[] = [];
+    let name = 'Options';
+    if (at !== null) {
+      name = this.street(at);
+      facts.push(`${Math.round(this.height(at) + SEA_LEVEL)} m above the sea`, `${((at * this.lap.metres) / 1000).toFixed(1)} km from the start`);
+    } else if (lap) {
+      const here = lap.along / this.lap.metres;
+      name = lap.street;
+      facts.push(`${Math.round(this.height(here) + SEA_LEVEL)} m above the sea`, `Checkpoint ${lap.checkpoint} of ${lap.total}`);
+      if (bestMs !== null) facts.push(`Best lap ${formatLapTime(bestMs)}`);
+    } else if (bestMs !== null) facts.push(`Best lap ${formatLapTime(bestMs)}`);
+    this.heading.textContent = name;
+    this.signed.textContent = SIGNED[name] ?? '';
+    this.facts.replaceChildren(...facts.map((f) => el('span', '', f)));
+    this.element.classList.toggle('is-looking', at !== null);
   }
 
   private act(action: Action): void {
@@ -321,26 +427,23 @@ export class PauseMenu {
     }
   }
 
-  show(facts: MenuFacts): void {
-    const { lap, bestMs } = facts;
-    this.heading.textContent = lap ? 'Paused' : 'Options';
+  show(facts: MenuFacts, view?: MenuView): void {
+    const { lap } = facts;
+    this.shown = facts;
+    if (view) this.view(view);
+    this.state.replaceChildren(lap ? 'Paused at ' : 'Before you drive');
+    if (lap) this.state.append(el('b', '', formatLapTime(lap.timeMs)));
+    this.carNote.hidden = !lap;
     this.closeBtn.querySelector('span')!.textContent = lap ? 'Resume' : 'Done';
     for (const b of this.lapOnly) b.hidden = !lap;
-    this.introBtn.hidden = lap !== null; // it would throw the lap away
     const locked = lap !== null;
     this.transmissionOption.classList.toggle('is-locked', locked);
     this.transmissionOption.title = locked ? 'Finish or quit the lap to change transmission' : '';
     for (const [id, b] of this.choices) {
       if (id.startsWith('transmission-')) b.disabled = locked;
     }
-    this.you.style.display = lap ? '' : 'none';
-    if (lap) this.you.setAttribute('transform', `translate(${lap.x} ${lap.z}) rotate(${(-lap.yaw * 180) / Math.PI})`);
-    const best = bestMs === null ? '' : `Best lap ${formatLapTime(bestMs)}`;
-    this.facts.replaceChildren();
-    if (lap) {
-      this.facts.append(el('strong', '', formatLapTime(lap.timeMs)), el('span', '', lap.street), el('span', '', `Checkpoint ${lap.checkpoint} of ${lap.total}`));
-    }
-    if (best) this.facts.append(el('span', '', best));
+    this.describe(null);
+    this.relief.start(lap ? lap.along / this.lap.metres : null);
     this.open = true;
     this.element.inert = false;
     this.element.scrollTop = 0;
@@ -351,6 +454,7 @@ export class PauseMenu {
   hide(): void {
     if (!this.open) return;
     this.open = false;
+    this.relief.stop();
     this.element.classList.remove('is-open');
     this.element.inert = true;
     (document.activeElement as HTMLElement | null)?.blur();

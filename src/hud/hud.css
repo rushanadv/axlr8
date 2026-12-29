@@ -1,18 +1,3 @@
-/* axlr8 HUD — minimal high-contrast motorsport telemetry */
-
-.hud-intro-canvas {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 25;
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.hud-intro-canvas[hidden] {
-  display: none;
-}
 
 /* Shared crisp angled corner plate language */
 .hud-btn {
@@ -89,182 +74,6 @@
 
 .hud-btn-compact.is-off .hud-key {
   color: var(--warn);
-}
-
-/* =====================================================================
-   TITLE SCREEN
-   ===================================================================== */
-.hud-title {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: max(20px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(42px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
-  background: radial-gradient(circle at 50% 48%, rgba(16, 18, 20, 0) 0%, rgba(16, 18, 20, 0.22) 100%);
-  pointer-events: none;
-}
-
-.hud-title[hidden] {
-  display: none;
-}
-
-.title-top {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.title-tracks {
-  margin-right: auto;
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 5px 12px;
-  border-radius: 6px;
-  background: #006b3f;
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
-  pointer-events: auto;
-}
-
-.title-tracks:hover {
-  background: #00804b;
-}
-
-.title-tracks:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.title-center {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  text-align: center;
-  padding: 12px 56px;
-}
-
-.title-center::before {
-  content: "";
-  position: absolute;
-  inset: -24px -48px;
-  background: radial-gradient(
-    ellipse at 50% 50%,
-    rgba(16, 18, 20, 0.5) 0%,
-    rgba(16, 18, 20, 0.28) 44%,
-    rgba(16, 18, 20, 0) 76%
-  );
-  z-index: -1;
-  pointer-events: none;
-}
-
-.title-wordmark {
-  font-size: clamp(4.2rem, 12vw, 8.6rem);
-  font-weight: 700;
-  line-height: 0.88;
-  letter-spacing: 0.14em;
-  text-transform: lowercase;
-  color: var(--ink);
-  text-shadow:
-    0 4px 28px rgba(16, 18, 20, 0.98),
-    0 0 12px rgba(16, 18, 20, 0.95);
-  padding-left: 0.14em;
-}
-
-.title-subtitle {
-  font-size: clamp(0.8rem, 1.8vw, 0.98rem);
-  font-weight: 600;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.9);
-  text-shadow:
-    0 2px 16px rgba(16, 18, 20, 1),
-    0 0 8px rgba(16, 18, 20, 0.95);
-}
-
-.title-actions {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.title-best {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  color: var(--amber);
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 10px rgba(16, 18, 20, 0.95);
-}
-
-.title-best[hidden] {
-  display: none;
-}
-
-.title-bottom {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-
-.title-cars {
-  display: flex;
-  gap: 10px;
-  width: min(100%, 820px);
-}
-
-.title-car {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 12px 16px;
-  text-align: left;
-  font-family: var(--font-display);
-  color: var(--ink);
-  background: rgba(16, 18, 20, 0.62);
-  border: 1px solid var(--hairline);
-  border-radius: 6px;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-
-.title-car:hover {
-  background: rgba(16, 18, 20, 0.8);
-}
-
-.title-car:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.title-car[aria-pressed='true'] {
-  border-color: var(--ink);
-  background: rgba(16, 18, 20, 0.86);
-}
-
-.title-car-name {
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.title-car-blurb {
-  font-size: 12px;
-  line-height: 1.35;
-  color: rgba(255, 255, 255, 0.82);
 }
 
 /* =====================================================================
@@ -561,6 +370,136 @@
   opacity: 1;
 }
 
+.hud-fade {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  background: #060708;
+  pointer-events: none;
+}
+
+.hud-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: 9vh;
+  z-index: 15;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px 30px;
+  color: #fff;
+  font: 600 19px/1.2 Overpass, "Helvetica Neue", Arial, sans-serif;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 260ms ease;
+  pointer-events: none;
+}
+
+/* The car within reach: what it is, and what there is to beat */
+.hud-card {
+  position: fixed;
+  left: 3vw;
+  bottom: 9vh;
+  z-index: 15;
+  width: min(330px, 40vw);
+  padding: 20px 24px 18px;
+  border-radius: 8px;
+  background: rgba(18, 21, 23, 0.86);
+  color: #fff;
+  font: 500 16px/1.4 Overpass, "Helvetica Neue", Arial, sans-serif;
+  opacity: 0;
+  transform: translateX(-12px);
+  transition: opacity 220ms ease, transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+
+.hud-card.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.hud-card[hidden],
+.hud-prompt[hidden] {
+  display: none;
+}
+
+.hud-card h2 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.015em;
+}
+
+.hud-card p {
+  margin: 6px 0 0;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.hud-card dl {
+  display: flex;
+  gap: 32px;
+  margin: 14px 0 0;
+}
+
+.hud-card dt {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.hud-card dd {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-goal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Above the car once it is moving */
+.hud-prompt.is-driving {
+  top: 14vh;
+  bottom: auto;
+  padding: 10px 18px 10px 12px;
+  border-radius: 8px;
+  background: rgba(18, 21, 23, 0.7);
+}
+
+.hud-prompt.is-visible {
+  opacity: 1;
+}
+
+.hud-prompt span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hud-prompt span + span {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.hud-prompt kbd {
+  min-width: 1.1em;
+  padding: 7px 11px 5px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 3px 0 #a9adb0;
+  color: #16181a;
+  font: 800 1em/1 Overpass, "Helvetica Neue", Arial, sans-serif;
+  text-align: center;
+  text-shadow: none;
+}
+
 .hud-hints kbd {
   display: inline-block;
   font-family: var(--font-display);
@@ -783,22 +722,6 @@
 
 .medal-bronze {
   background: #b06a35;
-}
-
-.title-goal {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ink);
-  text-shadow: 0 1px 10px rgba(16, 18, 20, 0.95);
-  font-variant-numeric: tabular-nums;
-}
-
-.title-car.is-loading {
-  opacity: 0.6;
-  cursor: progress;
 }
 
 .results-medal {
@@ -1073,30 +996,23 @@
     width: 62px;
     height: 36px;
   }
+}
 
-  .title-wordmark {
-    font-size: 2.6rem;
-  }
-
-  .title-center {
-    gap: 6px;
-    padding: 0;
-  }
-
-  .title-car {
-    padding: 7px 12px;
-  }
+@media (max-width: 620px) {
 }
 
 /* Reduced motion: disable pulsing/zooming animations while keeping crisp state switches */
 @media (prefers-reduced-motion: reduce) {
+  .hud-card {
+    transition: none;
+  }
+
   .countdown-num.is-pulse,
   .results-medal.is-new .medal {
     animation: none;
   }
 
   .hud-btn,
-  .title-car,
   .hud-delta-toast,
   .hud-hints,
   .hud-drift-badge {

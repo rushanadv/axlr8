@@ -24,6 +24,8 @@ export class SoundEngine {
   private muted = false;
   private volume = 0.8;
   private disposed = false;
+  private echo: GainNode | null = null;
+  private indoors = false;
   private lastGear = 1;
   private cutTimer = 0;
 
@@ -85,7 +87,12 @@ export class SoundEngine {
       slapTone.type = 'lowpass';
       slapTone.frequency.value = 1700;
       const slapGain = ctx.createGain();
-      slapGain.gain.value = 0.16;
+      slapGain.gain.value = this.indoors ? 0.62 : 0.16;
+      this.echo = slapGain;
+      // Under a roof some of it keeps going round
+      const again = ctx.createGain();
+      again.gain.value = 0.42;
+      slapTone.connect(again).connect(slap);
       this.car.connect(this.carLevel);
       this.car.connect(slap).connect(slapTone).connect(slapGain).connect(this.carLevel);
     } catch (err) {
@@ -151,7 +158,7 @@ export class SoundEngine {
       state: {
         rpm: Math.max(this.spec.idle, car.rpm * this.spec.redline),
         load: throttle,
-        engine: live ? 1 : mode === 'title' ? 0.35 : 0,
+        engine: live ? 1 : mode === 'lot' ? 0.35 : 0,
         slip: Math.max(slip, lock),
         lock: lock > 0 ? 1 : 0,
         speed: moving ? car.speedAbs : 0,
@@ -217,6 +224,66 @@ export class SoundEngine {
     this.burst(170, 0.8, 0.16 + 0.12 * k, 1.1 * k, 'lowpass');
     this.burst(1100, 0.9, 0.09 + 0.16 * k, 0.55 * k, 'bandpass');
     if (k > 0.35) this.burst(4200, 0.7, 0.3, 0.16 * k, 'bandpass');
+  }
+
+  /** Between bare walls everything rings. */
+  setIndoors(on: boolean): void {
+    if (this.indoors === on) return;
+    this.indoors = on;
+    if (this.ctx) this.echo?.gain.setTargetAtTime(on ? 0.62 : 0.16, this.ctx.currentTime, 0.4);
+  }
+
+  playStep(left: boolean): void {
+    this.burst(left ? 240 : 280, 0.9, 0.07, 0.16, 'lowpass');
+    this.burst(left ? 2100 : 2500, 1.2, 0.035, 0.035, 'bandpass');
+  }
+
+  /** The handle, then the door falling shut. */
+  playDoor(): void {
+    this.burst(2600, 2.5, 0.04, 0.16, 'bandpass');
+    window.setTimeout(() => {
+      this.burst(130, 0.9, 0.2, 1.0, 'lowpass');
+      this.burst(900, 0.8, 0.07, 0.28, 'bandpass');
+    }, 430);
+  }
+
+  /** The starter motor turning the engine over, for `length` seconds. */
+  playStarter(length: number): void {
+    if (!this.ctx || !this.cues) return;
+    const t = this.ctx.currentTime;
+    const out = this.ctx.createGain();
+    out.gain.setValueAtTime(0, t);
+    out.gain.linearRampToValueAtTime(0.2, t + 0.03);
+    out.gain.setValueAtTime(0.2, t + length - 0.06);
+    out.gain.linearRampToValueAtTime(0, t + length);
+    const tone = this.ctx.createBiquadFilter();
+    tone.type = 'bandpass';
+    tone.frequency.value = 1150;
+    tone.Q.value = 0.7;
+    // Every cylinder that comes up slows it for a moment
+    const beat = this.ctx.createOscillator();
+    beat.type = 'sine';
+    beat.frequency.setValueAtTime(9, t);
+    beat.frequency.linearRampToValueAtTime(13, t + length);
+    const pull = this.ctx.createGain();
+    pull.gain.value = 26;
+    beat.connect(pull);
+    for (const [hz, type, level] of [[205, 'sawtooth', 0.7], [412, 'square', 0.22], [1240, 'sawtooth', 0.12]] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.value = hz;
+      pull.connect(osc.detune);
+      pull.connect(osc.frequency);
+      const g = this.ctx.createGain();
+      g.gain.value = level;
+      osc.connect(g).connect(tone);
+      osc.start(t);
+      osc.stop(t + length);
+    }
+    tone.connect(out).connect(this.cues);
+    beat.start(t);
+    beat.stop(t + length);
+    this.burst(3000, 3, 0.03, 0.2, 'bandpass');
   }
 
   playReset(): void {

@@ -1,7 +1,7 @@
 import type { CarInput, CarState, CheckpointDef, CityData } from '../types';
 import { SpatialGrid, isInWater } from './spatialGrid';
 import { CAR_SPECS, type CarSpec } from './specs';
-import { ROAD, SURFACES, SurfaceMap } from './surface';
+import { ROAD, SURFACES, surfaceAt } from './surface';
 import { RoadHeight } from '../game/roadHeight';
 
 export const FIXED_DT = 1 / 120;
@@ -165,7 +165,6 @@ export class CarPhysics {
   private pitchVel = 0;
   private rollVel = 0;
   private spool = 0;
-  private readonly surfaces: SurfaceMap;
   /** Null where the ground is flat. */
   private readonly road: RoadHeight | null;
   /** Vertical push from crests and dips (m/s^2). */
@@ -177,7 +176,6 @@ export class CarPhysics {
   constructor(cityData: CityData, spatialGrid?: SpatialGrid) {
     this.cityData = cityData;
     this.grid = spatialGrid ?? new SpatialGrid(cityData.buildings, cityData.barriers);
-    this.surfaces = new SurfaceMap(cityData);
     this.road = cityData.mountain ? new RoadHeight(cityData) : null;
     this.prevState = createInitialState();
     this.currState = createInitialState();
@@ -520,7 +518,7 @@ export class CarPhysics {
       const sx = i % 2 ? HALF_TRACK : -HALF_TRACK;
       const px = s.x + fx * ax + rx * sx;
       const pz = s.z + fz * ax + rz * sx;
-      const kind = this.surfaces.at(px, pz);
+      const kind = this.road ? surfaceAt(this.road.outside(px, pz)) : ROAD;
       const surf = SURFACES[kind];
       if (kind > roughest) roughest = kind;
       this.wheelGrip[i] = surf.grip;
@@ -732,7 +730,7 @@ export class CarPhysics {
     // Dual-circle sliding collision against spatial grid (front + rear axle circles)
     let hitIntensity = 0;
     for (const reach of [CAR_HALF_AXLE, -CAR_HALF_AXLE]) {
-      const res = this.grid.resolveCircleCollision(s.x + fx * reach, s.z + fz * reach, CAR_RADIUS);
+      const res = this.grid.resolveCircleCollision(s.x + fx * reach, s.z + fz * reach, CAR_RADIUS, s.y);
       if (!res.hit) continue;
       s.x += res.pushX;
       s.z += res.pushZ;
@@ -803,7 +801,7 @@ export class CarPhysics {
     let autoReset = false;
     let autoResetReason: 'water' | 'stuck' | null = null;
 
-    if (isInWater(s.x, s.z, this.cityData.water, this.cityData.roads, this.cityData.route)) {
+    if (!(this.road && this.road.outside(s.x, s.z) < 2) && isInWater(s.x, s.z, this.cityData.water, this.cityData.roads, this.cityData.route)) {
       autoReset = true;
       autoResetReason = 'water';
     } else if (s.stuckTimer > 2.5) {
@@ -825,6 +823,7 @@ export class CarPhysics {
 
   private queryStreetName(x: number, z: number): string {
     const route = this.cityData.route;
+    if (this.road) return route[Math.round((this.currState.along / this.cityData.routeLength) * route.length) % route.length].street;
     let bestDistSq = Infinity;
     let bestStreet = '';
 

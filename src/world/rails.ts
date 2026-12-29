@@ -1,20 +1,24 @@
 import * as THREE from 'three';
 import { railEdges, smoothCircuit, type RailPoint } from '../game/circuit';
+import { Lot } from '../game/lot';
 import { buildRacingLine } from '../game/racingLine';
 import type { CityData } from '../types';
 import { COVER_GLSL, DAYLIGHT_GLSL, LAYER_NEAR_CASTER, patchDaylight, sunUniforms } from './atmosphere';
 import { LAYER_MAIN_ONLY } from './vegetation';
 
 export interface RailsHandle {
+  /** Opens or closes the way out of the car park. */
+  setGate: (open: boolean) => void;
   group: THREE.Group;
-  update: (car: THREE.Vector3) => void;
+  update: (car: THREE.Vector3, eye: THREE.Vector3, all?: boolean) => void;
   dispose: () => void;
 }
 
 const FOOT = 0.3;
 const TOP = 1.2;
 const THICK = 0.09;
-const CHUNK = 96; // points per mesh, so that the part of the lap out of view is skipped
+const CHUNK = 96; // points per mesh
+const REACH = 800; // stretches closer than this to the eye are built (m)
 
 const GLASS_VERT = /* glsl */ `
   attribute vec3 aRail; // metres along the lap, how hard to brake here (0..1), height above the road
@@ -84,7 +88,7 @@ const GLASS_FRAG = /* glsl */ `
   }
 `;
 
-/** Glass rails on a steel foot along both sides of the whole lap, across every side street and bridge. */
+/** Glass rails on a steel foot along both sides of the lap, across every side street and bridge. */
 export function buildRails(data: CityData): RailsHandle {
   const group = new THREE.Group();
   group.name = 'rails';
@@ -123,14 +127,19 @@ export function buildRails(data: CityData): RailsHandle {
 
   const edges = railEdges(pts);
 
-  for (let from = 0; from < n; from += CHUNK) {
+  /** One stretch of both rails. */
+  const lot = new Lot(data.route);
+  const gate = edges[0].map((e) => lot.isGate(e.x, e.z));
+  let open = false;
+  const build = (from: number): THREE.Mesh[] => {
     const to = Math.min(n, from + CHUNK);
     const gPos: number[] = [];
     const gNor: number[] = [];
     const gRail: number[] = [];
     const mPos: number[] = [];
     const mNor: number[] = [];
-    edges.forEach((edge) => {
+    edges.forEach((edge, left) => {
+      const away = (i: number) => open && left === 0 && gate[i];
       const quad = (a: RailPoint, b: RailPoint, o0: number, y0: number, o1: number, y1: number, nx: number, ny: number, nz: number) => {
         const c = [
           [a.x + a.ox * o0, a.y + y0, a.z + a.oz * o0], [b.x + b.ox * o0, b.y + y0, b.z + b.oz * o0],
@@ -146,6 +155,7 @@ export function buildRails(data: CityData): RailsHandle {
         }
       };
       for (let i = from; i < to; i++) {
+        if (away(i)) continue;
         const a = edge[i];
         const b = edge[(i + 1) % n];
         const s0 = pts[i].s;
@@ -171,6 +181,7 @@ export function buildRails(data: CityData): RailsHandle {
       for (let s = Math.ceil(pts[from].s / 4.8) * 4.8, i = from; i < to; i++) {
         const s1 = i + 1 === n ? data.routeLength : pts[i + 1].s;
         for (; s < s1; s += 4.8) {
+          if (away(i)) continue;
           const t = (s - pts[i].s) / (s1 - pts[i].s || 1);
           const a = edge[i];
           const b = edge[(i + 1) % n];
@@ -203,14 +214,52 @@ export function buildRails(data: CityData): RailsHandle {
       m.matrixAutoUpdate = false;
       group.add(m);
     }
-    own.push(gg, mg);
-  }
+    return [panels, frame];
+  };
+
+  // Only the stretches near the eye exist: one is made per frame, before it can be seen
+  const starts = Array.from({ length: Math.ceil(n / CHUNK) }, (_, i) => i * CHUNK);
+  const near = starts.map((from) => pts[Math.min(n - 1, from + CHUNK / 2)]);
+  const made = new Map<number, THREE.Mesh[]>();
+  const look = (eye: THREE.Vector3, all: boolean) => {
+    for (const from of starts) {
+      const p = near[from / CHUNK];
+      const d = Math.hypot(p.x - eye.x, p.z - eye.z);
+      const has = made.get(from);
+      if (has && d > REACH + 250) {
+        for (const m of has) {
+          group.remove(m);
+          m.geometry.dispose();
+        }
+        made.delete(from);
+      } else if (!has && d < REACH) {
+        made.set(from, build(from));
+        if (!all) return;
+      }
+    }
+  };
 
   return {
     group,
-    update: (car) => {
-      uCar.value.copy(car);
+    setGate: (next) => {
+      if (open === next) return;
+      open = next;
+      for (const [from, meshes] of made) {
+        if (!gate.slice(from, from + CHUNK).some(Boolean)) continue;
+        for (const m of meshes) {
+          group.remove(m);
+          m.geometry.dispose();
+        }
+        made.set(from, build(from));
+      }
     },
-    dispose: () => own.forEach((d) => d.dispose()),
+    update: (car, eye, all = false) => {
+      uCar.value.copy(car);
+      look(eye, all);
+    },
+    dispose: () => {
+      own.forEach((d) => d.dispose());
+      for (const m of [...made.values()].flat()) m.geometry.dispose();
+    },
   };
 }

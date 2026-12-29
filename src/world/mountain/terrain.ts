@@ -1,61 +1,28 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityData } from '../../types';
 import { LAYER_CITY_CASTER, castsShadow, patchDaylight, sunUniforms } from '../atmosphere';
 import { HeightField } from '../../game/heightField';
 import { Ground, SHELF } from './ground';
-
-const BLOCK = 80;
-const FINE = 2.5;
-const COARSE = 10;
-/** Fine ground reaches this far from the road. */
-const FINE_REACH = 74;
+import type { Piece } from './landShape';
 
 export interface Land {
   group: THREE.Group;
+  update: (camera: THREE.Camera) => void;
   dispose: () => void;
 }
 
-/** One square of ground with its edges folded down, so that squares of different detail never show a gap. */
-function patch(x0: number, z0: number, size: number, cell: number, height: (x: number, z: number) => number, skirt: number, near: (x: number, z: number) => number): THREE.BufferGeometry {
-  const n = Math.round(size / cell);
-  const w = n + 3;
-  const h = new Float32Array(w * w);
-  for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) h[j * w + i] = height(x0 + (i - 1) * cell, z0 + (j - 1) * cell);
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const road: number[] = [];
-  const idx: number[] = [];
-  const row = n + 3;
-  for (let j = 0; j < row; j++) {
-    for (let i = 0; i < row; i++) {
-      const ci = Math.max(1, Math.min(n + 1, i));
-      const cj = Math.max(1, Math.min(n + 1, j));
-      const fold = ci !== i || cj !== j;
-      const x = x0 + (ci - 1) * cell;
-      const z = z0 + (cj - 1) * cell;
-      pos.push(x, h[cj * w + ci] - (fold ? skirt : 0), z);
-      const dx = (h[cj * w + ci - 1] - h[cj * w + ci + 1]) / (2 * cell);
-      const dz = (h[(cj - 1) * w + ci] - h[(cj + 1) * w + ci]) / (2 * cell);
-      const l = Math.hypot(dx, 1, dz);
-      nor.push(dx / l, 1 / l, dz / l);
-      road.push(near(x, z));
-      if (i < row - 1 && j < row - 1) {
-        const a = j * row + i;
-        idx.push(a, a + row, a + row + 1, a, a + row + 1, a + 1);
-      }
-    }
-  }
+export function landGeometry(p: Piece): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('aRoad', new THREE.Float32BufferAttribute(road, 1));
-  g.setIndex(idx);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p.pos as number[], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(p.nor as number[], 3));
+  g.setAttribute('aRoad', new THREE.Float32BufferAttribute(p.road as number[], 1));
+  g.setIndex(new THREE.BufferAttribute(p.idx instanceof Uint32Array ? p.idx : Uint32Array.from(p.idx), 1));
+  g.computeBoundingSphere();
   return g;
 }
 
 /** Forest floor, grass, bare earth and concrete-framed banks, chosen by steepness and distance from the road. */
-function groundMaterial(): THREE.MeshStandardMaterial {
+export function groundMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
   patchDaylight(mat, (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -133,10 +100,13 @@ function groundMaterial(): THREE.MeshStandardMaterial {
   return mat;
 }
 
-/** The volcano on the horizon: forest at the foot, bare cinder above it and the first snow of the year on top. */
-function fujiMaterial(): THREE.ShaderMaterial {
+/** The volcano on the horizon: forest at the foot, bare cinder above it and deep snow on top. */
+function fujiMaterial(summit: THREE.Vector2): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { ...sunUniforms },
+    uniforms: { ...sunUniforms, uSummit: { value: summit } },
+    depthWrite: false,
+    // Its foot melts into the mist. Blended by hand, as it has to be drawn before the hills in front of it
+    blending: THREE.CustomBlending,
     vertexShader: /* glsl */ `
       attribute float aHeight;
       varying vec3 vPos;
@@ -146,87 +116,57 @@ function fujiMaterial(): THREE.ShaderMaterial {
         vPos = position;
         vNor = normal;
         vHigh = aHeight;
-        gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform sampler2D uNoise;
+      uniform vec2 uSummit;
       varying vec3 vPos;
       varying vec3 vNor;
       varying float vHigh;
       void main() {
         vec3 n = normalize(vNor);
-        float streak = texture2D(uNoise, vPos.xz * 0.0021).b * 0.6 + texture2D(uNoise, vPos.xz * 0.009).g * 0.4;
+        // Snow lies in the gullies, which all run down from the summit
+        vec2 out2 = vPos.xz - uSummit;
+        float round = atan(out2.x, -out2.y);
+        float streak = texture2D(uNoise, vec2(round * 0.9, vHigh * 0.00006)).b * 0.55 + texture2D(uNoise, vec2(round * 2.7, vHigh * 0.00016)).b * 0.45;
         vec3 col = mix(vec3(0.045, 0.060, 0.045), vec3(0.120, 0.085, 0.080), smoothstep(1500.0, 2300.0, vHigh + streak * 500.0));
-        col = mix(col, vec3(0.80, 0.83, 0.88), smoothstep(2850.0, 3150.0, vHigh + (streak - 0.5) * 1700.0));
+        col = mix(col, vec3(0.90, 0.93, 0.98), smoothstep(2350.0, 2750.0, vHigh + (streak - 0.5) * 1900.0));
         col = col * (uSunColor * 0.30 * max(dot(n, uSunDir), 0.0) + vec3(0.36, 0.44, 0.58));
         // Thinner haze than the game's own, which would swallow it: autumn mornings are that clear
         vec3 haze = mix(vec3(0.62, 0.71, 0.80), vec3(0.42, 0.56, 0.75), smoothstep(400.0, 3600.0, vHigh));
-        gl_FragColor = vec4(mix(col, haze, mix(0.84, 0.50, smoothstep(300.0, 3000.0, vHigh))), 1.0);
+        gl_FragColor = vec4(mix(col, haze, mix(0.90, 0.22, smoothstep(900.0, 2700.0, vHigh))), smoothstep(1250.0, 2500.0, vHigh));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
 }
 
-/** How far away the volcano is drawn. Its real distance is 28 km; the size in the sky stays the same. */
-const FUJI_AT = 8600;
+/**
+ * How much nearer the volcano is drawn than it stands. It is moved with the camera so that it always appears exactly
+ * where and as large as the real one would, 17 km away, without the far end of the view having to reach that far.
+ */
+const NEARER = 0.2;
 
-export function buildLand(data: CityData, ground: Ground): Land {
+/** What never leaves: far hills, the volcano and the concrete along the road. */
+export function buildLand(data: CityData, ground: Ground, mat: THREE.Material, mapped: { west: number; east: number; north: number; south: number }): Land {
   const group = new THREE.Group();
   group.name = 'land';
   const own: Array<{ dispose: () => void }> = [];
-  const mat = groundMaterial();
-  own.push(mat);
-  const { near, far, fuji } = data.mountain!;
-
-  const add = (geo: THREE.BufferGeometry, material: THREE.Material, caster: boolean) => {
+  const { far, fuji, seaLevel } = data.mountain!;
+  const add = (geo: THREE.BufferGeometry, material: THREE.Material) => {
     const mesh = new THREE.Mesh(geo, material);
     mesh.matrixAutoUpdate = false;
-    if (caster) castsShadow(mesh, LAYER_CITY_CASTER);
     group.add(mesh);
     own.push(geo);
     return mesh;
   };
-  const toRoad = (x: number, z: number) => {
-    const r = ground.road(x, z);
-    return r ? r.d - r.half : 90;
-  };
 
-  // The mapped square in blocks, fine along the road
-  const [west, north] = [near.x0, near.z0];
-  const across = Math.floor(((near.cols - 1) * near.cell) / BLOCK);
-  const down = Math.floor(((near.rows - 1) * near.cell) / BLOCK);
-  const fine = new Set<number>();
-  for (const p of ground.circuit) {
-    const reach = FINE_REACH + p.halfWidth;
-    for (let i = Math.floor((p.x - reach - west) / BLOCK); i <= Math.floor((p.x + reach - west) / BLOCK); i++) {
-      for (let j = Math.floor((p.z - reach - north) / BLOCK); j <= Math.floor((p.z + reach - north) / BLOCK); j++) fine.add(j * across + i);
-    }
-  }
-  // Joined up into larger pieces of one kind, which are quicker to draw
-  const height = (x: number, z: number) => ground.height(x, z);
-  const pieces = new Map<string, THREE.BufferGeometry[]>();
-  for (let j = 0; j < down; j++) {
-    for (let i = 0; i < across; i++) {
-      const cell = fine.has(j * across + i) ? FINE : COARSE;
-      const join = cell === FINE ? 3 : 6;
-      const key = `${cell},${Math.floor(i / join)},${Math.floor(j / join)}`;
-      if (!pieces.has(key)) pieces.set(key, []);
-      pieces.get(key)!.push(patch(west + i * BLOCK, north + j * BLOCK, BLOCK, cell, height, 4, toRoad));
-    }
-  }
-  for (const list of pieces.values()) {
-    const joined = mergeGeometries(list);
-    joined.computeBoundingSphere();
-    add(joined, mat, true);
-    for (const g of list) g.dispose();
-  }
-
-  // Beyond it, coarse hills out to the horizon with a hole where the detailed ground is
+  // Coarse hills out to the horizon with a hole where the mapped squares are
   const hills = new HeightField(far);
-  const [east, south] = [west + across * BLOCK, north + down * BLOCK];
+  const { west, east, north, south } = mapped;
   const pos: number[] = [];
   const idx: number[] = [];
   for (let j = 0; j < far.rows; j++) {
@@ -234,11 +174,8 @@ export function buildLand(data: CityData, ground: Ground): Land {
       const x = far.x0 + i * far.cell;
       const z = far.z0 + j * far.cell;
       const inside = Math.min(x - west, east - x, z - north, south - z);
-      // Tucked under the edge of the detailed ground, so that the two overlap
-      // The ridges behind stand a third taller than life, growing with distance so that the join stays true
-      const y = hills.at(x, z);
-      const lift = 1 + 0.34 * THREE.MathUtils.smoothstep(-inside, 0, 1400);
-      pos.push(x, (y > 0 ? y * lift : y) - (inside > 0 ? 6 + inside * 0.2 : 0), z);
+      // Tucked under the edge of the mapped ground, so that the two overlap
+      pos.push(x, hills.at(x, z) - (inside > 0 ? 6 + inside * 0.2 : 0), z);
       if (i && j && inside < far.cell * 1.5) {
         const d = j * far.cols + i;
         idx.push(d - far.cols - 1, d - 1, d, d - far.cols - 1, d, d - far.cols);
@@ -250,22 +187,18 @@ export function buildLand(data: CityData, ground: Ground): Land {
   outer.setAttribute('aRoad', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(90), 1));
   outer.setIndex(idx);
   outer.computeVertexNormals();
-  add(outer, mat, true);
+  castsShadow(add(outer, mat), LAYER_CITY_CASTER);
 
-  // The volcano, pulled closer and shrunk to match
   const cone = new HeightField(fuji);
-  const gap = Math.hypot(fuji.x, fuji.z);
-  const k = FUJI_AT / gap;
   const fp: number[] = [];
   const fh: number[] = [];
   const fi: number[] = [];
-  const seaLevel = 726;
   for (let j = 0; j < fuji.rows; j++) {
     for (let i = 0; i < fuji.cols; i++) {
       const x = fuji.x0 + i * fuji.cell;
       const z = fuji.z0 + j * fuji.cell;
       const y = cone.at(x, z);
-      fp.push(x * k, (y - 61) * k, z * k); // 61 m of it is behind the curve of the Earth
+      fp.push(x, y - 20, z); // 20 m of it is behind the curve of the Earth
       fh.push(y + seaLevel);
       if (i && j) {
         const d = j * fuji.cols + i;
@@ -278,13 +211,26 @@ export function buildLand(data: CityData, ground: Ground): Land {
   fg.setAttribute('aHeight', new THREE.Float32BufferAttribute(fh, 1));
   fg.setIndex(fi);
   fg.computeVertexNormals();
-  const fm = fujiMaterial();
+  const fm = fujiMaterial(new THREE.Vector2(fuji.x, fuji.z));
   own.push(fm);
-  add(fg, fm, false).name = 'fuji';
+  const volcano = add(fg, fm);
+  volcano.name = 'fuji';
+  volcano.renderOrder = -10; // straight after the sky; everything else is in front of it
+  volcano.frustumCulled = false;
+  const at = new THREE.Vector3();
+  const place = (camera: THREE.Camera) => {
+    at.setFromMatrixPosition(camera.matrixWorld).multiplyScalar(1 - NEARER);
+    volcano.matrix.makeScale(NEARER, NEARER, NEARER).setPosition(at);
+    volcano.matrixWorld.copy(volcano.matrix);
+  };
+  volcano.onBeforeRender = (_r, _s, camera) => {
+    place(camera);
+    volcano.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, volcano.matrixWorld);
+  };
 
-  add(shoulder(ground), shoulderMaterial(own), false).name = 'shoulder';
+  add(shoulder(ground), shoulderMaterial(own)).name = 'shoulder';
 
-  return { group, dispose: () => own.forEach((d) => d.dispose()) };
+  return { group, update: place, dispose: () => own.forEach((d) => d.dispose()) };
 }
 
 function shoulderMaterial(own: Array<{ dispose: () => void }>): THREE.Material {
@@ -338,6 +284,7 @@ function shoulder(ground: Ground): THREE.BufferGeometry {
     const w = steps.length;
     for (let i = 0; i < n; i++) {
       for (let c = 0; c < w - 1; c++) {
+        if (c > 1 && lap[i].bridge) continue;
         const a = base + i * w + c;
         if (side > 0) idx.push(a, a + 1, a + w + 1, a, a + w + 1, a + w);
         else idx.push(a, a + w + 1, a + 1, a, a + w, a + w + 1);

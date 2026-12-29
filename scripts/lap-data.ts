@@ -16,18 +16,16 @@ import type { CityData } from '../src/types';
 
 /** Straight-line figures on an endless empty road. */
 function measure(spec: (typeof CAR_SPECS)[number]) {
-  const data = JSON.parse(fs.readFileSync('public/city.json', 'utf8')) as CityData;
-  const open = { ...data, buildings: [], barriers: [], water: [], checkpoints: [data.checkpoints[0]] } as unknown as CityData;
+  const data = JSON.parse(fs.readFileSync(`public/${TRACKS[0].file}`, 'utf8')) as CityData;
+  const open = { ...data, mountain: undefined, buildings: [], barriers: [], water: [], checkpoints: [data.checkpoints[0]] } as unknown as CityData;
   const p = new CarPhysics(open);
   p.setSpec(spec);
   p.resetToCheckpoint(open.checkpoints[0]);
   const drive = { throttle: 1, brake: 0, steer: 0, handbrake: false };
   let to100 = 0;
   let to200 = 0;
-  // Standing start over 400 m: metres covered at every tenth of a second
-  const run = [0];
+  // Standing start over 400 m
   let to400 = 0;
-  let v400 = 0;
   const from = { ...p.getState() };
   for (let i = 1; i <= 120 * 45; i++) {
     p.stepFixed(drive);
@@ -37,11 +35,10 @@ function measure(spec: (typeof CAR_SPECS)[number]) {
     if (!to400) {
       const s = p.getState();
       const metres = Math.hypot(s.x - from.x, s.z - from.z);
-      if (i % 12 === 0) run.push(Math.round(metres * 10) / 10);
-      if (metres >= 400) [to400, v400] = [i / 120, v];
+      if (metres >= 400) to400 = i / 120;
     }
   }
-  return { to100: Math.round(to100 * 10) / 10, to200: Math.round(to200 * 10) / 10, top: Math.round(p.getState().speedKmh), to400: Math.round(to400 * 100) / 100, v400: Math.round(v400), run };
+  return { to100: Math.round(to100 * 10) / 10, to200: Math.round(to200 * 10) / 10, top: Math.round(p.getState().speedKmh), to400: Math.round(to400 * 100) / 100 };
 }
 
 const out: Record<string, unknown> = {};
@@ -68,11 +65,13 @@ for (const track of TRACKS) {
     let top = 0;
     let past = 0;
     const at: number[] = [];
-    while (t < 400 && prog < n) {
+    while (t < 1200 && prog < n) {
       const s = p.getState();
       let b = 0;
       let bs = Infinity;
-      for (let i = 0; i < n; i++) {
+      // Only the stretch the car is on: the lap crosses over its own tunnel
+      for (let k = last < 0 ? 0 : last - 12; k < (last < 0 ? n : last + 13); k++) {
+        const i = (k + n) % n;
         const q = (route[i].x - s.x) ** 2 + (route[i].z - s.z) ** 2;
         if (q < bs) {
           bs = q;

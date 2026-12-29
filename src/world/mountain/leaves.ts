@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DAYLIGHT_GLSL, sunUniforms } from '../atmosphere';
-import { LAYER_MAIN_ONLY, makeRand } from '../vegetation';
+import { makeRand } from '../rand';
+import { LAYER_MAIN_ONLY } from '../vegetation';
 
 const COUNT = 420;
 /** Side of the box of air around the camera that the leaves fall through. */

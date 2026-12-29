@@ -3,14 +3,15 @@ import type { CarInput, CarState, CheckpointDef, CityData, GameMode, LapResult, 
 import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
 import type { DriftView } from '../game/drift';
 import type { Medal } from '../game/medals';
-import { PauseMenu } from './menu';
+import { PauseMenu, type MenuView } from './menu';
 import type { NowPlaying } from '../music/player';
 import type { Options } from '../options';
 import { Climb } from './climb';
-import { drawIntroMapOverlay, Minimap } from './minimap';
+import { Minimap } from './minimap';
 import { Dial } from './dial';
 import type { TrackInfo } from '../tracks';
 import { TouchControls } from './touch';
+import circuits from '../landing/circuits.json';
 import './hud.css';
 
 export interface HudCallbacks {
@@ -18,18 +19,15 @@ export interface HudCallbacks {
   onOptions: (change: Partial<Options>) => void;
   /** The pause and options screen opened or closed. */
   onMenu: (open: boolean) => void;
-  onRace: () => void;
   onSelectCar: (id: string) => void;
   onResume: () => void;
   onRestart: () => void;
-  onTitle: () => void;
+  /** Back to the car park. */
+  onQuit: () => void;
   onPause: () => void;
   onResetCar: () => void;
   onToggleQuality: () => void;
   onToggleMute: () => void;
-  onReplayIntro: () => void;
-  onSkipIntro: () => void;
-  onGarage: () => void;
   onShiftUp: () => void;
   onShiftDown: () => void;
   onShare: () => Promise<'copied' | 'shared' | 'failed'>;
@@ -63,9 +61,6 @@ export class HudController {
   private readonly climb: Climb | null;
   private readonly touch: TouchControls;
 
-  private readonly introCanvas: HTMLCanvasElement;
-  private readonly titleEl: HTMLDivElement;
-  private readonly titleBestEl: HTMLDivElement;
   private readonly countdownEl: HTMLDivElement;
   private readonly countdownNumEl: HTMLDivElement;
   private readonly racingEl: HTMLDivElement;
@@ -93,6 +88,7 @@ export class HudController {
   private readonly resultsTopSpeedEl: HTMLSpanElement;
   private readonly resultsSplitsEl: HTMLDivElement;
 
+  private readonly cardEl = document.createElement('div');
   private readonly goalEl = document.createElement('div');
   private readonly gapEl = document.createElement('span');
   private readonly resultsMedalEl = document.createElement('div');
@@ -103,10 +99,12 @@ export class HudController {
   private readonly muteButtons: HTMLButtonElement[] = [];
   private readonly qualityButtons: HTMLButtonElement[] = [];
 
-  private mode: GameMode = 'title';
+  private mode: GameMode = 'lot';
+  private pausedInLot = false;
   private hudVisible = true;
-  private readonly garageBtn: HTMLButtonElement;
-  private readonly carButtons = new Map<string, HTMLButtonElement>();
+  private driving = false;
+  private readonly promptEl = document.createElement('div');
+  private readonly fadeEl = document.createElement('div');
   private toastTimeout: number | null = null;
   private lastCountdownShown: number | null = null;
   private driveHintDismissed = false;
@@ -128,93 +126,7 @@ export class HudController {
       this.root.classList.add('hud-root-touch');
     }
 
-    // 1. Intro cartographic map canvas
-    this.introCanvas = document.createElement('canvas');
-    this.introCanvas.className = 'hud-intro-canvas';
-    this.introCanvas.hidden = true;
-    this.introCanvas.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.callbacks.onSkipIntro();
-    });
-
-    // 2. Title Screen
-    this.titleEl = document.createElement('div');
-    this.titleEl.className = 'hud-title';
-    this.titleEl.hidden = true;
-
-    const titleTop = document.createElement('div');
-    titleTop.className = 'title-top';
-
-    const tracksLink = document.createElement('a');
-    tracksLink.className = 'title-tracks';
-    tracksLink.href = `./index.html#${track.id}`;
-    tracksLink.textContent = 'All tracks';
-    const titleMusicBtn = this.makeActionButton('Music', () => {
-      this.openMenu();
-      this.menu.element.querySelector<HTMLInputElement>('#music-link')?.focus();
-    });
-    const titleOptionsBtn = this.makeActionButton('Controls and options', () => this.openMenu());
-    this.garageBtn = this.makeActionButton('Garage', () => this.callbacks.onGarage());
-    titleTop.append(tracksLink, this.garageBtn, titleMusicBtn, titleOptionsBtn);
-
-    const titleCenter = document.createElement('div');
-    titleCenter.className = 'title-center';
-
-    const wordmark = document.createElement('h1');
-    wordmark.className = 'title-wordmark';
-    wordmark.textContent = 'axlr8';
-
-    const subtitle = document.createElement('p');
-    subtitle.className = 'title-subtitle';
-    subtitle.textContent = `${track.name}, ${(cityData.routeLength / 1000).toFixed(1)} km`;
-
-    const actions = document.createElement('div');
-    actions.className = 'title-actions';
-
-    const raceBtn = document.createElement('button');
-    raceBtn.type = 'button';
-    raceBtn.className = 'hud-btn hud-btn-primary';
-    raceBtn.textContent = 'Race';
-    raceBtn.setAttribute('aria-label', 'Start race');
-    raceBtn.addEventListener('click', () => this.callbacks.onRace());
-
-    this.titleBestEl = document.createElement('div');
-    this.titleBestEl.className = 'title-best';
-    this.titleBestEl.hidden = true;
-
-    const picker = document.createElement('div');
-    picker.className = 'title-cars';
-    picker.setAttribute('role', 'group');
-    picker.setAttribute('aria-label', 'Choose your car');
-    for (const spec of CAR_SPECS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'title-car';
-      const name = document.createElement('span');
-      name.className = 'title-car-name';
-      name.textContent = spec.name;
-      const blurb = document.createElement('span');
-      blurb.className = 'title-car-blurb';
-      blurb.textContent = spec.blurb;
-      btn.append(name, blurb);
-      btn.addEventListener('click', (e) => {
-        this.callbacks.onSelectCar(spec.id);
-        if (e.detail > 0) btn.blur(); // after a mouse or touch pick, Enter starts the race
-      });
-      this.carButtons.set(spec.id, btn);
-      picker.append(btn);
-    }
-
-    this.goalEl.className = 'title-goal';
-    actions.append(raceBtn, this.goalEl, this.titleBestEl);
-    titleCenter.append(wordmark, subtitle);
-
-    const titleBottom = document.createElement('div');
-    titleBottom.className = 'title-bottom';
-    titleBottom.append(picker, actions);
-    this.titleEl.append(titleTop, titleCenter, titleBottom);
-
-    // 3. Countdown
+    // 1. Countdown
     this.countdownEl = document.createElement('div');
     this.countdownEl.className = 'hud-countdown';
     this.countdownEl.hidden = true;
@@ -222,7 +134,7 @@ export class HudController {
     this.countdownNumEl.className = 'countdown-num';
     this.countdownEl.append(this.countdownNumEl);
 
-    // 4. Racing HUD
+    // 2. Racing HUD
     this.racingEl = document.createElement('div');
     this.racingEl.className = 'hud-racing';
     this.racingEl.hidden = true;
@@ -305,13 +217,22 @@ export class HudController {
     this.racingEl.append(tl, tc, tr, this.minimap.element, br, this.hintsEl);
     if (this.climb) this.racingEl.append(this.climb.element);
 
-    // 5. Pause and options screen
+    this.promptEl.className = 'hud-prompt';
+    this.promptEl.setAttribute('role', 'status');
+    this.promptEl.hidden = true;
+    this.fadeEl.className = 'hud-fade';
+    this.fadeEl.hidden = true;
+    this.cardEl.className = 'hud-card';
+    this.cardEl.setAttribute('role', 'status');
+    this.goalEl.className = 'hud-goal';
+    this.root.append(this.fadeEl, this.cardEl, this.promptEl);
+
+    // 3. Pause and options screen
     this.menu = new PauseMenu(track, music, {
       onClose: () => this.closeMenu(),
       onRestart: () => this.callbacks.onRestart(),
       onResetCar: () => this.callbacks.onResetCar(),
-      onTitle: () => this.callbacks.onTitle(),
-      onReplayIntro: () => this.callbacks.onReplayIntro(),
+      onQuit: () => this.callbacks.onQuit(),
       onSelectCar: (id) => this.callbacks.onSelectCar(id),
       onToggleHud: () => this.toggleHudVisible(),
       onToggleMute: () => this.callbacks.onToggleMute(),
@@ -320,7 +241,7 @@ export class HudController {
     });
     this.menu.setHud(true);
 
-    // 6. Results modal
+    // 4. Results modal
     this.resultsEl = document.createElement('div');
     this.resultsEl.className = 'hud-modal';
     this.resultsEl.hidden = true;
@@ -375,29 +296,25 @@ export class HudController {
     againBtn.className = 'hud-btn hud-btn-primary hud-btn-full';
     againBtn.textContent = 'Race again';
     againBtn.addEventListener('click', () => this.callbacks.onRestart());
-    const resTitleBtn = this.makeActionButton('Title', () => this.callbacks.onTitle());
-    resTitleBtn.classList.add('hud-btn-full');
+    const garageBtn = this.makeActionButton('Back to the garage', () => this.callbacks.onQuit());
     this.shareBtn = this.makeActionButton('Challenge a friend', () => {
       this.shareBtn.blur(); // so that Enter goes back to racing
       void this.callbacks.onShare().then((how) => {
         this.shareBtn.textContent = how === 'copied' ? 'Link copied' : how === 'failed' ? 'Could not copy the link' : 'Challenge a friend';
       });
     });
-    resTitleBtn.classList.remove('hud-btn-full');
-    resActions.append(againBtn, this.shareBtn, resTitleBtn);
+    resActions.append(againBtn, this.shareBtn, garageBtn);
 
     resPanel.append(resHeadRow, this.resultsTimeEl, this.resultsMedalEl, resStats, this.resultsSplitsEl, resActions);
     this.resultsEl.append(resPanel);
 
     // Mount all overlays into #ui-root (note #osm-credit sits outside #ui-root)
     this.root.append(
-      this.titleEl,
       this.racingEl,
       this.touch.element,
       this.countdownEl,
       this.menu.element,
       this.resultsEl,
-      this.introCanvas,
     );
   }
 
@@ -432,14 +349,15 @@ export class HudController {
   }
 
   setMode(mode: GameMode, bestLapMs?: number | null): void {
+    if (mode === 'paused' && this.mode !== 'paused') this.pausedInLot = this.mode === 'lot';
     this.mode = mode;
-    this.introCanvas.hidden = mode !== 'intro';
-    this.titleEl.hidden = mode !== 'title';
+    this.cardEl.hidden = mode !== 'lot';
     if (mode === 'paused') this.openMenu();
     else if (this.menu.isOpen()) this.hideMenu();
     this.resultsEl.hidden = mode !== 'results';
 
-    const showRacingHud = mode === 'countdown' || mode === 'racing';
+    const showRacingHud = mode === 'countdown' || mode === 'racing' || (mode === 'lot' && this.driving);
+    this.promptEl.hidden = mode !== 'lot';
     this.racingEl.hidden = !showRacingHud || !this.hudVisible;
 
     if (showRacingHud && this.hudVisible) {
@@ -466,23 +384,72 @@ export class HudController {
     }
   }
 
-  /** Clears the title away while the garage is open. */
+  /** In the car park the instruments come on with the engine. */
+  setDriving(on: boolean): void {
+    this.driving = on;
+    this.promptEl.classList.toggle('is-driving', on);
+    if (this.mode === 'lot') this.setMode('lot');
+  }
+
+  /** What can be done right now in the car park, and with which key. */
+  setPrompt(rows: Array<[key: string, what: string]>): void {
+    this.promptEl.replaceChildren(...rows.map(([key, what]) => {
+      const row = document.createElement('span');
+      if (key) {
+        const cap = document.createElement('kbd');
+        cap.textContent = key;
+        row.append(cap);
+      }
+      row.append(what);
+      return row;
+    }));
+    this.promptEl.classList.toggle('is-visible', rows.length > 0);
+  }
+
+  setFade(dark: number): void {
+    this.fadeEl.hidden = dark <= 0.002;
+    this.fadeEl.style.opacity = String(dark);
+  }
+
+  /** Clears everything away while the cars are looked at up close. */
   setGarage(open: boolean): void {
-    this.titleEl.hidden = open || this.mode !== 'title';
-    if (!open && !this.titleEl.hidden) this.garageBtn.focus({ preventScroll: true });
+    this.cardEl.hidden = this.promptEl.hidden = open || this.mode !== 'lot';
+  }
+
+  /** The car in front of you in the car park. */
+  setCard(id: string | null): void {
+    const car = CAR_SPECS.find((c) => c.id === id);
+    this.cardEl.classList.toggle('is-visible', car !== undefined);
+    if (!car) return;
+    const name = document.createElement('h2');
+    name.textContent = car.name;
+    const about = document.createElement('p');
+    about.textContent = car.blurb;
+    const m = circuits.cars[car.id];
+    const top = this.units === 'mph' ? `${this.speed(m.top)} mph` : `${m.top} km/h`;
+    const figures = document.createElement('dl');
+    for (const [what, value] of [['0 to 100 km/h', `${m.to100.toFixed(1)} s`], ['Top speed', top]]) {
+      const cell = document.createElement('div');
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = what;
+      dd.textContent = value;
+      cell.append(dt, dd);
+      figures.append(cell);
+    }
+    this.cardEl.replaceChildren(name, about, figures, this.goalEl);
   }
 
   /** Pauses first when a lap is running, so that there is one way in. */
-  openMenu(): void {
+  openMenu(view?: MenuView): void {
     if (this.menu.isOpen()) return;
     const f = this.lastFlow;
-    const paused = this.mode === 'paused';
-    this.titleEl.hidden = true;
+    const paused = this.mode === 'paused' && !this.pausedInLot;
     this.resultsEl.hidden = true;
     this.menu.show({
-      lap: paused ? { street: this.lastCar?.streetName ?? this.cityData.route[0].street, timeMs: f?.lapTimeMs ?? 0, checkpoint: this.shownCheckpoint, total: this.cityData.checkpoints.length, x: this.lastCar?.x ?? this.cityData.route[0].x, z: this.lastCar?.z ?? this.cityData.route[0].z, yaw: this.lastCar?.yaw ?? 0 } : null,
+      lap: paused ? { street: this.lastCar?.streetName ?? this.cityData.route[0].street, timeMs: f?.lapTimeMs ?? 0, checkpoint: this.shownCheckpoint, total: this.cityData.checkpoints.length, along: this.shownCheckpoint <= 1 && (this.lastCar?.along ?? 0) > this.cityData.routeLength * 0.97 ? 0 : (this.lastCar?.along ?? 0) } : null,
       bestMs: this.bestMs,
-    });
+    }, view);
     this.callbacks.onMenu(true);
   }
 
@@ -490,7 +457,6 @@ export class HudController {
   closeMenu(): void {
     if (!this.menu.isOpen()) return;
     this.hideMenu();
-    this.titleEl.hidden = this.mode !== 'title';
     this.resultsEl.hidden = this.mode !== 'results';
     if (this.mode === 'paused') this.callbacks.onResume();
   }
@@ -534,19 +500,11 @@ export class HudController {
     this.bestMs = bestLapMs;
     if (bestLapMs !== null) {
       const formatted = formatLapTime(bestLapMs);
-      this.titleBestEl.textContent = `BEST ${formatted}`;
-      this.titleBestEl.hidden = false;
       this.bestLineEl.textContent = `BEST ${formatted}`;
       this.bestLineEl.hidden = false;
     } else {
-      this.titleBestEl.hidden = true;
       this.bestLineEl.hidden = true;
     }
-  }
-
-  setIntroProgress(progress: number): void {
-    this.introCanvas.hidden = false;
-    drawIntroMapOverlay(this.introCanvas, this.cityData, progress, this.track.name, this.track.country);
   }
 
   setCountdown(step: number, goActive = false): void {
@@ -651,10 +609,6 @@ export class HudController {
     this.goalEl.replaceChildren(medalDisc(goal.medal), text);
   }
 
-  setCarLoading(id: string, loading: boolean): void {
-    this.carButtons.get(id)?.classList.toggle('is-loading', loading);
-  }
-
   /** The drift being held, and how far behind or ahead of the ghost the car is. */
   updateChase(drift: DriftView, gapMs: number | null): void {
     this.gapEl.hidden = gapMs === null;
@@ -751,9 +705,10 @@ export class HudController {
 
   setCar(id: string): void {
     const spec = CAR_SPECS.find((c) => c.id === id);
-    if (spec) this.dial.setCar(spec);
+    if (spec) {
+      this.dial.setCar(spec);
+    }
     this.menu.setCar(id);
-    for (const [key, btn] of this.carButtons) btn.setAttribute('aria-pressed', String(key === id));
   }
 
   setMuted(muted: boolean): void {
@@ -780,7 +735,7 @@ export class HudController {
   setHudVisible(visible: boolean): void {
     this.menu.setHud(visible);
     this.hudVisible = visible;
-    const showRacingHud = this.mode === 'countdown' || this.mode === 'racing';
+    const showRacingHud = this.mode === 'countdown' || this.mode === 'racing' || (this.mode === 'lot' && this.driving);
     this.racingEl.hidden = !showRacingHud || !this.hudVisible;
     if (showRacingHud && this.hudVisible) {
       this.touch.show();
@@ -810,8 +765,7 @@ export class HudController {
     this.minimap.dispose();
     this.dial.dispose();
     this.touch.dispose();
-    this.introCanvas.remove();
-    this.titleEl.remove();
+    this.cardEl.remove();
     this.countdownEl.remove();
     this.racingEl.remove();
     this.menu.element.remove();

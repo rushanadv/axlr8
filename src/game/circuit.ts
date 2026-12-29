@@ -1,4 +1,5 @@
 import type { CityBarrier, CityData, RoutePoint } from '../types';
+import { Lot } from './lot';
 
 /** Extra points between the map's own, so that edges curve through corners instead of turning at every sample. */
 export const CIRCUIT_DETAIL = 3;
@@ -61,5 +62,6 @@ export function railEdges(circuit: RoutePoint[]): RailPoint[][] {
 
 /** The same rails for the collision grid: nothing leaves the circuit. */
 export function railBarriers(data: CityData): CityBarrier[] {
-  return railEdges(smoothCircuit(data.route, data.routeLength)).map((edge) => ({ kind: 'rail', closed: true, points: edge.flatMap((e) => [e.x, e.z]) }));
+  const lot = new Lot(data.route);
+  return railEdges(smoothCircuit(data.route, data.routeLength)).map((edge) => ({ kind: 'rail', closed: true, points: edge.flatMap((e) => [e.x, e.z]), y: edge.map((e) => e.y), gate: edge.map((e) => lot.isGate(e.x, e.z)) }));
 }

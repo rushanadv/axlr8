@@ -1,17 +1,7 @@
 import * as THREE from 'three';
 import { DAYLIGHT_GLSL, sunUniforms } from './atmosphere';
-import { LAYER_MAIN_ONLY, makeRand } from './vegetation';
-
-export const PLANT = { pampas: 0, bamboo: 1, fern: 2, grass: 3, flowers: 4, ginger: 5, thicket: 6 } as const;
-
-export interface Plant {
-  x: number;
-  y: number;
-  z: number;
-  kind: number;
-  size: number;
-  yaw: number;
-}
+import { makeRand } from './rand';
+import { LAYER_MAIN_ONLY } from './vegetation';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -250,7 +240,7 @@ function thicket(seed: number): THREE.BufferGeometry {
 /** Everything that grows below the trees, drawn in patches that fade out with distance. */
 export class Undergrowth {
   readonly group = new THREE.Group();
-  private readonly beds: THREE.InstancedMesh[] = [];
+  private readonly beds = new Map<number, THREE.InstancedMesh[]>();
   private readonly shapes = [
     pampas(5),
     bush(8, 26, 0.95, 0.055, [0.030, 0.055, 0.018], [0.145, 0.185, 0.060]),
@@ -267,27 +257,40 @@ export class Undergrowth {
     side: THREE.DoubleSide,
   });
 
-  constructor(plants: Plant[]) {
+  constructor() {
     this.group.name = 'undergrowth';
-    const cells = new Map<string, Plant[]>();
-    for (const p of plants) {
-      const key = `${p.kind},${Math.floor(p.x / 56)},${Math.floor(p.z / 56)}`;
-      (cells.get(key) ?? cells.set(key, []).get(key)!).push(p);
+    // Nothing here ever moves: three.js need not work out its place every frame
+    this.group.updateMatrixWorld = () => undefined;
+  }
+
+  /** Plants one square of the map. Six numbers each: x, y, z, kind, size, turn. */
+  plant(id: number, list: Float32Array): void {
+    const cells = new Map<string, number[]>();
+    for (let i = 0; i < list.length; i += 6) {
+      const key = `${list[i + 3]},${Math.floor(list[i] / 56)},${Math.floor(list[i + 2] / 56)}`;
+      (cells.get(key) ?? cells.set(key, []).get(key)!).push(i);
     }
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = V(0, 1, 0);
-    for (const list of cells.values()) {
-      const mesh = new THREE.InstancedMesh(this.shapes[list[0].kind], this.mat, list.length);
-      list.forEach((p, i) => mesh.setMatrixAt(i, m.compose(V(p.x, p.y, p.z), q.setFromAxisAngle(up, p.yaw), V(p.size, p.size, p.size))));
+    const beds: THREE.InstancedMesh[] = [];
+    for (const bed of cells.values()) {
+      const mesh = new THREE.InstancedMesh(this.shapes[list[bed[0] + 3]], this.mat, bed.length);
+      bed.forEach((i, k) => mesh.setMatrixAt(k, m.compose(V(list[i], list[i + 1], list[i + 2]), q.setFromAxisAngle(up, list[i + 5]), V(1, 1, 1).multiplyScalar(list[i + 4]))));
       mesh.computeBoundingSphere();
       mesh.layers.set(LAYER_MAIN_ONLY);
-      this.beds.push(mesh);
+      beds.push(mesh);
       this.group.add(mesh);
     }
-    // Nothing here ever moves: three.js need not work out its place every frame
-    this.group.updateMatrixWorld(true);
-    this.group.updateMatrixWorld = () => undefined;
+    this.beds.set(id, beds);
+  }
+
+  clear(id: number): void {
+    for (const b of this.beds.get(id) ?? []) {
+      this.group.remove(b);
+      b.dispose();
+    }
+    this.beds.delete(id);
   }
 
   update(time: number, eye: THREE.Vector3, fine: boolean): void {
@@ -295,11 +298,11 @@ export class Undergrowth {
     u.uTime.value = time;
     u.uEye.value.copy(eye);
     u.uReach.value = fine ? 100 : 48;
-    for (const b of this.beds) b.visible = b.boundingSphere!.center.distanceTo(eye) - b.boundingSphere!.radius < u.uReach.value;
+    for (const beds of this.beds.values()) for (const b of beds) b.visible = b.boundingSphere!.center.distanceTo(eye) - b.boundingSphere!.radius < u.uReach.value;
   }
 
   dispose(): void {
-    for (const b of this.beds) b.dispose();
+    for (const id of [...this.beds.keys()]) this.clear(id);
     for (const s of this.shapes) s.dispose();
     this.mat.dispose();
   }

@@ -3,20 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Play axlr8: Marina Bay, Orchard Road and Hakone</title>
-    <meta name="description" content="Pick a car and race real roads in Singapore and Japan. Free, in your browser, with your own Spotify songs." />
+    <title>Play axlr8: a lap of Lake Kawaguchi, under Mt Fuji</title>
+    <meta name="description" content="Pick a car and drive 22 km of real road at the foot of Mt Fuji, round the lake and over a mountain pass. Free, in your browser, with your own Spotify songs." />
     <meta name="theme-color" content="#14171a" />
     <link rel="canonical" href="https://www.axlr8.top/play.html" />
-    <meta property="og:title" content="Play axlr8: Marina Bay, Orchard Road and Hakone" />
-    <meta property="og:description" content="Pick a car and race real roads in Singapore and Japan. Free, in your browser, with your own Spotify songs." />
+    <meta property="og:title" content="Play axlr8: a lap of Lake Kawaguchi, under Mt Fuji" />
+    <meta property="og:description" content="Pick a car and drive 22 km of real road at the foot of Mt Fuji, round the lake and over a mountain pass. Free, in your browser, with your own Spotify songs." />
     <meta property="og:image" content="https://www.axlr8.top/landing/og.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta property="og:url" content="https://www.axlr8.top/play.html" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="axlr8" />
-    <meta property="og:image:alt" content="A red sports car on a race track built from real city streets in axlr8" />
-    <meta name="twitter:title" content="Play axlr8: Marina Bay, Orchard Road and Hakone" />
-    <meta name="twitter:description" content="Pick a car and race real roads in Singapore and Japan. Free, in your browser, with your own Spotify songs." />
+    <meta property="og:image:alt" content="A sports car on the lake road below Mt Fuji in axlr8" />
+    <meta name="twitter:title" content="Play axlr8: a lap of Lake Kawaguchi, under Mt Fuji" />
+    <meta name="twitter:description" content="Pick a car and drive 22 km of real road at the foot of Mt Fuji, round the lake and over a mountain pass. Free, in your browser, with your own Spotify songs." />
     <meta name="twitter:image" content="https://www.axlr8.top/landing/og.jpg" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="96x96" />
@@ -28,23 +28,13 @@
       #loading p { margin: 0; padding: 22px 34px 20px; border: 3px solid #fff; border-radius: 10px; background: #006b3f; box-shadow: 0 0 0 5px #006b3f; color: #fff; font: 700 clamp(22px, 4vw, 34px)/1.1 Overpass, "Helvetica Neue", Arial, sans-serif; }
       #loading small { display: block; margin-top: 6px; font-size: 15px; font-weight: 500; }
     </style>
-    <script>
-      // Ask for the map now: otherwise it waits until the whole game has downloaded
-      (function () {
-        var id = new URLSearchParams(location.search).get('track');
-        var l = document.createElement('link');
-        l.rel = 'preload';
-        l.as = 'fetch';
-        l.crossOrigin = 'anonymous';
-        l.href = './' + (id === 'orchard' ? id : id === 'marina-bay' ? 'city' : 'hakone') + '.json';
-        document.head.append(l);
-      })();
-    </script>
+    <!-- Asked for now: otherwise it waits until the whole game has downloaded -->
+    <link rel="preload" as="fetch" crossorigin="anonymous" href="/fuji.json" media="(any-pointer: fine)" />
   </head>
   <body>
     <main id="app">
       <canvas id="game-canvas"></canvas>
-      <div id="loading" role="status"><p>Opening the road<small>Building the streets from the map</small></p></div>
+      <div id="loading" role="status"><p>Opening the road<small>Building Lake Kawaguchi from the map</small></p></div>
       <div id="ui-root"></div>
       <a
         id="osm-credit"

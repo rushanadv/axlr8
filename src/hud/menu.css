@@ -1,23 +1,22 @@
 @import "@fontsource-variable/overpass/wght.css";
 
-/* The pause screen: a direction sign swings down with the lap drawn on it. Colours of the road. */
+/* The pause screen: the car in the middle, the lap below it as a model, everything else at the sides. Colours of the road. */
 .menu {
-  --sign: #006b3f;
-  --deep: #004d2d;
+  --green: #00744a;
   --mark: #f5b800;
   --ink: #1b1d1e;
-  --night: 18 23 26;
-  --line: rgb(255 255 255 / 0.26);
-  --dim: rgb(255 255 255 / 0.84);
-  --gap: clamp(16px, 2.2vw, 40px);
-  --drop: cubic-bezier(0.2, 1.05, 0.32, 1);
+  --night: 16 21 24;
+  --line: rgb(255 255 255 / 0.22);
+  --dim: rgb(255 255 255 / 0.82);
+  --gap: clamp(20px, 3vw, 56px);
+  --drop: cubic-bezier(0.16, 1, 0.3, 1);
   position: fixed;
   inset: 0;
   z-index: 22;
   display: grid;
-  grid-template: "sign . side" 1fr "sign keys side" auto / clamp(460px, 43vw, 740px) minmax(0, 1fr) clamp(300px, 24vw, 390px);
-  gap: 16px var(--gap);
-  padding: 0 max(var(--gap), env(safe-area-inset-right)) 0 max(var(--gap), env(safe-area-inset-left));
+  grid-template: "head side" auto "go side" minmax(0, 1fr) "relief side" clamp(220px, 39vh, 440px) / minmax(0, 1fr) clamp(320px, 27vw, 420px);
+  gap: 0 var(--gap);
+  padding: max(clamp(22px, 4vh, 48px), env(safe-area-inset-top)) max(var(--gap), env(safe-area-inset-right)) 0 max(var(--gap), env(safe-area-inset-left));
   overflow: hidden auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -28,8 +27,9 @@
   line-height: 1.3;
   color: #fff;
   background:
-    linear-gradient(to left, rgb(var(--night) / 0.92) 0%, rgb(var(--night) / 0.84) 26%, rgb(var(--night) / 0) 42%),
-    linear-gradient(to top, rgb(var(--night) / 0.72) 0%, rgb(var(--night) / 0) 34%);
+    linear-gradient(to right, rgb(var(--night) / 0.82) 0%, rgb(var(--night) / 0.5) 24%, rgb(var(--night) / 0) 46%),
+    linear-gradient(to left, rgb(var(--night) / 0.94) 0%, rgb(var(--night) / 0.86) 27%, rgb(var(--night) / 0) 45%),
+    linear-gradient(to top, rgb(var(--night) / 0.88) 0%, rgb(var(--night) / 0.56) 26%, rgb(var(--night) / 0) 46%);
   /* Never display: none, or Spotify's player inside would lay itself out again each time */
   visibility: hidden;
   opacity: 0;
@@ -65,89 +65,50 @@
 }
 .menu kbd.is-down { color: var(--ink); background: var(--mark); box-shadow: none; }
 
-/* ---- The sign ---- */
-.menu-sign {
-  grid-area: sign;
-  position: relative;
-  display: grid;
-  grid-template: "head head" auto "go map" minmax(0, 1fr) "tracks tracks" auto "all all" auto / max-content minmax(0, 1fr);
-  align-items: start;
-  gap: 0 12px;
-  height: calc(100dvh - 58px);
-  min-height: 590px;
-  margin: 34px 0 24px;
-  padding: clamp(24px, 3.4vh, 40px) clamp(24px, 2.4vw, 40px) 18px;
-  background: var(--sign);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 5px var(--sign), inset 0 0 0 9px #fff, 0 18px 50px rgb(0 0 0 / 0.4);
-}
-/* The two hangers and the edge of the gantry it swings from */
-.menu-sign::before {
-  content: "";
-  position: absolute;
-  inset: -34px 0 100%;
-  background:
-    linear-gradient(#9aa3a6, #6d7679) 14% 0 / 12px 100% no-repeat,
-    linear-gradient(#9aa3a6, #6d7679) 86% 0 / 12px 100% no-repeat,
-    linear-gradient(#aab3b6, #838c90) 0 0 / 100% 10px no-repeat;
-}
-.menu-head {
-  grid-area: head;
+/* ---- Where you stopped ---- */
+.menu-head { grid-area: head; position: relative; z-index: 1; pointer-events: none; }
+.menu-state { font-size: 1.125rem; font-weight: 600; }
+.menu-state b { font-weight: 750; font-variant-numeric: tabular-nums; }
+.menu-place {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
-  justify-content: space-between;
-  gap: 4px 20px;
-  padding-bottom: 14px;
-  border-bottom: 4px solid #fff;
+  align-items: baseline;
+  gap: 0 0.9rem;
+  min-height: clamp(3.4rem, 7vw, 7.6rem);
 }
-.menu-head h2 {
-  font-size: clamp(3.2rem, 5.6vw, 6rem);
+.menu-place h2 {
+  margin-left: -0.045em;
+  padding-top: 0.12em;
+  font-size: clamp(3.2rem, 6.6vw, 7.2rem);
   font-weight: 800;
-  line-height: 0.82;
-  letter-spacing: -0.045em;
-  margin-left: -0.04em;
-  padding-top: 0.1em;
+  line-height: 0.95;
+  letter-spacing: -0.05em;
+  white-space: nowrap;
+}
+.menu-signed {
+  font: 600 clamp(1.1rem, 1.7vw, 1.8rem)/1 "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
+  white-space: nowrap;
 }
 .menu-facts {
-  display: grid;
-  justify-items: end;
-  font-weight: 550;
-  text-align: right;
-  line-height: 1.25;
-}
-.menu-facts strong {
-  font-size: clamp(1.5rem, 2.1vw, 2.2rem);
-  font-weight: 750;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 26px;
+  font-size: 1.0625rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.menu-map {
-  grid-area: map;
-  /* Larger than its column: it runs in under the shorter names */
-  width: calc(100% + 56px);
-  height: calc(100% - 22px);
-  min-height: 0;
-  margin: 22px 0 0 -56px;
-  overflow: visible;
-  pointer-events: none;
-}
-.lap-road {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 11px;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-}
-.you-arrow { fill: var(--mark); stroke: var(--sign); stroke-width: 26; paint-order: stroke; stroke-linejoin: round; }
-.you-ring { fill: var(--mark); opacity: 0; }
 
+/* ---- Where to go next ---- */
 .menu-go {
   grid-area: go;
+  position: relative;
+  z-index: 1;
   display: grid;
+  align-content: start;
+  justify-items: start;
   gap: 2px;
-  margin: 16px 0 0 -12px;
+  margin: clamp(12px, 2.6vh, 30px) 0 0 -14px;
+  width: max-content;
 }
 .menu .way {
   position: relative;
@@ -155,9 +116,11 @@
   display: flex;
   align-items: center;
   gap: 13px;
-  min-height: clamp(44px, 6.6vh, 60px);
-  padding: 4px 16px 0 12px;
-  font-size: clamp(1.25rem, 1.65vw, 1.7rem);
+  width: 100%;
+  min-width: 258px;
+  min-height: clamp(42px, 6vh, 58px);
+  padding: 4px 14px 0;
+  font-size: clamp(1.2rem, 1.6vw, 1.65rem);
   font-weight: 700;
   letter-spacing: -0.015em;
   text-align: left;
@@ -178,72 +141,131 @@
   translate: -101% 0;
   transition: translate 240ms cubic-bezier(0.3, 0.8, 0.3, 1);
 }
-.menu .way:is(:hover, :focus-visible) { color: var(--deep); }
+.menu .way:is(:hover, :focus-visible) { color: var(--ink); }
 .way:is(:hover, :focus-visible)::before { translate: 0 0; }
 .menu .way:active { scale: 0.985; }
-.menu .menu-resume { color: var(--ink); background: var(--mark); margin-bottom: 6px; }
-.menu .menu-resume:is(:hover, :focus-visible) { color: var(--ink); }
-
-/* ---- Tracks: three smaller plates along the foot ---- */
-.menu-tracks {
-  grid-area: tracks;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding-top: 14px;
-}
-.menu-tracks a {
-  position: relative;
-  display: grid;
-  grid-template-columns: 38px 1fr;
-  align-items: center;
-  gap: 9px;
-  min-height: 54px;
-  padding: 7px 8px;
-  font-size: 0.9375rem;
-  font-weight: 700;
-  line-height: 1.08;
-  color: #fff;
-  text-decoration: none;
-  background: var(--deep);
-  border-radius: 7px;
-  transition: background-color 160ms;
-}
-.menu-tracks svg { width: 38px; height: 38px; transition: rotate 420ms var(--drop); }
-.menu-tracks .lap-road { stroke-width: 3px; }
-.menu-tracks a:hover { background: #003c23; }
-.menu-tracks a:hover svg { rotate: -14deg; }
-.menu-tracks a[aria-current] { color: var(--deep); background: #fff; }
-.menu-tracks a[aria-current] .lap-road { stroke: var(--deep); }
+.menu .menu-resume { color: var(--ink); background: var(--mark); margin-bottom: 4px; }
 .menu-all {
-  grid-area: all;
-  justify-self: start;
-  padding: 10px 0 2px;
+  padding: 10px 14px 2px;
   font-size: 0.9375rem;
   font-weight: 600;
   color: #fff;
   text-underline-offset: 4px;
 }
 
-/* ---- Beside the car ---- */
+/* ---- The lap as a model ---- */
+.relief {
+  grid-area: relief;
+  position: relative;
+  margin-left: calc(var(--gap) * -1);
+  min-width: 0;
+}
+.relief canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.relief-sign {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 0.5em;
+  padding: 5px 9px 2px;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: #fff;
+  background: var(--green);
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px #fff;
+  pointer-events: none;
+  opacity: 0;
+}
+.relief-sign b { font-weight: 750; }
+
+/* ---- Music, cars, keys and options ---- */
 .menu-side {
   grid-area: side;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 22px;
-  padding: max(24px, env(safe-area-inset-top)) 0 44px;
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  padding-bottom: 34px;
 }
+.menu-tabs {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 2px solid var(--line);
+}
+.menu .menu-tabs button {
+  position: relative;
+  min-height: 44px;
+  padding: 6px 2px 4px;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  color: var(--dim);
+}
+.menu-tabs button::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 4px;
+  background: var(--mark);
+  scale: 0 1;
+  transform-origin: left;
+  transition: scale 260ms var(--drop);
+}
+.menu .menu-tabs button:hover { color: #fff; }
+.menu-tabs button:hover::after { scale: 0.35 1; }
+.menu .menu-tabs button[aria-selected="true"] { color: #fff; }
+.menu-tabs button[aria-selected="true"]::after { scale: 1 1; }
+.menu-pages { display: grid; min-height: 0; }
+.menu-page {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+  margin-inline: -8px;
+  padding: 0 8px 10px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  visibility: hidden;
+  opacity: 0;
+}
+.menu-page.is-on { visibility: inherit; opacity: 1; transition: opacity 200ms ease-out; }
+
+.menu .menu-car {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 0 12px;
+  width: 100%;
+  padding: 9px 12px 6px;
+  text-align: left;
+  border-radius: 7px;
+}
+.menu-car strong { font-size: 1.1875rem; font-weight: 750; letter-spacing: -0.01em; }
+.menu-car-figures { display: flex; gap: 12px; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.menu-car-figures b { font-weight: 750; }
+.menu-car-about { grid-column: 1 / -1; font-size: 0.9375rem; color: var(--dim); }
+.menu .menu-car:hover { background: rgb(255 255 255 / 0.12); }
+.menu .menu-car[aria-pressed="true"] { color: var(--ink); background: #fff; }
+.menu-car[aria-pressed="true"] .menu-car-about { color: inherit; }
+.menu-note { padding: 8px 12px; font-size: 0.9375rem; color: var(--dim); }
 
 /* ---- Music ---- */
 .music {
   width: 100%;
   min-width: 0;
 }
-.music h3 {
-  font-size: 1.25rem;
-  font-weight: 750;
-  margin-bottom: 8px;
+/* The tab above says it already */
+.menu .music h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .music-now {
   position: relative;
@@ -302,7 +324,7 @@
   scale: 0 1;
 }
 .music-frame {
-  height: 152px;
+  height: 80px;
   margin-bottom: 12px;
 }
 .music-frame iframe {
@@ -350,42 +372,38 @@
 }
 .music-error:empty { display: none; }
 .music-picks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin-top: 16px;
+}
+.music-picks > div:nth-child(3) { grid-column: 1 / -1; }
+.music-picks h4 {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--mark);
 }
 .menu .music-picks button {
-  max-width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
   min-height: 32px;
-  padding: 4px 11px 1px;
-  font-size: 0.9375rem;
-  font-weight: 550;
+  padding: 5px 8px 1px;
+  margin-left: -8px;
+  font-size: 1rem;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-  background: rgb(var(--night) / 0.55);
   border-radius: 5px;
-  box-shadow: inset 0 0 0 1px var(--line);
 }
-.menu .music-picks button:hover { box-shadow: inset 0 0 0 1.5px #fff; }
+.menu .music-picks button:hover { background: rgb(var(--night) / 0.75); }
 .menu .music-picks button[aria-pressed="true"] {
   color: #1b1d1e;
-  background: #fff;
+  background: var(--mark);
 }
 .music.has-music .music-hint { display: none; }
-.music.has-music .music-picks {
-  /* One row to flick through, to leave room for the player */
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 3px 0;
-  margin-top: 7px;
-  touch-action: pan-x pan-y;
-  mask-image: linear-gradient(to left, transparent, #000 40px);
-  padding-right: 40px;
-}
-.menu .music.has-music .music-picks button { flex: none; }
 .music-hint {
   margin-top: 9px;
   font-size: 0.875rem;
@@ -394,6 +412,7 @@
 
 /* ---- Options, each with its key ---- */
 .menu-options { display: grid; }
+.option:first-child { border-top: 0; }
 .option {
   display: flex;
   align-items: center;
@@ -504,16 +523,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- Driving keys, under the car ---- */
+/* ---- Driving keys ---- */
 .keyboard {
-  grid-area: keys;
-  justify-self: center;
   display: grid;
   grid-template: ". w . . . u ." "a s d . l n r" "space space space space space space space" / minmax(0, 60px) minmax(0, 60px) minmax(0, 60px) minmax(0, 18px) minmax(0, 60px) minmax(0, 60px) minmax(0, 60px);
   gap: 5px;
   width: 100%;
   max-width: 410px;
-  padding-bottom: 28px;
+  padding-top: 6px;
   user-select: none;
 }
 .keyboard.is-manual {
@@ -524,7 +541,7 @@
   flex-direction: column;
   justify-content: center;
   min-width: 0;
-  height: 48px;
+  height: 56px;
   padding: 4px clamp(4px, 0.5vw, 8px) 0;
   color: var(--ink);
   background: #fff;
@@ -541,20 +558,18 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* The sign falls the last of its way on its hangers and settles; the rest follows it in */
-  .menu-sign { translate: 0 -104%; rotate: -1.6deg; transform-origin: 50% -34px; transition: translate 200ms ease-in, rotate 200ms ease-in; }
-  .menu-side { translate: 60px 0; transition: translate 180ms ease-in; }
-  .keyboard { translate: 0 60px; transition: translate 180ms ease-in; }
-  .menu-map .lap-road { stroke-dasharray: 1; stroke-dashoffset: 1; }
-  .menu.is-open :is(.menu-sign, .menu-side, .keyboard) { translate: 0 0; }
-  .menu.is-open .menu-sign { rotate: 0deg; transition: translate 620ms var(--drop), rotate 1100ms cubic-bezier(0.3, 2.6, 0.45, 0.85); }
-  .menu.is-open :is(.menu-side, .keyboard) { transition: translate 620ms var(--drop) 90ms; }
-  .menu.is-open .menu-map .lap-road { stroke-dashoffset: 0; transition: stroke-dashoffset 1000ms cubic-bezier(0.5, 0, 0.2, 1) 200ms; }
-  .menu.is-open .you-ring { animation: here 2.4s ease-out 1.2s infinite; }
-}
-@keyframes here {
-  from { opacity: 0.75; scale: 1; }
-  70%, to { opacity: 0; scale: 4.2; }
+  /* The name of the place rolls up into view, and the rest follows it in, a beat apart */
+  .menu-place h2 { clip-path: inset(-10% -5% 100% -5%); translate: 0 60%; }
+  .menu :is(.way, .menu-all) { opacity: 0; transform: translateX(-28px); }
+  .menu-side { opacity: 0; translate: 44px 0; }
+  .menu.is-open .menu-place h2 { clip-path: inset(-10% -5% -10% -5%); translate: 0 0; transition: clip-path 620ms var(--drop) 60ms, translate 620ms var(--drop) 60ms; }
+  .menu.is-open :is(.way, .menu-all) { opacity: 1; transform: none; transition: opacity 240ms ease-out var(--wait), transform 520ms var(--drop) var(--wait), color 160ms; }
+  .menu.is-open .menu-side { opacity: 1; translate: 0 0; transition: opacity 260ms ease-out 140ms, translate 620ms var(--drop) 140ms; }
+  .menu .way { --wait: 120ms; }
+  .menu .way:nth-child(2) { --wait: 160ms; }
+  .menu .way:nth-child(3) { --wait: 200ms; }
+  .menu .way:nth-child(4) { --wait: 240ms; }
+  .menu-all { --wait: 300ms; }
 }
 
 .menu-touch { display: none; }
@@ -565,51 +580,50 @@
   border-top: 1px solid var(--line);
 }
 .menu-touch dt { font-weight: 750; }
-
-@media (max-height: 760px), (max-width: 1000px) {
-  /* The map credit becomes a footer, so that it never covers a control */
-  .menu-open #osm-credit {
-    inset: auto 0 0;
-    padding: 6px max(16px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom));
-    text-align: right;
-    background: #12171a;
-    border-radius: 0;
-  }
-  .menu-sign { height: calc(100dvh - 92px); }
-  .keyboard { padding-bottom: 44px; }
-}
-@media (max-height: 760px) and (min-width: 1001px) {
-  .option { min-height: 41px; }
-  .music-hint { display: none; }
-}
-
-/* ---- Narrow windows and touch screens: the page scrolls ---- */
-@media (max-width: 1000px) {
-  .menu {
-    grid-template: "sign side" max-content "keys side" max-content / minmax(0, 1.15fr) minmax(0, 1fr);
-    align-content: start;
-    background: rgb(var(--night) / 0.74);
-  }
-  .menu-sign { height: auto; min-height: 0; padding-inline: 22px; grid-template-rows: auto auto auto auto; }
-  .menu-map { width: 100%; height: 210px; margin: 16px 0 0; align-self: center; }
-  .menu-side { justify-content: start; }
-  .menu :is(.seg button, .switch, .music-picks button) { min-height: 44px; }
-  .menu-tracks a { grid-template-columns: 1fr; justify-items: start; gap: 4px; }
-}
 .hud-root-touch :is(.keyboard, .menu kbd) { display: none; }
-.hud-root-touch .menu-touch { display: block; grid-area: keys; padding-bottom: 56px; }
+.hud-root-touch .menu-touch { display: block; }
+.hud-root-touch .menu :is(.seg button, .switch, .music-picks button) { min-height: 44px; }
 
-@media (max-width: 760px) {
-  .menu { grid-template: "sign" max-content "side" max-content "keys" max-content / minmax(0, 1fr); padding-inline: 12px; }
-  .menu-side, .hud-root-touch .menu-touch { padding-inline: 8px; }
-  .menu-side { padding-block: 8px; }
-  .keyboard { justify-self: start; }
-  .menu-sign { margin-bottom: 8px; }
-  .menu-head h2 { font-size: 3.6rem; }
+/* The map credit would lie on the model */
+.menu-open #osm-credit { opacity: 0.85; }
+
+/* ---- Phones on their side ---- */
+@media (max-height: 560px) and (min-width: 621px) {
+  .menu {
+    grid-template: "head side" auto "go side" minmax(0, 1fr) / minmax(0, 1fr) minmax(300px, 44%);
+    padding-top: 14px;
+    padding-bottom: 0;
+  }
+  .menu-side { padding-bottom: 28px; }
+  .menu-place { min-height: 0; }
+  .menu-place h2 { font-size: 2.6rem; }
+  .menu-facts { font-size: 0.9375rem; gap: 0 16px; }
+  .menu-facts span:nth-child(3), .menu-all { display: none; }
+  .menu-go { grid-template-columns: auto auto; gap: 2px 6px; margin-top: 8px; }
+  .menu .way { min-width: 0; min-height: 44px; font-size: 1.0625rem; gap: 9px; }
+  .menu .menu-resume { margin: 0; }
+  .relief { grid-area: 2 / 1; align-self: end; height: min(150px, 40vh); margin-inline: 0; pointer-events: none; }
+  .relief-sign { display: none; }
+  .menu-tabs { margin-bottom: 8px; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .menu, .menu.is-open, .switch::before, .way::before, .menu-tracks svg { transition: none; }
+/* ---- Narrow windows and phones held upright: one column that scrolls ---- */
+@media (max-width: 860px) and (min-height: 561px), (max-width: 620px) {
+  .menu {
+    grid-template: "head" max-content "go" max-content "relief" 210px "side" max-content / minmax(0, 1fr);
+    align-content: start;
+    background: rgb(var(--night) / 0.8);
+    padding-bottom: 40px;
+  }
+  .menu-open #osm-credit { inset: auto 0 0; padding: 6px 16px max(6px, env(safe-area-inset-bottom)); text-align: right; background: #12171a; border-radius: 0; opacity: 1; }
+  .relief { margin-right: calc(var(--gap) * -1); }
+  .menu-place { min-height: 0; }
+  .menu-place h2 { font-size: clamp(2.5rem, 13vw, 4.4rem); }
+  .menu-go { width: auto; margin-right: -14px; }
+  .menu .way { min-height: 48px; }
+  .menu-page { display: none; overflow: visible; }
+  .menu-page.is-on, .menu-page-music { display: block; }
+  .menu-page-music:not(.is-on) { height: 0; overflow: hidden; }
 }
 
 /* ---- What is playing, under the lap time ---- */

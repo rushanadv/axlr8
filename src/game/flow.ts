@@ -2,9 +2,6 @@ import type { GameMode, LapResult } from '../types';
 
 import { bestLapKey, bestSplitsKey } from '../tracks';
 
-const INTRO_SEEN_SESSION_KEY = 'axlr8_intro_seen';
-
-export const INTRO_DURATION_MS = 2000;
 export const COUNTDOWN_STEP_MS = 1000;
 export const COUNTDOWN_TOTAL_MS = COUNTDOWN_STEP_MS * 3;
 
@@ -12,13 +9,11 @@ export interface FlowCallbacks {
   onModeChange?: (mode: GameMode, prev: GameMode) => void;
   /** Called with 3, 2, 1 during countdown and 0 right as 'GO' starts racing. */
   onCountdownStep?: (step: number) => void;
-  onIntroProgress?: (progress: number) => void;
   onLapComplete?: (result: LapResult) => void;
 }
 
 export interface FlowSnapshot {
   mode: GameMode;
-  introProgress: number;
   countdownStep: number; // 3, 2, 1, or 0 for GO flash
   goFlashMs: number;
   lapTimeMs: number;
@@ -30,33 +25,31 @@ export interface FlowSnapshot {
   lastResult: LapResult | null;
 }
 
-function readStorage(storage: 'local' | 'session', key: string): string | null {
+function readStorage(key: string): string | null {
   try {
-    const store = storage === 'local' ? window.localStorage : window.sessionStorage;
-    return store.getItem(key);
+    return window.localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function writeStorage(storage: 'local' | 'session', key: string, value: string): void {
+function writeStorage(key: string, value: string): void {
   try {
-    const store = storage === 'local' ? window.localStorage : window.sessionStorage;
-    store.setItem(key, value);
+    window.localStorage.setItem(key, value);
   } catch {
     // Ignore storage quota or private-mode restrictions.
   }
 }
 
 function parseBestLap(trackId: string): number | null {
-  const raw = readStorage('local', bestLapKey(trackId));
+  const raw = readStorage(bestLapKey(trackId));
   if (!raw) return null;
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 function parseBestSplits(trackId: string): number[] | null {
-  const raw = readStorage('local', bestSplitsKey(trackId));
+  const raw = readStorage(bestSplitsKey(trackId));
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
@@ -70,9 +63,8 @@ function parseBestSplits(trackId: string): number[] | null {
 }
 
 export class GameFlow {
-  private mode: GameMode = 'title';
-  private pausedFrom: 'countdown' | 'racing' = 'racing';
-  private introElapsedMs = 0;
+  private mode: GameMode = 'lot';
+  private pausedFrom: 'lot' | 'countdown' | 'racing' = 'racing';
   private countdownElapsedMs = 0;
   private lastCountdownStep = -1;
   private goFlashMs = 0;
@@ -91,36 +83,6 @@ export class GameFlow {
     this.bestSplitsMs = parseBestSplits(trackId);
   }
 
-  /** Should be called once at startup after UI/scene are wired. */
-  startInitial(): GameMode {
-    const forceIntro = new URLSearchParams(window.location.search).get('intro') === '1';
-    const seenIntro = readStorage('session', INTRO_SEEN_SESSION_KEY) === '1';
-
-    if (forceIntro || !seenIntro) {
-      writeStorage('session', INTRO_SEEN_SESSION_KEY, '1');
-      this.introElapsedMs = 0;
-      this.setMode('intro');
-      this.callbacks.onIntroProgress?.(0);
-    } else {
-      this.setMode('title');
-    }
-    return this.mode;
-  }
-
-  replayIntro(): void {
-    this.introElapsedMs = 0;
-    this.goFlashMs = 0;
-    this.setMode('intro');
-    this.callbacks.onIntroProgress?.(0);
-  }
-
-  skipIntro(): void {
-    if (this.mode !== 'intro') return;
-    this.introElapsedMs = INTRO_DURATION_MS;
-    this.callbacks.onIntroProgress?.(1);
-    this.setMode('title');
-  }
-
   /** `quick` counts one beat instead of three, for going straight back out. */
   startRace(quick = false): void {
     this.resetRunMetrics();
@@ -131,8 +93,22 @@ export class GameFlow {
     this.callbacks.onCountdownStep?.(from);
   }
 
+  /** In the car park, before the lap. */
+  enterLot(): void {
+    this.resetRunMetrics();
+    this.setMode('lot');
+  }
+
+  /** The clock starts as the car rolls over the line. */
+  startRolling(): void {
+    this.resetRunMetrics();
+    this.goFlashMs = 750;
+    this.setMode('racing');
+    this.callbacks.onCountdownStep?.(0);
+  }
+
   pause(): void {
-    if (this.mode !== 'racing' && this.mode !== 'countdown') return;
+    if (this.mode !== 'racing' && this.mode !== 'countdown' && this.mode !== 'lot') return;
     this.pausedFrom = this.mode;
     this.setMode('paused');
   }
@@ -145,29 +121,14 @@ export class GameFlow {
   togglePause(): void {
     if (this.mode === 'paused') {
       this.resume();
-    } else if (this.mode === 'racing' || this.mode === 'countdown') {
+    } else {
       this.pause();
     }
-  }
-
-  returnToTitle(): void {
-    this.resetRunMetrics();
-    this.setMode('title');
   }
 
   /** Advance timers by dtMs (milliseconds). */
   update(dtMs: number, speedKmh = 0): void {
     const dt = Math.max(0, Math.min(dtMs, 100));
-
-    if (this.mode === 'intro') {
-      this.introElapsedMs += dt;
-      const progress = Math.min(1, this.introElapsedMs / INTRO_DURATION_MS);
-      this.callbacks.onIntroProgress?.(progress);
-      if (progress >= 1) {
-        this.setMode('title');
-      }
-      return;
-    }
 
     if (this.mode === 'countdown') {
       this.countdownElapsedMs += dt;
@@ -223,8 +184,8 @@ export class GameFlow {
     if (isNewBest) {
       this.bestLapMs = lapTimeMs;
       this.bestSplitsMs = this.splitsMs.slice();
-      writeStorage('local', bestLapKey(this.trackId), String(lapTimeMs));
-      writeStorage('local', bestSplitsKey(this.trackId), JSON.stringify(this.bestSplitsMs));
+      writeStorage(bestLapKey(this.trackId), String(lapTimeMs));
+      writeStorage(bestSplitsKey(this.trackId), JSON.stringify(this.bestSplitsMs));
     }
 
     const result: LapResult = {
@@ -257,7 +218,6 @@ export class GameFlow {
   getSnapshot(): FlowSnapshot {
     return {
       mode: this.mode,
-      introProgress: Math.min(1, this.introElapsedMs / INTRO_DURATION_MS),
       countdownStep: this.lastCountdownStep,
       goFlashMs: this.goFlashMs,
       lapTimeMs: this.lapTimeMs,

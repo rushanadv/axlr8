@@ -19,6 +19,9 @@ import {
 } from 'postprocessing';
 import type { QualityTier } from '../types';
 import { AmbientOcclusion } from './ambientOcclusion';
+import { RoofBeams } from './roofBeams';
+import { SunShafts } from './sunShafts';
+import type { Lot } from '../game/lot';
 
 export interface PostFxSystem {
   composer: EffectComposer;
@@ -34,6 +37,8 @@ export interface PostFxSystem {
    */
   setSpeedFactor: (speedT: number) => void;
   setReducedMotion: (reduced: boolean) => void;
+  /** How open the sky is around the camera: 0 in a tunnel, 1 outside. */
+  setDaylight: (open: number) => void;
   /** Draws another scene through the same camera. Motion blur belongs to driving only. */
   setScene: (scene: THREE.Scene, driving: boolean) => void;
   dispose: () => void;
@@ -98,6 +103,7 @@ export function createPostFx(
   camera: THREE.PerspectiveCamera,
   quality: QualityTier = 'high',
   reducedMotion = false,
+  lot: Lot,
 ): PostFxSystem {
   let currentQuality: QualityTier = quality;
   let isReducedMotion = reducedMotion;
@@ -171,7 +177,9 @@ export function createPostFx(
     grain,
     vignette,
   ];
-  const gradePass = new EffectPass(camera, new AmbientOcclusion(camera), ...grade);
+  const shafts = new SunShafts(camera);
+  let daylight = 1;
+  const gradePass = new EffectPass(camera, new AmbientOcclusion(camera), shafts, new RoofBeams(camera, lot), ...grade);
   const gradePassLow = new EffectPass(camera, ...grade);
 
   composer.addPass(renderPass);
@@ -250,6 +258,7 @@ export function createPostFx(
 
   const render = (dt?: number) => {
     motionBlur.track(camera, dt ?? 1 / 60);
+    shafts.track(isDriving ? daylight : 0);
     composer.render(dt);
   };
 
@@ -274,6 +283,9 @@ export function createPostFx(
     setQuality,
     setSpeedFactor,
     setReducedMotion,
+    setDaylight: (open) => {
+      daylight = open;
+    },
     setScene,
     dispose,
   };

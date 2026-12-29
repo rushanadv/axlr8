@@ -1,12 +1,16 @@
+import { rememberedSong, rememberSong } from './music/drive';
 import { MusicPlayer } from './music/player';
 import './style.css';
 import { loadOptions, saveOptions } from './options';
 import * as THREE from 'three';
 import type { CarInput, CarState, CityData, QualityTier } from './types';
-import { buildCity } from './world/city';
+import { buildMountain } from './world/mountain';
 import { buildSkyAndEnv } from './world/skyAndEnv';
 import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, createLeafAtlas } from './world/vegetation';
 import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, sunUniforms } from './world/atmosphere';
+import { Arrival } from './game/arrival';
+import type { ParkedCar } from './world/mountain/carPark';
+import { BAY_PART, GATE_PART, LOT, Lot } from './game/lot';
 import { DriftScore } from './game/drift';
 import { Ghost } from './game/ghost';
 import { carBest, challengeFrom, challengeLink, medalFor, nextMedal, saveCarLap, type Medal } from './game/medals';
@@ -47,8 +51,7 @@ declare global {
       stepSimulation: (seconds: number, input?: Partial<CarInput>) => void;
       getCitySummary: () => Record<string, unknown>;
       setAutoPilot: (enabled: boolean) => void;
-      replayIntro: () => void;
-      skipIntro: () => void;
+      enterLot: (carId?: string) => void;
       /** Stops the live loop and draws one frame, dt seconds on. Used to record footage at an exact rate. */
       renderFrame: (dt: number, pose?: (car: { x: number; y: number; z: number; yaw: number }) => { pos: [number, number, number]; lookAt: [number, number, number]; fov?: number }) => void;
     };
@@ -58,7 +61,7 @@ declare global {
 /** Height of the road averaged over a long stretch, so that a drone pass does not bob with every rise. */
 function flightHeight(data: CityData, f: number): number {
   const n = data.route.length;
-  const reach = Math.round(n * 0.06);
+  const reach = Math.round((300 / data.routeLength) * n);
   const at = f * n;
   let sum = 0;
   for (let k = -reach; k < reach; k++) {
@@ -69,7 +72,7 @@ function flightHeight(data: CityData, f: number): number {
   return sum / (2 * reach);
 }
 
-function getTitleFlyoverPose(
+function getFlyoverPose(
   t: number,
   data: CityData,
   carState: CarState,
@@ -77,7 +80,7 @@ function getTitleFlyoverPose(
   // Smooth loop showing the car, then the place.
   const cycle = t % 34;
   if (cycle < 9) {
-    // Low dramatic orbit behind/around the parked coupe on Esplanade Bridge
+    // Low orbit behind and around the parked car
     const k = cycle / 9;
     const ang = carState.yaw + Math.PI * (0.14 - k * 0.28);
     // Portrait screens are narrow: stand further back and aim at the car itself
@@ -91,7 +94,7 @@ function getTitleFlyoverPose(
         carState.y + h,
         carState.z + Math.cos(ang) * dist,
       ],
-      // Aimed low so the car sits above the car picker
+      // Aimed low, so that the car sits above the results
       lookAt: [
         carState.x - Math.sin(carState.yaw) * ahead,
         carState.y + 2.1 - (dist + ahead) * 0.18,
@@ -99,50 +102,27 @@ function getTitleFlyoverPose(
       ],
       fov: 54,
     };
-  } else if (!data.landmarks.some((l) => l.key === 'flyer')) {
-    // Two slow drone passes above the lap, looking along the street
-    const pass = cycle < 21 ? 0 : 1;
-    const k = pass ? (cycle - 21) / 13 : (cycle - 9) / 12;
-    const at = (f: number) => {
-      const i = (f * data.route.length + data.route.length) % data.route.length;
-      const a = data.route[Math.floor(i)];
-      const b = data.route[(Math.floor(i) + 1) % data.route.length];
-      return [a.x + (b.x - a.x) * (i % 1), a.z + (b.z - a.z) * (i % 1), a.y ?? 0];
-    };
-    const f = (pass ? 0.52 : 0.02) + k * 0.1;
-    const [x, z] = at(f);
-    const [lx, lz, ly] = at(f + 0.09);
-    const h = (pass ? 62 - k * 24 : 26 + k * 34) + flightHeight(data, f);
-    return { position: [x, h, z], lookAt: [lx, 6 + ly, lz], fov: 58 };
-  } else if (cycle < 18) {
-    // Sweeping waterfront glide from bay center toward Marina Bay Sands + ArtScience
-    const k = (cycle - 9) / 9;
-    return {
-      position: [-140 + k * 240, 38 + Math.sin(k * Math.PI) * 26, -65 + k * 145],
-      lookAt: [380, 72, 320],
-      fov: 58,
-    };
-  } else if (cycle < 26) {
-    // Gliding past Singapore Flyer + Helix bridge toward Esplanade domes
-    const k = (cycle - 18) / 8;
-    const flyer = data.landmarks.find((l) => l.key === 'flyer');
-    const fx = flyer ? flyer.x : 680;
-    const fz = flyer ? flyer.z : -268;
-    return {
-      position: [fx - 260 + k * 40, 58 - k * 16, fz + 180 + k * 110],
-      lookAt: [-160 + k * 340, 32, -240 + k * 220],
-      fov: 60,
-    };
-  } else {
-    // CBD skyline towering over Merlion & the circuit
-    const k = (cycle - 26) / 8;
-    return {
-      position: [130 - k * 110, 44 + k * 28, 220 - k * 180],
-      lookAt: [-340, 82, 180],
-      fov: 56,
-    };
   }
+  // Two slow drone passes along the road on either side of the start line, where the scenery is already loaded
+  const pass = cycle < 21 ? 0 : 1;
+  const k = pass ? (cycle - 21) / 13 : (cycle - 9) / 12;
+  const at = (f: number) => {
+    const i = (f * data.route.length + data.route.length) % data.route.length;
+    const a = data.route[Math.floor(i)];
+    const b = data.route[(Math.floor(i) + 1) % data.route.length];
+    return [a.x + (b.x - a.x) * (i % 1), a.z + (b.z - a.z) * (i % 1), a.y ?? 0];
+  };
+  const f = ((pass ? -620 : 40) + k * 480) / data.routeLength;
+  const [x, z] = at(f);
+  const [lx, lz, ly] = at(f + 430 / data.routeLength);
+  const h = (pass ? 58 - k * 24 : 22 + k * 34) + flightHeight(data, f);
+  return { position: [x, h, z], lookAt: [lx, 10 + ly, lz], fov: 58 };
 }
+
+const WALKING: ReadonlySet<string> = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown']);
+
+/** Roughly how each car's paint looks in a mirror. */
+const PAINTS = { wedge: 0x17191d, gt: 0xa5151a, apex: 0x0d4a2d, kestrel: 0x7d0f18, vandal: 0x14289a, razor: 0xd99a08 } as const;
 
 /** Stands the car on the road, tilted with it. */
 function setOnRoad(group: THREE.Object3D, s: CarState): void {
@@ -174,7 +154,7 @@ async function boot(): Promise<void> {
   const params = new URLSearchParams(window.location.search);
   const track = trackById(params.get('track'));
   document.title = `${track.name} | axlr8`;
-  if (track.id === 'hakone') void import('./world/mountain'); // fetched alongside the map, not after it
+  void import('./car/fileCars').then((m) => m.fetchCars()); // while the map is on its way
   const res = await fetch(`./${track.file}`);
   if (!res.ok) throw new Error(`Could not load the ${track.name} map (${res.status})`);
   const data = (await res.json()) as CityData;
@@ -204,60 +184,61 @@ async function boot(): Promise<void> {
 
   const leafAtlas = createLeafAtlas();
   camera.layers.enable(LAYER_MAIN_ONLY);
-  const place = data.mountain
-    ? (await import('./world/mountain')).buildMountain(data, leafAtlas, renderer)
-    : buildCity(data, leafAtlas, track);
-  if (place.viewDistance) camera.far = place.viewDistance;
+  const place = buildMountain(data, leafAtlas, renderer);
+  camera.far = place.viewDistance;
   const rails = buildRails(data);
   scene.add(place.group, rails.group);
 
   // The height data asks for its source to be shown as well
-  if (data.mountain) document.getElementById('osm-credit')!.textContent = '© OpenStreetMap contributors, heights: GSI Japan';
-  const reflection = new PlanarReflection(renderer, { planeY: data.mountain ? data.waterY : 0, scale: 0.5, maxDimension: 960 });
+  document.getElementById('osm-credit')!.textContent = '© OpenStreetMap contributors, heights: GSI Japan';
+  const reflection = new PlanarReflection(renderer, { planeY: data.waterY, scale: 0.5, maxDimension: 960 });
   reflection.mirrorCamera.layers.enable(LAYER_SECONDARY_VIEWS);
   reflection.setEnabled(quality === 'high');
   reflection.addHidden(...place.notReflected);
 
-  const road = buildRoadSystem(data, reflection, place.ground);
+  const road = buildRoadSystem(renderer, data, reflection, place.ground);
   const bayWater = buildBayWater(data, reflection);
   scene.add(road.group, bayWater.group);
 
   let probeTick = false;
   const sunShadows = new SunShadows(renderer, leafAtlas);
-  sunShadows.bakeCity(scene, place.shadowArea);
-  place.afterShadows?.();
 
   const smoke = new TyreSmoke();
   smoke.setAmount(quality === 'high' ? 1 : 0.5);
   scene.add(smoke.mesh);
 
-  const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion);
+  const lot = new Lot(data.route);
+  const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion, lot);
 
   // Phase 2+ Car, spatial grid, physics, chase camera
-  const spatialGrid = new SpatialGrid([...data.buildings, ...(place.walls ?? [])], [...data.barriers, ...railBarriers(data)]);
+  const spatialGrid = new SpatialGrid([...data.buildings, ...place.walls, ...lot.columnWalls(), ...lot.parkedCars()], [...data.barriers, ...railBarriers(data), ...lot.barriers()]);
   const carPhysics = new CarPhysics(data, spatialGrid);
   const racingLine = buildRacingLine(data.route);
   let car = CAR_SPECS.find((c) => c.id === (params.get('car') ?? readStored('axlr8.car'))) ?? CAR_SPECS[0];
   carPhysics.setSpec(car);
   carPhysics.setManual(options.transmission === 'manual');
   const carModels = new Map<string, CarModelHandle>();
-  // The race car is a model file, fetched only when somebody picks it
+  // All of them stand in the car park. One that fails to load leaves its bay empty
   const buildCar = async (id: typeof car.id): Promise<CarModelHandle> =>
-    id === 'apex' ? (await import('./car/apexModel')).createApexModel(renderer) : createCarModel(renderer, id);
-  let carModel = await buildCar(car.id).catch((err: unknown) => {
-    console.warn('[axlr8] that car did not load:', err);
-    car = CAR_SPECS[0];
-    carPhysics.setSpec(car);
-    return createCarModel(renderer, 'wedge');
-  });
-  carModels.set(car.id, carModel);
-  let titleStart = 0; // the title flyover opens on the car, and returns to it when you pick another
+    id === 'wedge' || id === 'gt' ? createCarModel(renderer, id) : (await import('./car/fileCars')).loadCar(renderer, id);
+  await Promise.all(CAR_SPECS.map(async ({ id }) => {
+    try {
+      carModels.set(id, await buildCar(id));
+    } catch (err) {
+      console.warn(`[axlr8] ${id} did not load:`, err);
+    }
+  }));
+  if (!carModels.has(car.id)) car = CAR_SPECS[0];
+  carPhysics.setSpec(car);
+  let carModel = carModels.get(car.id)!;
+  const bays = new Map(CAR_SPECS.flatMap(({ id }, i) => (carModels.has(id) ? [[id as string, LOT.bays[i] as number] as const] : [])));
+  let flyoverStart = 0;
   const chaseCamera = new ChaseCamera(camera, spatialGrid);
   chaseCamera.setReducedMotion(reducedMotion);
-  if (place.ground) chaseCamera.setGround(place.ground);
+  chaseCamera.setGround(place.ground);
 
   {
-    scene.add(carModel.group);
+    for (const model of carModels.values()) scene.add(model.group);
     const s = carPhysics.getState();
     setOnRoad(carModel.group, s);
     chaseCamera.snapToState(s);
@@ -358,6 +339,10 @@ async function boot(): Promise<void> {
   }
 
   function resetCar(): void {
+    if (inLot) {
+      parkCar();
+      return;
+    }
     const cp = data.checkpoints[carPhysics.getState().checkpointIndex] ?? data.checkpoints[0];
     carPhysics.resetToCheckpoint(cp);
     lastCarX = cp.x;
@@ -373,57 +358,40 @@ async function boot(): Promise<void> {
   }
 
   /** What there is to go for: a friend's time first, then the next medal in this car. */
-  function showGoal(): void {
-    const best = carBest(track.id, car.id);
-    hud?.setGoal({ medal: medalFor(track.id, car.id, best), next: nextMedal(track.id, car.id, best), challenge });
+  function showGoal(id = car.id): void {
+    const best = carBest(track.id, id);
+    hud?.setGoal({ medal: medalFor(track.id, id, best), next: nextMedal(track.id, id, best), challenge });
   }
 
-  let wanted = '';
-  async function selectCar(id: string): Promise<void> {
+  function selectCar(id: string): void {
     const next = CAR_SPECS.find((c) => c.id === id);
+    const model = carModels.get(id);
     const mode = flow?.getMode();
-    if (!next || (mode !== 'title' && mode !== 'paused' && mode !== 'results')) return;
-    titleStart = elapsed;
-    wanted = id;
-    if (next === car) return;
-    let model = carModels.get(id);
-    if (!model) {
-      hud?.setCarLoading(id, true);
+    if (!next || !model || mode === 'racing' || mode === 'countdown') return;
+    if (next !== car) {
+      car = next;
       try {
-        model = await buildCar(next.id);
-      } catch (err) {
-        console.warn('[axlr8] that car did not load:', err);
-        return;
-      } finally {
-        hud?.setCarLoading(id, false);
+        localStorage.setItem('axlr8.car', id);
+      } catch {
+        // Not remembered next time; the choice still applies now
       }
-      const ready = carModels.get(id);
-      if (ready) {
-        model.dispose();
-        model = ready;
-      }
-      carModels.set(id, model);
-      model.group.visible = false;
-      if (!inGarage) scene.add(model.group);
-      // Something else was picked, or the race began, while it was on its way
-      if (wanted !== id || flow?.getMode() !== mode) return;
-    }
-    car = next;
-    try {
-      localStorage.setItem('axlr8.car', id);
-    } catch {
-      // Not remembered next time; the choice still applies now
-    }
-    carModel.group.visible = false;
-    carModel = model;
-    carModel.group.visible = true;
-    carPhysics.setSpec(car);
-    sound.setCar(car);
-    hud?.setCar(id);
-    showGoal();
-    shapeGhost();
-    if (inGarage) garage?.setCar(id, carModel);
-    if (mode === 'paused') startNewRace(); // half a lap in one car and half in the other would not count
+      carModel = model;
+      carPhysics.setSpec(car);
+      sound.setCar(car);
+      hud?.setCar(id);
+      showGoal();
+      shapeGhost();
+      showCars();
+      if (inGarage) garage?.setCar(id, carModel);
+    } else if (mode === 'paused' && !inLot) return;
+    if (mode !== 'paused') return;
+    if (inLot) enterLot(id);
+    else startNewRace(); // half a lap in one car and half in the other would not count
+  }
+
+  /** Only yours is on the road; the others wait in the car park. */
+  function showCars(): void {
+    for (const model of carModels.values()) model.group.visible = model === carModel || (inLot && !inGarage);
   }
 
   let ghostCar = '';
@@ -437,24 +405,146 @@ async function boot(): Promise<void> {
 
   function startNewRace(quick = false): void {
     if (!carPhysics || !checkpoints || !flow) return;
-    ghost.start();
-    drift.reset();
-    shapeGhost();
-    medalBefore = medalFor(track.id, car.id, carBest(track.id, car.id));
-    checkpoints.reset();
-    smoke.clear();
+    leaveLot();
+    readyLap();
     carPhysics.resetToCheckpoint(data.checkpoints[0]);
     const s = carPhysics.getState();
     lastCarX = s.x;
     lastCarZ = s.z;
     chaseCamera.snapToState(s);
-    prevBestSplits = flow.getBestSplits();
     flow.startRace(quick);
+    music.release();
   }
+
+  /** Everything that counts from the start of a lap. */
+  function readyLap(): void {
+    if (!flow) return;
+    ghost.start();
+    drift.reset();
+    shapeGhost();
+    medalBefore = medalFor(track.id, car.id, carBest(track.id, car.id));
+    checkpoints?.reset();
+    smoke.clear();
+    prevBestSplits = flow.getBestSplits();
+  }
+
+  // ---------------- The car park, where a drive begins ----------------
+  let inLot = false;
+  const arrival = new Arrival(lot, spatialGrid, bays, {
+    onNear: (id) => {
+      const near = CAR_SPECS.find((c) => c.id === id);
+      if (near) showGoal(near.id);
+      hud?.setCard(id);
+    },
+    onChoose: (id) => {
+      selectCar(id);
+      parkCar();
+      setSolid(id);
+    },
+    onPrompt: (rows) => hud?.setPrompt(rows),
+    onFade: (dark) => hud?.setFade(dark),
+    onStep: (left) => sound.playStep(left),
+    onDoor: () => {
+      if (document.pointerLockElement) document.exitPointerLock();
+      sound.playDoor();
+    },
+    onStarter: (seconds) => sound.playStarter(seconds),
+    onEngine: () => {
+      chaseCamera.beginBlendToChase(reducedMotion ? 0.2 : 1.5);
+      hud?.setDriving(true);
+      music.release();
+    },
+  });
+
+  /** The cars you did not take. */
+  const waiting: ParkedCar[] = [];
+
+  /** Puts every car in its bay, and yours last so that it is the one that moves. */
+  function standCars(): void {
+    waiting.length = 0;
+    const mine = car.id;
+    for (const [id, model] of [...carModels].sort(([a], [b]) => Number(a === mine) - Number(b === mine))) {
+      placeInBay(id);
+      const s = carPhysics.getState();
+      setOnRoad(model.group, s);
+      model.update(s, 1);
+      setOnRoad(model.group, s);
+      if (id !== mine) waiting.push({ x: s.x, y: s.y, z: s.z, yaw: s.yaw, tint: PAINTS[id as keyof typeof PAINTS] });
+    }
+  }
+
+  function placeInBay(id: string): void {
+    const [x, z] = lot.at(bays.get(id)!, LOT.bayAt);
+    carPhysics.resetToCheckpoint(data.checkpoints[0]);
+    carPhysics.place(x, z, lot.yaw(0, -1), 0);
+  }
+
+  function parkCar(): void {
+    standCars();
+    const s = carPhysics.getState();
+    lastCarX = s.x;
+    lastCarZ = s.z;
+    chaseCamera.snapToState(s);
+  }
+
+  /** Parked cars can be walked and driven into, but not the one you are in. */
+  function setSolid(driven: string | null): void {
+    CAR_SPECS.forEach(({ id }, i) => spatialGrid.setPart(BAY_PART + i, inLot && bays.has(id) && id !== driven));
+  }
+
+  function lockPointer(): void {
+    if (!canvas.requestPointerLock || document.pointerLockElement) return;
+    // Refused without a recent click or key press; dragging still turns the head
+    void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+  }
+
+  function setLot(on: boolean): void {
+    inLot = on;
+    rails.setGate(on);
+    spatialGrid.setPart(GATE_PART, !on);
+    setSolid(null);
+    showCars();
+    sound.setIndoors(on);
+  }
+
+  /** On foot in the car park: in front of `id`, or where the whole row can be seen. */
+  function enterLot(id?: string): void {
+    if (!flow) return;
+    setLot(true);
+    readyLap();
+    parkCar();
+    hud?.setFade(1);
+    hud?.setDriving(false);
+    arrival.still = reducedMotion;
+    arrival.begin(id);
+    flow.enterLot();
+  }
+
+  function leaveLot(): void {
+    if (!inLot) return;
+    setLot(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    hud?.setPrompt([]);
+    hud?.setFade(0);
+  }
+
+  const turnHead = (e: PointerEvent) => {
+    if (inLot && flow?.getMode() === 'lot' && (document.pointerLockElement === canvas || e.buttons & 1)) arrival.look(e.movementX, e.movementY);
+  };
+  canvas.addEventListener('pointermove', turnHead);
+  canvas.addEventListener('click', () => {
+    if (inLot && flow?.getMode() === 'lot' && arrival.phase === 'walk') lockPointer();
+  });
+  document.addEventListener('pointerlockchange', () => {
+    // Escape gives the pointer back before the game hears of it
+    arrival.looking = document.pointerLockElement === canvas;
+    if (!arrival.looking && inLot && !inGarage && arrival.phase === 'walk') flow?.pause();
+  });
 
   const music = new MusicPlayer((now) => {
     sound.setMusicPlaying(now?.playing === true);
     hud?.setMusic(now);
+    if (!now) rememberSong(null);
   });
   let ghost: Ghost;
   let garage: Garage | null = null;
@@ -462,24 +552,25 @@ async function boot(): Promise<void> {
   let garageLoading = false;
 
   async function openGarage(): Promise<void> {
-    if (inGarage || garageLoading || flow?.getMode() !== 'title') return;
+    if (inGarage || garageLoading || flow?.getMode() !== 'lot' || arrival.phase !== 'walk') return;
     garageLoading = true;
     try {
       if (!garage) {
         const { Garage } = await import('./garage/garage');
         garage = new Garage(renderer, canvas, sunShadows, {
-          onCar: (id) => void selectCar(id),
+          onCar: selectCar,
           onDrive: () => {
             sound.unlock();
-            closeGarage();
-            startNewRace();
+            driveFromGarage();
           },
           onLeave: closeGarage,
         });
         uiRoot.append(garage.panel.element);
       }
-      if (flow.getMode() !== 'title') return; // the race was started meanwhile
+      if (flow.getMode() !== 'lot' || arrival.phase !== 'walk') return; // somebody drove off meanwhile
       inGarage = true;
+      if (document.pointerLockElement) document.exitPointerLock();
+      showCars();
       hud?.closeMenu();
       hud?.setGarage(true);
       garage.panel.setUnits(options.units);
@@ -500,8 +591,16 @@ async function boot(): Promise<void> {
     for (const model of carModels.values()) scene.add(model.group);
     postFx.setScene(scene, true);
     applyPixelRatio();
-    titleStart = elapsed;
     hud?.setGarage(false);
+    showCars();
+    parkCar();
+    arrival.begin(car.id);
+  }
+
+  function driveFromGarage(): void {
+    closeGarage();
+    setSolid(car.id);
+    arrival.sit();
   }
 
   async function shareLap(): Promise<'copied' | 'shared' | 'failed'> {
@@ -543,6 +642,7 @@ async function boot(): Promise<void> {
           }
         }
         if (mode === 'results' && flow) {
+          flyoverStart = elapsed;
           const resData = flow.getSnapshot().lastResult;
           if (resData) {
             saveCarLap(track.id, car.id, resData.lapTimeMs);
@@ -566,13 +666,10 @@ async function boot(): Promise<void> {
           hud?.setCountdown(step, false);
         }
       },
-      onIntroProgress: (p) => {
-        hud?.setIntroProgress(p);
-      },
     });
 
     hud = new HudController(uiRoot, data, track, music.element, {
-      onSelectCar: (id) => void selectCar(id),
+      onSelectCar: selectCar,
       onShare: shareLap,
       onToggleMusic: () => {
         if (!music.toggle()) music.focusInput();
@@ -582,12 +679,13 @@ async function boot(): Promise<void> {
         keys.clear();
         document.body.classList.toggle('menu-open', open);
       },
-      onRace: () => {
-        sound?.unlock();
-        startNewRace();
-      },
       onResume: () => {
         sound?.unlock();
+        if (inLot && !arrival.engineOn) {
+          flow?.resume();
+          if (arrival.phase === 'walk') lockPointer();
+          return;
+        }
         chaseCamera.beginBlendToChase(0.45);
         resumeIn = reducedMotion ? 0.001 : 0.45;
       },
@@ -595,12 +693,7 @@ async function boot(): Promise<void> {
         sound?.unlock();
         startNewRace(true);
       },
-      onTitle: () => {
-        flow?.returnToTitle();
-        if (carPhysics && data.checkpoints.length > 0) {
-          carPhysics.resetToCheckpoint(data.checkpoints[0]);
-        }
-      },
+      onQuit: () => enterLot(),
       onPause: () => flow?.togglePause(),
       onResetCar: () => {
         resetCar();
@@ -611,23 +704,11 @@ async function boot(): Promise<void> {
         sound?.unlock();
         if (sound) hud?.setMuted(sound.toggleMute());
       },
-      onGarage: () => {
-        sound.unlock();
-        void openGarage();
-      },
       onShiftUp: () => {
         if (flow?.getMode() === 'racing') carPhysics.shiftUp();
       },
       onShiftDown: () => {
         if (flow?.getMode() === 'racing') carPhysics.shiftDown();
-      },
-      onReplayIntro: () => {
-        sound?.unlock();
-        flow?.replayIntro();
-      },
-      onSkipIntro: () => {
-        sound?.unlock();
-        flow?.skipIntro();
       },
     });
     hud.setQuality(quality);
@@ -645,8 +726,9 @@ async function boot(): Promise<void> {
     ghost = new Ghost(track.id, flow.getBestLapMs());
     scene.add(ghost.group);
     shapeGhost();
-    const initMode = flow.startInitial();
-    hud.setMode(initMode, flow.getBestLapMs());
+    hud.setMode(flow.getMode(), flow.getBestLapMs());
+    // A car chosen on the main page is the one you come in facing
+    enterLot(params.has('car') ? car.id : undefined);
   }
 
   // Initial DPR + resize setup
@@ -682,9 +764,8 @@ async function boot(): Promise<void> {
       if (inGarage) {
         if (code === 'Escape') closeGarage();
         else if (code === 'Enter') {
-          closeGarage();
-          startNewRace();
-        } else if (code === 'ArrowLeft' || code === 'ArrowRight') void selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + (code === 'ArrowRight' ? 1 : CAR_SPECS.length - 1)) % CAR_SPECS.length].id);
+          driveFromGarage();
+        } else if (code === 'ArrowLeft' || code === 'ArrowRight') selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + (code === 'ArrowRight' ? 1 : CAR_SPECS.length - 1)) % CAR_SPECS.length].id);
         else if (code === 'KeyP') music.toggle();
         else if (code === 'KeyM') hud?.setMuted(sound.toggleMute());
         return;
@@ -702,36 +783,48 @@ async function boot(): Promise<void> {
         hud?.closeMenu();
         return;
       }
-      if (code === 'KeyQ' && m !== 'intro') {
+      if (code === 'KeyQ') {
         changeOptions({ quality: quality === 'high' ? 'low' : 'high' });
         return;
       }
-      if (m === 'intro' && (code === 'Space' || code === 'Enter' || code === 'Escape')) {
-        flow.skipIntro();
-        return;
-      }
-      if (!menuOpen && m === 'title' && (code === 'Enter' || code === 'Space')) {
-        startNewRace();
-        return;
-      }
-      if (!menuOpen && m === 'title' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
-        const step = code === 'ArrowRight' ? 1 : CAR_SPECS.length - 1;
-        void selectCar(CAR_SPECS[(CAR_SPECS.indexOf(car) + step) % CAR_SPECS.length].id);
-        return;
+      if (m === 'lot') {
+        if (arrival.press(code)) return;
+        if (code === 'KeyG' && arrival.within) {
+          selectCar(arrival.within);
+          void openGarage();
+          return;
+        }
+        if (code === 'Enter' && !arrival.engineOn) {
+          if (arrival.within) selectCar(arrival.within);
+          startNewRace();
+          return;
+        }
+        if (code === 'KeyR') {
+          if (arrival.engineOn) {
+            parkCar();
+            setSolid(car.id);
+          }
+          return;
+        }
+        if (code === 'KeyT') {
+          startNewRace(true);
+          return;
+        }
+        if (arrival.phase === 'walk' && WALKING.has(code)) lockPointer();
       }
       if (!menuOpen && m === 'results' && (code === 'Enter' || code === 'Space' || code === 'KeyR' || code === 'KeyT')) {
         startNewRace(true);
         return;
       }
       if (code === 'Escape') {
-        if (m === 'racing' || m === 'countdown') flow.pause();
+        if (m === 'racing' || m === 'countdown' || m === 'lot') flow.pause();
         else {
           if (m === 'paused') {
             // Second thoughts while the camera was on its way back behind the car
             resumeIn = 0;
             pausedFor = 0;
           }
-          if (m !== 'intro') hud?.openMenu();
+          hud?.openMenu();
         }
         return;
       }
@@ -786,9 +879,6 @@ async function boot(): Promise<void> {
 
   const onFirstGesture = (e: Event) => {
     if (e.isTrusted) sound?.unlock();
-    if (flow?.getMode() === 'intro') {
-      flow.skipIntro();
-    }
   };
 
   window.addEventListener('keydown', onKeyDown, { passive: false });
@@ -805,7 +895,10 @@ async function boot(): Promise<void> {
     const route = data.route;
     let bestIdx = 0;
     let bestSq = Infinity;
-    for (let i = 0; i < route.length; i++) {
+    // Only the stretch the car is on: the lap crosses over its own tunnel
+    const about = Math.round((s.along / data.routeLength) * route.length);
+    for (let k = about - 12; k < about + 13; k++) {
+      const i = (k + route.length) % route.length;
       const dx = route[i].x - s.x;
       const dz = route[i].z - s.z;
       const d = dx * dx + dz * dz;
@@ -862,7 +955,7 @@ async function boot(): Promise<void> {
       flow.update(dt * 1000, carPhysics ? carPhysics.getState().speedKmh : 0);
     }
 
-    const active = flow ? flow.getMode() === 'racing' : true;
+    const active = flow ? flow.getMode() === 'racing' || (flow.getMode() === 'lot' && arrival.engineOn) : true;
     if (carPhysics) {
       const prevState = carPhysics.getState();
       lastCarX = prevState.x;
@@ -881,13 +974,20 @@ async function boot(): Promise<void> {
         lastCarZ = curr.z;
       }
 
-      if (active && flow) {
+      if (active && flow && !inLot) {
         const lapMs = flow.getSnapshot().lapTimeMs;
         ghost.record(curr, lapMs);
         drift.update(curr, stepRes.autoReset ? 1 : stepRes.collided, dt);
       }
 
-      if (checkpoints && active && !stepRes.autoReset) {
+      if (inLot && active && flow) {
+        // Over the line: the way back shuts behind the car and the clock starts
+        if (curr.along < data.routeLength / 2) {
+          leaveLot();
+          readyLap();
+          flow.startRolling();
+        }
+      } else if (checkpoints && active && !stepRes.autoReset) {
         const hit = checkpoints.checkCross(lastCarX, lastCarZ, curr.x, curr.z);
         if (hit && flow) {
           carPhysics.setLastCheckpoint(hit.checkpoint);
@@ -916,7 +1016,7 @@ async function boot(): Promise<void> {
         fps: Number(fpsAvg.toFixed(1)),
         drawCalls: totalCalls,
         triangles: totalTris,
-        chunks: place.chunkCount,
+        tiles: place.ready(),
         geometries: renderer.info.memory.geometries,
         textures: renderer.info.memory.textures,
         car: s
@@ -985,8 +1085,7 @@ async function boot(): Promise<void> {
       autoPilot = enabled;
       carPhysics.setManual(!enabled && options.transmission === 'manual');
     },
-    replayIntro: () => flow?.replayIntro(),
-    skipIntro: () => flow?.skipIntro(),
+    enterLot,
     renderFrame: (dt, pose) => {
       renderer.setAnimationLoop(null);
       framePose = pose ?? null;
@@ -1009,7 +1108,7 @@ async function boot(): Promise<void> {
     for (let i = 0; i < fpsSamples.length; i++) sum += fpsSamples[i];
     fpsAvg = sum / fpsSamples.length;
 
-    if (elapsed > 3.5 && quality === 'high' && (!flow || flow.getMode() === 'racing' || flow.getMode() === 'title')) {
+    if (elapsed > 3.5 && quality === 'high' && (!flow || flow.getMode() === 'racing' || flow.getMode() === 'lot')) {
       const canScaleDown =
         renderScaleIdx < RENDER_SCALES.length - 1 && (window.devicePixelRatio || 1) > RENDER_SCALES[renderScaleIdx + 1];
       if (elapsed > dropCheckAt) {
@@ -1042,7 +1141,7 @@ async function boot(): Promise<void> {
     if (inGarage && garage) {
       const parked = carPhysics.getState();
       garage.update(dt, parked, camera, reducedMotion);
-      sound.update(parked, 0, 'title', dt);
+      sound.update(parked, 0, 'lot', dt);
       renderer.info.reset();
       probeTick = !probeTick;
       if (quality === 'high' && probeTick) carModel.renderReflections(garage.scene);
@@ -1052,14 +1151,16 @@ async function boot(): Promise<void> {
       return;
     }
 
-    const input = gatherInput();
+    const onFoot = inLot && !arrival.engineOn;
+    const input = onFoot ? { throttle: 0, brake: 0, steer: 0, handbrake: false } : gatherInput();
     stepFrame(dt, input);
 
     const interpState = carPhysics ? carPhysics.getInterpolatedState() : null;
 
     if (carModel && interpState) {
       setOnRoad(carModel.group, interpState);
-      sunUniforms.uShelter.value = place.shelter?.(interpState.along) ?? 1;
+      sunUniforms.uShelter.value = place.shelter(interpState.along);
+      postFx.setDaylight((sunUniforms.uShelter.value - 0.28) / 0.72);
       scene.environmentIntensity = skyLight * sunUniforms.uShelter.value;
       carModel.update(interpState, dt);
     }
@@ -1074,9 +1175,13 @@ async function boot(): Promise<void> {
       camera.fov = cameraOverride.fov;
       camera.updateProjectionMatrix();
       camera.lookAt(...cameraOverride.lookAt);
-    } else if (interpState && (mode === 'title' || mode === 'intro' || mode === 'results')) {
-      const pose = getTitleFlyoverPose(elapsed - titleStart, data, interpState);
+    } else if (interpState && mode === 'results') {
+      const pose = getFlyoverPose(elapsed - flyoverStart, data, interpState);
       chaseCamera.setFlyover(pose);
+    } else if (interpState && mode === 'lot' && arrival.update(dt, keys, interpState)) {
+      chaseCamera.setFlyover(arrival.pose);
+    } else if (mode === 'paused' && onFoot) {
+      // The view stays where it was
     } else if (interpState && mode === 'paused' && resumeIn <= 0) {
       pausedFor += dt;
       chaseCamera.setShowcase(interpState, pausedTurn, pausedFor);
@@ -1092,24 +1197,26 @@ async function boot(): Promise<void> {
     // Update animated world systems
     skyEnv.skyMesh.position.copy(camera.position);
     skyEnv.skyMesh.updateMatrix();
-    place.update(elapsed, camera, quality === 'high');
+    place.update(elapsed, camera, quality === 'high', interpState?.along ?? 0);
     checkpoints?.update(elapsed);
 
     if (interpState) {
       carPosVec.set(interpState.x, interpState.y, interpState.z);
     }
 
+    if (interpState) place.carPark.update([{ ...interpState, tint: PAINTS[car.id] }, ...(inLot ? waiting : [])], dt);
     road.update(interpState ? carPosVec : undefined, interpState?.yaw);
-    rails.update(carPosVec);
+    rails.update(carPosVec, camera.position);
     bayWater.update(elapsed);
     postFx?.setSpeedFactor(interpState ? Math.min(1, interpState.speedKmh / 230) : 0);
 
     if (sound && interpState && flow) {
-      sound.update(interpState, input.throttle, flow.getMode(), dt);
+      if (mode === 'lot') sound.update({ ...interpState, rpm: arrival.revs(interpState.rpm) }, input.throttle, arrival.engineOn ? 'racing' : 'results', dt);
+      else sound.update(interpState, input.throttle, flow.getMode(), dt);
     }
 
-    if (hud && flow && interpState && (mode === 'countdown' || mode === 'racing')) {
-      hud.updateRacing(interpState, flow.getSnapshot(), data.checkpoints, checkpoints?.getNextIndex() ?? 1, elapsed);
+    if (hud && flow && interpState && (mode === 'countdown' || mode === 'racing' || (mode === 'lot' && arrival.engineOn))) {
+      hud.updateRacing(mode === 'lot' ? { ...interpState, rpm: arrival.revs(interpState.rpm) } : interpState, flow.getSnapshot(), data.checkpoints, checkpoints?.getNextIndex() ?? 1, elapsed);
       hud.updateChase(drift.view(), mode === 'racing' ? ghost.gap(interpState, flow.getSnapshot().lapTimeMs) : null);
     }
 
@@ -1120,24 +1227,35 @@ async function boot(): Promise<void> {
     camera.updateMatrixWorld();
     if (interpState) smoke.update(interpState, carModel.wheels, mode === 'paused' ? 0 : dt, camera);
     const focusCar = interpState && camera.position.distanceTo(carPosVec) < 60;
-    sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.y : (place.ground?.(camera.position.x, camera.position.z) ?? 0), focusCar ? carPosVec.z : camera.position.z, camera);
+    sunShadows.updateWide(scene, focusCar ? carPosVec : camera.position, place.changes(), dt);
+    sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.y : place.ground(camera.position.x, camera.position.z), focusCar ? carPosVec.z : camera.position.z, camera);
     // One cube face every other frame: car paint is curved enough to hide the lag
     probeTick = !probeTick;
-    if (quality === 'high' && focusCar && probeTick) carModel.renderReflections(scene);
-    if (place.showsWater?.(camera) ?? true) reflection.render(scene, camera);
+    if (quality === 'high' && focusCar && probeTick && !onFoot) carModel.renderReflections(scene);
+    if (!place.carPark.reflect(reflection, scene, camera) && place.showsWater(camera)) reflection.render(scene, camera);
     postFx.render(dt);
     totalCalls = renderer.info.render.calls;
     totalTris = renderer.info.render.triangles;
   };
+  // Everything around the start is there before anyone sees it
+  {
+    const s = carPhysics.getState();
+    carPosVec.set(s.x, s.y, s.z);
+    rails.update(carPosVec, carPosVec, true);
+    await place.fill(carPosVec, quality === 'high');
+    sunShadows.updateWide(scene, carPosVec, place.changes(), 0, true);
+  }
   await warmUp(renderer, scene, camera, postFx.composer);
+  // What the parked cars mirror does not change, so one look round for each will do
+  sunShadows.updateNear(scene, carPosVec.x, carPosVec.y, carPosVec.z, camera);
+  if (quality === 'high') for (const model of carModels.values()) for (let face = 0; face < 6; face++) model.renderReflections(scene);
   lastTimeMs = undefined;
   renderer.setAnimationLoop(drawFrame);
   document.getElementById('loading')?.remove();
+  const song = rememberedSong();
+  if (song) music.cue(song);
 
-  if (params.has('garage')) {
-    flow.skipIntro();
-    void openGarage();
-  }
+  if (params.has('garage')) void openGarage();
 
   // Dispose on page unload
   window.addEventListener('pagehide', () => {

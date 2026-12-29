@@ -136,6 +136,7 @@ export class ChaseCamera {
       const hit = this.grid.raycastWalls(tx, tz, this.tmpPos.x, this.tmpPos.z, {
         includeBarriers: false,
         minBuildingHeight: 3.5,
+        y: ty,
       });
       if (hit && hit.t < 1) {
         const safeT = Math.max(0.45, hit.t - 0.14);
@@ -192,6 +193,7 @@ export class ChaseCamera {
       const hit = this.grid?.raycastWalls(state.x, state.z, state.x + Math.sin(angle) * reach, state.z + Math.cos(angle) * reach, {
         includeBarriers: false,
         minBuildingHeight: 2.5,
+        y: state.y,
       });
       if (hit && hit.t < 1) blocked += 1.5 * (1 - hit.t);
       if (blocked < least - 0.02) {
@@ -212,13 +214,13 @@ export class ChaseCamera {
     const yaw = state.yaw + Math.PI - turn - side * drift;
     // From the chase position round the side of the car, never through it
     const angle = lerpAngle(this.chaseYaw, this.chaseYaw + wrapAngle(yaw - this.chaseYaw - side * 0.001), settle);
-    const dist = lerp(5.75, portrait ? 13 : 10.8, settle);
+    const dist = lerp(5.75, portrait ? 13 : 9.6, settle);
     this.tmpPos.set(state.x + Math.sin(angle) * dist, state.y + lerp(1.92, this.showcaseHeight, settle), state.z + Math.cos(angle) * dist);
     this.applyWallPullback(state, this.tmpPos);
-    // Aimed below the car, which lifts it clear of the driving keys
-    this.tmpLook.set(state.x, state.y + lerp(0.98, portrait ? -1.6 : -0.75, settle), state.z);
-    // and to the left of it, which moves it out from behind the sign
-    const aside = this.camera.aspect > 1.3 ? settle * 1.0 * this.camera.aspect * 0.72 : 0;
+    // Aimed below the car, which lifts it clear of the model of the lap
+    this.tmpLook.set(state.x, state.y + lerp(0.98, portrait ? -1.6 : -0.6, settle), state.z);
+    // and to the left of it, as the list on the right is wider than the one on the left
+    const aside = this.camera.aspect > 1.3 ? settle * 0.2 * this.camera.aspect : 0;
     this.tmpLook.x -= Math.cos(angle) * aside;
     this.tmpLook.z += Math.sin(angle) * aside;
     this.mode = 'chase';
@@ -332,6 +334,7 @@ export class ChaseCamera {
       const hit = this.grid.raycastWalls(state.x, state.z, pos.x, pos.z, {
         includeBarriers: false,
         minBuildingHeight: 3.5,
+        y: state.y,
       });
       if (hit && hit.t < 1) {
         const dx = pos.x - state.x;
@@ -347,7 +350,9 @@ export class ChaseCamera {
         pos.y = Math.max(pos.y, state.y + 2.0 + squeeze * 1.45);
       }
     }
-    const floor = this.ground ? Math.max(state.y - 6, this.ground(pos.x, pos.z)) : 0;
+    // Land far overhead is the hill above a tunnel
+    const land = this.ground ? this.ground(pos.x, pos.z) : 0;
+    const floor = land > state.y + 14 ? state.y - 6 : Math.max(state.y - 6, land);
     if (pos.y < floor + 0.75) pos.y = floor + 0.75;
   }
 

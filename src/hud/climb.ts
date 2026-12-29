@@ -1,7 +1,5 @@
 import type { CarState, CityData, RoutePoint } from '../types';
 
-/** Height of Lake Ashi above the sea, which is the lap's own zero (m). */
-const LAKE = 726;
 const W = 196;
 const H = 74;
 const LEFT = 10;
@@ -39,7 +37,7 @@ export class Climb {
     this.area.lineTo(RIGHT, FOOT);
     this.area.lineTo(LEFT, FOOT);
     this.area.closePath();
-    for (const o of data.mountain?.structures ?? []) if (o.kind !== 'bridge') this.covered.push([this.x(o.from), this.x(o.to)]);
+    for (const o of data.mountain?.structures ?? []) if (o.kind === 'tunnel') this.covered.push([this.x(o.from), this.x(o.to)]);
   }
 
   update(car: CarState): void {
@@ -85,7 +83,7 @@ export class Climb {
     c.textAlign = 'left';
     c.fillStyle = '#ffffff';
     c.font = '700 14px Oxanium, sans-serif';
-    c.fillText(`${Math.round(LAKE + car.y)} m`, LEFT, 20);
+    c.fillText(`${Math.round(this.data.mountain!.seaLevel + car.y)} m`, LEFT, 20);
     c.textAlign = 'right';
     c.font = '600 12px Oxanium, sans-serif';
     c.fillStyle = 'rgba(255, 255, 255, 0.8)';

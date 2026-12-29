@@ -1,5 +1,6 @@
 import type { CityData, RoutePoint } from '../types';
 import { smoothCircuit } from './circuit';
+import { Lot } from './lot';
 
 export interface RoadSpot {
   y: number;
@@ -27,11 +28,13 @@ export class RoadHeight {
   private readonly lap: RoutePoint[];
   private readonly grade: number[];
   private readonly step: number[];
+  private readonly lot: Lot;
   private readonly spot: RoadSpot = { y: 0, slopeX: 0, slopeZ: 0, bend: 0, s: 0 };
   private last = -1;
 
   constructor(data: CityData) {
     this.lap = smoothCircuit(data.route, data.routeLength);
+    this.lot = new Lot(data.route);
     const n = this.lap.length;
     this.step = this.lap.map((p, i) => Math.hypot(this.lap[(i + 1) % n].x - p.x, this.lap[(i + 1) % n].z - p.z));
     this.grade = this.lap.map((_, i) => (this.lap[(i + 1) % n].y! - this.lap[(i + n - 1) % n].y!) / (this.step[i] + this.step[(i + n - 1) % n]));
@@ -40,6 +43,23 @@ export class RoadHeight {
   /** Call after the car was moved by hand. */
   forget(): void {
     this.last = -1;
+  }
+
+  /** Metres outside the edge of the road, negative on it, for a point near the car. */
+  outside(x: number, z: number): number {
+    if (this.lot.contains(x, z)) return -1;
+    const lap = this.lap;
+    const n = lap.length;
+    let best = Infinity;
+    let half = 0;
+    for (let k = -2; k <= 2; k++) {
+      const a = lap[(Math.max(0, this.last) + k + n) % n];
+      const b = lap[(Math.max(0, this.last) + k + 1 + n) % n];
+      const f = between(a, b, x, z);
+      const d = (a.x + (b.x - a.x) * f - x) ** 2 + (a.z + (b.z - a.z) * f - z) ** 2;
+      if (d < best) [best, half] = [d, a.halfWidth + (b.halfWidth - a.halfWidth) * f];
+    }
+    return Math.sqrt(best) - half;
   }
 
   at(x: number, z: number): RoadSpot {
@@ -76,6 +96,15 @@ export class RoadHeight {
     o.slopeZ = grade * tz;
     o.bend = (this.grade[j] - this.grade[i]) / this.step[i];
     o.s = a.s + this.step[i] * t;
+    if (this.lot.contains(x, z)) {
+      const u = this.lot.u(x, z);
+      const v = this.lot.v(x, z);
+      const climb = this.lot.grade(u, v);
+      o.y = this.lot.floor(u, v, o.y);
+      o.slopeX = climb * this.lot.fx;
+      o.slopeZ = climb * this.lot.fz;
+      o.bend = 0;
+    }
     return o;
   }
 }
