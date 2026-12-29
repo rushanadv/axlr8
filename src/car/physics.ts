@@ -455,15 +455,17 @@ export class CarPhysics {
     const isReversing = brake > 0.01 && u < 0.6 && throttle < 0.05;
 
     // --- Steering -----------------------------------------------------------
-    // Keys are on/off, so the wheel turns at a human rate: quick in town, calmer at speed, quickest to centre.
+    // Keys are on/off, so the wheel turns quickly at low speed for sharp corners and calmly at high speed.
     const fast = clamp((speedMag - 8) / 50, 0, 1);
+    const highSpeed = clamp((speedMag - 18) / 46, 0, 1);
     const returning = Math.abs(steerIn) < Math.abs(this.steerInput) || steerIn * this.steerInput < 0;
-    const steerRate = (returning ? lerp(7.5, 6.0, fast) : lerp(4.6, 2.7, fast)) * dt;
+    const steerRate = (returning ? lerp(8.5, 5.4, fast) : lerp(6.8, 1.9, fast)) * dt;
     this.steerInput += clamp(steerIn - this.steerInput, -steerRate, steerRate);
 
-    // Lock is limited to what the front tyres can use at this speed, so full key means full grip, not a plough.
-    const usable = SLIP_PEAK * 1.02 + (WHEELBASE * spec.gripFront * G) / Math.max(speedMag * speedMag, 20);
-    const maxSteer = Math.min(0.56, usable);
+    // Sharp lock and full front bite at low speed; progressively narrower lock and wider arcs at high speed.
+    const slipBudget = SLIP_PEAK * lerp(1.15, 0.42, highSpeed);
+    const usable = slipBudget + (WHEELBASE * spec.gripFront * G * lerp(1.25, 0.65, highSpeed)) / Math.max(speedMag * speedMag, 12);
+    const maxSteer = Math.min(0.68, usable);
     // Castor: the wheels swing toward the direction of travel, which catches slides without hiding them.
     const travel = u > 4 ? Math.atan2(v - w * CG_FRONT, u) : 0;
     const beyond = Math.sign(travel) * Math.max(0, Math.abs(travel) - 0.045);
@@ -481,7 +483,7 @@ export class CarPhysics {
     this.drift = clamp(this.drift + (keep ? 5 : handbrake ? 0 : -3.2) * dt, 0, 1);
     // While it lasts the front wheels follow the direction of travel, turned in just enough to pull the nose round
     const follow = -travel + way * (0.075 + 0.05 * into);
-    s.steerAngle = clamp(lerp(this.steerInput * maxSteer + castor, follow, this.drift), -0.62, 0.62);
+    s.steerAngle = clamp(lerp(this.steerInput * maxSteer + castor, follow, this.drift), -0.72, 0.72);
     const steer = s.steerAngle;
 
     // --- Gearbox ------------------------------------------------------------
@@ -686,7 +688,7 @@ export class CarPhysics {
     // and a held drift switch it off.
     if (u > 6 && !handbrake) {
       const hold = (spec.gripFront * G + spec.aero * speedMag * speedMag * G) / speedMag;
-      const extra = Math.max(0, Math.abs(w) - hold * spec.esc);
+      const extra = Math.max(0, Math.abs(w) - hold * spec.esc * lerp(1.08, 0.72, highSpeed));
       accelW -= Math.sign(w) * extra * lerp(4, 16, fast) * (1 - this.drift) * (this.loose > 0 ? 0.35 : 1);
     }
 
