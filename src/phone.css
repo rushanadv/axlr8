@@ -1,0 +1,59 @@
+.pc {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 24px max(22px, env(safe-area-inset-right)) max(34px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+  background: linear-gradient(to top, rgb(16 19 21 / 0.96) 12%, rgb(16 19 21 / 0.5) 58%, rgb(16 19 21 / 0.12)), url('/landing/fuji.jpg') 62% center / cover;
+  color: #fff;
+  font: 500 17px/1.45 Overpass, "Helvetica Neue", Arial, sans-serif;
+}
+.pc h1 {
+  margin: 0;
+  max-width: 9ch;
+  font-size: clamp(44px, 14vw, 76px);
+  font-weight: 800;
+  line-height: 0.98;
+  letter-spacing: -0.02em;
+}
+.pc p {
+  margin: 0;
+  max-width: 34ch;
+}
+.pc div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+.pc button,
+.pc a {
+  padding: 14px 20px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.pc button {
+  background: #f6b800;
+  color: #16181a;
+}
+.pc a {
+  background: rgb(255 255 255 / 0.14);
+  color: #fff;
+}
+.pc :focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+@media (orientation: landscape) {
+  .pc h1 {
+    max-width: none;
+    font-size: clamp(36px, 8vw, 64px);
+  }
+}
