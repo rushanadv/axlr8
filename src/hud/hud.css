@@ -221,12 +221,13 @@
 
 .title-cars {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
-  width: min(100%, 820px);
+  width: min(100%, 1080px);
 }
 
 .title-car {
-  flex: 1;
+  flex: 1 1 170px;
   display: flex;
   flex-direction: column;
   gap: 3px;

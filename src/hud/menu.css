@@ -413,6 +413,7 @@
 .option-name kbd { color: var(--dim); font-size: 0.75rem; margin-top: -3px; }
 .seg {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
   border-radius: 7px;

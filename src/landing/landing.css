@@ -212,6 +212,8 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.4vw, 3.1rem); font-weight: 750; line-he
 .racer-gt .paint { fill: #d42a20; }
 .racer-wedge .paint { fill: #5c6266; }
 .racer-apex .paint { fill: #0b7a4e; }
+.racer-strada .paint { fill: #1b52b8; }
+.racer-rally .paint { fill: #dce2e8; }
 .lane p { position: absolute; left: calc(var(--edge) + var(--car) + 22px); top: 50%; translate: 0 -50%; z-index: -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; padding-top: 4px; font-variant-numeric: tabular-nums; }
 .lane b { font-size: clamp(1.15rem, 1.7vw, 1.7rem); font-weight: 750; }
 .marks { display: flex; justify-content: space-between; padding: 8px 0 0 var(--car, clamp(62px, 8vw, 128px)); list-style: none; font-size: 0.9375rem; font-variant-numeric: tabular-nums; color: #cfd6d6; }

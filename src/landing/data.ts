@@ -27,6 +27,8 @@ export const CARS = [
   { id: 'gt', name: 'Meridian GT', about: 'Turbo flat-six, all-wheel drive. Planted and quick.' },
   { id: 'wedge', name: 'Wedge 88', about: 'V8, rear-wheel drive. Loose and loud.' },
   { id: 'apex', name: 'Apex GT90', about: 'Race car, rear-wheel drive. Huge grip, and it bites if you are clumsy.' },
+  { id: 'strada', name: 'Strada V12', about: 'Mid-engine V12, rear-wheel drive. High-revving and relentless.' },
+  { id: 'rally', name: 'Corsa RS', about: 'Turbo inline-five, all-wheel drive. Short gears, huge punch.' },
 ];
 
 export const lapTime = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;

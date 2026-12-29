@@ -12,7 +12,7 @@ export interface EngineSound {
 }
 
 export interface CarSpec {
-  id: 'wedge' | 'gt' | 'apex';
+  id: 'wedge' | 'gt' | 'apex' | 'strada' | 'rally';
   name: string;
   blurb: string;
   /** Engine power per tonne in W/kg. */
@@ -155,6 +155,79 @@ export const CAR_SPECS: readonly CarSpec[] = [
       rasp: 0.62,
       intake: 0.75,
       turbo: 0,
+    },
+  },
+  {
+    id: 'strada',
+    name: 'Strada V12',
+    blurb: 'Mid-engine V12, rear-wheel drive. High-revving and relentless.',
+    power: 306,
+    rearDrive: 1,
+    gripFront: 1.64,
+    gripRear: 1.74,
+    aero: 0.00028,
+    drag: 0.00056,
+    torque: [0.46, 0.62, 0.76, 0.88, 0.96, 1, 1, 0.98, 0.93],
+    lag: 0,
+    shift: 0.06,
+    tcSlip: 0.11,
+    tcSlide: 0.17,
+    esc: 1.07,
+    driftHold: 0.34,
+    driftMax: 0.56,
+    driftPush: 7,
+    spring: 33,
+    barFront: 15,
+    barRear: 16,
+    gears: [22.5, 34, 46, 58, 71, 84],
+    redline: 9400,
+    idle: 1200,
+    sound: {
+      // Naturally aspirated 60-degree V12: twelve evenly spaced pulses alternating banks
+      firing: [
+        [0, 0], [1 / 12, 1], [2 / 12, 0], [3 / 12, 1], [4 / 12, 0], [5 / 12, 1],
+        [6 / 12, 0], [7 / 12, 1], [8 / 12, 0], [9 / 12, 1], [10 / 12, 0], [11 / 12, 1],
+      ],
+      pipe: 0.54,
+      tail: 1.22,
+      rasp: 0.58,
+      intake: 0.72,
+      turbo: 0,
+    },
+  },
+  {
+    id: 'rally',
+    name: 'Corsa RS',
+    blurb: 'Turbo inline-five, all-wheel drive. Short gears, huge punch.',
+    power: 256,
+    rearDrive: 0.52,
+    gripFront: 1.62,
+    gripRear: 1.66,
+    aero: 0.00016,
+    drag: 0.00066,
+    torque: [0.48, 0.66, 0.88, 1, 1, 0.98, 0.94, 0.88, 0.78],
+    lag: 0.24,
+    shift: 0.09,
+    tcSlip: 0.1,
+    tcSlide: 0.18,
+    esc: 1.08,
+    driftHold: 0.34,
+    driftMax: 0.58,
+    driftPush: 7.5,
+    spring: 26,
+    barFront: 12,
+    barRear: 13,
+    gears: [19, 28.5, 38.5, 49, 60.5, 73],
+    redline: 7800,
+    idle: 1000,
+    sound: {
+      // Turbo inline-five warble: five evenly spaced pulses
+      firing: [[0, 0], [0.2, 1], [0.4, 0], [0.6, 1], [0.8, 0]],
+      pipe: 0.72,
+      tail: 1.7,
+      rasp: 0.52,
+      intake: 0.68,
+      turbo: 0.72,
     },
   },
 ];

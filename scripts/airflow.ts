@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { AIR, type AirCar } from '../src/garage/airGrid';
-import { GT_SHAPE, WEDGE_SHAPE, bodyPanels, hoopWing } from '../src/car/bodySurface';
+import { GT_SHAPE, RALLY_SHAPE, STRADA_SHAPE, WEDGE_SHAPE, bodyPanels, hoopWing } from '../src/car/bodySurface';
 
 const D = AIR.cell;
 // The tunnel is longer, wider and taller than the part that is kept
@@ -44,7 +44,7 @@ async function loadApex(): Promise<void> {
 
 /** Which cells the car fills. */
 function voxels(id: AirCar): Uint8Array {
-  const shape = id === 'gt' ? GT_SHAPE : WEDGE_SHAPE;
+  const shape = id === 'gt' ? GT_SHAPE : id === 'strada' ? STRADA_SHAPE : id === 'rally' ? RALLY_SHAPE : WEDGE_SHAPE;
   const panels = bodyPanels(shape);
   const solid = new Uint8Array(N);
   const top = new Float32Array(NX * NZ);
@@ -56,8 +56,10 @@ function voxels(id: AirCar): Uint8Array {
       fn(...v);
     }
   };
+  const cabinEnd = id === 'gt' ? 1.95 : id === 'strada' ? 1.9 : id === 'rally' ? 1.84 : 1.82;
+  const cabinStart = id === 'strada' ? -1.06 : id === 'rally' ? -0.88 : -0.98;
   // Body and cabin: everything between the floor pan and the highest skin above it
-  for (const g of id === 'apex' ? [apex.get('paint')!, apex.get('glass')!] : [panels.buildHull(), panels.buildCabinPatch(-0.98, id === 'gt' ? 1.95 : 1.82, 0, 1, 0)]) {
+  for (const g of id === 'apex' ? [apex.get('paint')!, apex.get('glass')!] : [panels.buildHull(), panels.buildCabinPatch(cabinStart, cabinEnd, 0, 1, 0)]) {
     eachTriangle(g, (a, b, c) => {
       const det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
       if (Math.abs(det) < 1e-9) return;
@@ -91,7 +93,7 @@ function voxels(id: AirCar): Uint8Array {
   const axles = id === 'apex' ? [[-1.28, 0.355], [1.235, 0.375]] : [[shape.front.z, 0.34], [shape.rear.z, 0.355]];
   for (const [az, r] of axles) fill((x, y, z) => x > 0.71 && x < (id === 'apex' ? 1.13 : 0.99) && Math.hypot(y - r, z - az) < r);
   fill((x, y, z) => x > 0.78 && x < 1.0 && Math.abs(y - 0.84) < 0.05 && Math.abs(z + 0.56) < 0.05); // mirror
-  if (id !== 'gt') {
+  if (id === 'wedge' || id === 'apex') {
     // Wings are thin: mark every cell their skin passes through
     const p = new THREE.Vector3();
     eachTriangle(id === 'wedge' ? hoopWing() : apex.get('solid')!, (a, b, c) => {
@@ -103,6 +105,8 @@ function voxels(id: AirCar): Uint8Array {
         }
       }
     });
+  } else if (id === 'rally') {
+    fill((x, y, z) => x < 0.78 && Math.abs(y - 1.18) < 0.045 && Math.abs(z - 1.94) < 0.16); // rally rear wing
   }
   return solid;
 }
@@ -252,4 +256,4 @@ function run(id: AirCar): void {
 
 await loadApex();
 const asked = process.argv.slice(2) as AirCar[];
-for (const id of asked.length ? asked : (['wedge', 'gt', 'apex'] as const)) run(id);
+for (const id of asked.length ? asked : (['wedge', 'gt', 'apex', 'strada', 'rally'] as const)) run(id);
