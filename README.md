@@ -104,6 +104,11 @@ In Hakone the road's course and climbs, the hills, the lake, the side roads, the
 
 Bug reports and pull requests are welcome. For a driving or graphics problem, please say which track, car, browser and device.
 
+## Contributors
+
+- [Rushan](https://github.com/rushanadv): made axlr8
+- [Daksh Singh](https://github.com/DakshSingh-GitHub): manual gearbox
+
 ## Licence and credits
 
 The code is under the [MIT licence](LICENSE). The map files (`public/*.json`) are derived from OpenStreetMap and stay under the [ODbL](https://opendatacommons.org/licenses/odbl/).
