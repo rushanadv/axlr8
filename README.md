@@ -25,6 +25,7 @@ The lap times are from the computer driver. They can be beaten.
 | Accelerate / Brake | `W` / `S` or `↑` / `↓` | `GAS` / `BRK` |
 | Steer | `A` / `D` or `←` / `→` | `←` / `→` |
 | Handbrake / Drift | `Space` | `DRIFT` |
+| Shift up / down (manual) | `O` / `K` | `+` / `−` |
 | Reset to last checkpoint | `R` | `R` |
 | Pause, options and music | `Esc` | `ESC` |
 | Mute / Unmute the car | `M` | `M` |

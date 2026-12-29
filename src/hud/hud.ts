@@ -520,7 +520,7 @@ export class HudController {
     this.hintsEl.innerHTML =
       '<span><kbd>WASD</kbd>Drive</span>' +
       '<span><kbd>SPACE</kbd>Drift</span>' +
-      (manual ? '<span><kbd>P</kbd><kbd>L</kbd>Shift</span>' : '') +
+      (manual ? '<span><kbd>O</kbd><kbd>K</kbd>Shift</span>' : '') +
       '<span><kbd>R</kbd>Reset</span>' +
       '<span><kbd>T</kbd>Restart lap</span>';
     this.menu.setOptions(o, motion);

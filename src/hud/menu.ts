@@ -37,8 +37,8 @@ const DRIVING: ReadonlyArray<{ code: string; cap: string; does: string; at: stri
   { code: 'ArrowDown', cap: '↓', does: 'Brake', at: 'n' },
   { code: 'ArrowRight', cap: '→', does: 'Right', at: 'r' },
   { code: 'Space', cap: 'Space', does: 'Handbrake, to slide the back', at: 'space' },
-  { code: 'KeyP', cap: 'P', does: 'Gear +', at: 'shup', manualOnly: true },
-  { code: 'KeyL', cap: 'L', does: 'Gear −', at: 'shdn', manualOnly: true },
+  { code: 'KeyO', cap: 'O', does: 'Gear +', at: 'shup', manualOnly: true },
+  { code: 'KeyK', cap: 'K', does: 'Gear −', at: 'shdn', manualOnly: true },
 ];
 
 const TOUCH: ReadonlyArray<readonly [string, string]> = [

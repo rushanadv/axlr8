@@ -740,11 +740,11 @@ async function boot(): Promise<void> {
         return;
       }
       if (!menuOpen && options.transmission === 'manual' && (m === 'racing' || m === 'countdown')) {
-        if (code === 'KeyP') {
+        if (code === 'KeyO') {
           if (m === 'racing') carPhysics.shiftUp();
           return;
         }
-        if (code === 'KeyL') {
+        if (code === 'KeyK') {
           if (m === 'racing') carPhysics.shiftDown();
           return;
         }
