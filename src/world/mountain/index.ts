@@ -36,7 +36,7 @@ export function buildMountain(data: CityData, leafAtlas: THREE.Texture, renderer
   const mist = sunUniforms.uMist.value.set(MIST, data.waterY, 21, 0);
 
   const cover = sunUniforms.uCover.value;
-  const tunnels = data.mountain!.structures.flatMap((o) => (o.kind === 'tunnel' ? [[o.from, o.to] as const] : []));
+  const tunnels = data.mountain!.tunnels.map((o) => [o.from, o.to] as const);
 
   // The lake in strips from west to east, which follow its shore more closely than one box would
   const strips = new Map<number, THREE.Box3>();

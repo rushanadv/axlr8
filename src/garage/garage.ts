@@ -72,7 +72,7 @@ export class Garage {
 
   enter(id: string, model: CarModelHandle): void {
     this.open = true;
-    // The city's baked shadows would fall in here too: look them up far outside the map instead
+    // The wide map's shadows would fall in here too: look them up far outside the map instead
     this.cityShadow.copy(sunUniforms.uCityShadowMat.value);
     sunUniforms.uCityShadowMat.value.set(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1);
     this.setCar(id, model);

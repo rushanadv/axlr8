@@ -1,26 +1,26 @@
 import * as THREE from 'three';
-import { COVER_GLSL, DAYLIGHT_GLSL, patchDaylight, sunUniforms } from '../world/atmosphere';
+import { COVER_GLSL, DAYLIGHT_GLSL, sunUniforms } from '../world/atmosphere';
 import type { CityData, CityRoad, RoutePoint } from '../types';
 import type { PlanarReflection } from './planarReflection';
 import { ASPHALT_TILE, drawAsphalt } from './asphalt';
 import { CIRCUIT_DETAIL, smoothCircuit } from '../game/circuit';
 import { buildRacingLine } from '../game/racingLine';
 
-export interface RoadSystem {
+interface RoadSystem {
   group: THREE.Group;
   update: (carPos?: THREE.Vector3, carYaw?: number) => void;
   dispose: () => void;
 }
 
 const ROAD_VERT = /* glsl */ `
-  attribute vec4 aRoadMeta; // x: isRoute (1/0), y: halfWidth (m), z: curvature (rad/m), w: isBridge (1/0)
+  attribute vec3 aRoadMeta; // x: isRoute (1/0), y: halfWidth (m), z: curvature (rad/m)
 
   attribute vec3 aLine;     // racing line offset from centre (m), rubber laid down (0..1), marked half-width (m)
                             // on side roads x is the order they are drawn in
 
   varying vec3 vWorldPos;
   varying vec2 vRoadUv;     // x: -1..1 across width, y: arc length s (m)
-  varying vec4 vRoadMeta;
+  varying vec3 vRoadMeta;
   varying vec3 vLine;
 
   void main() {
@@ -45,7 +45,7 @@ const ROAD_FRAG = /* glsl */ `
 
   varying vec3 vWorldPos;
   varying vec2 vRoadUv;
-  varying vec4 vRoadMeta;
+  varying vec3 vRoadMeta;
   varying vec3 vLine;
 
   float band(float coord, float center, float halfW, float fw) {
@@ -68,7 +68,6 @@ const ROAD_FRAG = /* glsl */ `
   void main() {
     float isRoute = vRoadMeta.x;
     float halfW = max(vRoadMeta.y, 2.0);
-    float isBridge = vRoadMeta.w;
     float x = vRoadUv.x * halfW;       // metres from the centreline, + = right
     float ax = abs(x);
     float s = vRoadUv.y;               // metres along the road
@@ -252,7 +251,7 @@ const ROAD_FRAG = /* glsl */ `
 
     // Autumn leaves, blown to the sides
     float fallen = 0.0;
-    if (dist < 60.0 && isBridge < 0.5) {
+    if (dist < 60.0) {
       float drifts = smoothstep(halfW - 3.6, halfW - 0.2, ax) * smoothstep(0.35, 0.65, mid.a) * 0.55 + 0.012;
       if (isRoute > 0.5) drifts *= smoothstep(0.25, 0.95, coverLight(s));   // few blow into the tunnels
       for (int k = 0; k < 2; k++) {
@@ -271,11 +270,6 @@ const ROAD_FRAG = /* glsl */ `
       }
       rough = mix(rough, 0.75, fallen);
     }
-
-    // Steel expansion joints across the bridges
-    float steel = isBridge * joint(s, 0.10, 32.0, sFw);
-    albedo = mix(albedo, vec3(0.055), steel);
-    rough = mix(rough, 0.5, steel);
 
     // Relief from the stones; the finest scale only near the eye
     float near = 1.0 - smoothstep(6.0, 40.0, dist);
@@ -358,7 +352,7 @@ function buildRouteGeometry(route: RoutePoint[], routeLength: number, y: number)
       positions.push(pt.x - pt.tz * hw * across, y + (pt.y ?? 0), pt.z + pt.tx * hw * across);
       normals.push(0, 1, 0);
       uvs.push(across, s);
-      meta.push(1, hw, pt.curvature, pt.bridge ? 1 : 0);
+      meta.push(1, hw, pt.curvature);
       lines.push(...from.map((v, k) => v + (to[k] - v) * mix));
       if (i < total && c < COLUMNS) {
         const a = i * row + c;
@@ -371,92 +365,14 @@ function buildRouteGeometry(route: RoutePoint[], routeLength: number, y: number)
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setAttribute('aRoadMeta', new THREE.Float32BufferAttribute(meta, 4));
+  geo.setAttribute('aRoadMeta', new THREE.Float32BufferAttribute(meta, 3));
   geo.setAttribute('aLine', new THREE.Float32BufferAttribute(lines, 3));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
   return geo;
 }
 
-/** Build a merged dark bridge underside fascia strictly along pt.bridge === true spans. */
-function buildBridgeSkirtGeometry(route: RoutePoint[], topY: number, bottomY: number): THREE.BufferGeometry | null {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const n = route.length;
-
-  const pushQuad = (
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    dx: number, dy: number, dz: number,
-    nx: number, ny: number, nz: number,
-  ) => {
-    const base = positions.length / 3;
-    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
-    for (let k = 0; k < 4; k++) normals.push(nx, ny, nz);
-    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  };
-
-  for (let i = 0; i < n; i++) {
-    const p0 = route[i];
-    const p1 = route[(i + 1) % n];
-    if (!p0.bridge && !p1.bridge) continue;
-
-    const hw0 = p0.halfWidth + 0.3;
-    const hw1 = p1.halfWidth + 0.3;
-    const r0x = -p0.tz;
-    const r0z = p0.tx;
-    const r1x = -p1.tz;
-    const r1z = p1.tx;
-
-    const l0x = p0.x - r0x * hw0;
-    const l0z = p0.z - r0z * hw0;
-    const r0px = p0.x + r0x * hw0;
-    const r0pz = p0.z + r0z * hw0;
-
-    const l1x = p1.x - r1x * hw1;
-    const l1z = p1.z - r1z * hw1;
-    const r1px = p1.x + r1x * hw1;
-    const r1pz = p1.z + r1z * hw1;
-
-    // Left outer face (normal points -right)
-    pushQuad(
-      l0x, bottomY, l0z,
-      l1x, bottomY, l1z,
-      l1x, topY, l1z,
-      l0x, topY, l0z,
-      -r0x, 0, -r0z,
-    );
-    // Right outer face (normal points +right)
-    pushQuad(
-      r1px, bottomY, r1pz,
-      r0px, bottomY, r0pz,
-      r0px, topY, r0pz,
-      r1px, topY, r1pz,
-      r0x, 0, r0z,
-    );
-    // Underside face (normal points -Y)
-    pushQuad(
-      r0px, bottomY, r0pz,
-      r1px, bottomY, r1pz,
-      l1x, bottomY, l1z,
-      l0x, bottomY, l0z,
-      0, -1, 0,
-    );
-  }
-
-  if (positions.length === 0) return null;
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/** Merge all secondary drivable (non-route, non-elevated) road polylines into one draw call. */
+/** Merge all side road polylines into one draw call. */
 function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number, ground?: (x: number, z: number) => number): THREE.BufferGeometry | null {
   const positions: number[] = [];
   const normals: number[] = [];
@@ -472,7 +388,6 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number, ground?: 
     if (count < 2) continue;
 
     const hw = Math.max(road.width * 0.5, 2.2);
-    const isBridge = road.bridge ? 1 : 0;
     const baseVertex = positions.length / 3;
     let s = 0;
 
@@ -539,7 +454,7 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number, ground?: 
       order.push(y, 0, 0, y, 0, 0);
       normals.push(0, 1, 0, 0, 1, 0);
       uvs.push(-1, s, 1, s);
-      meta.push(0, hw, 0, isBridge, 0, hw, 0, isBridge);
+      meta.push(0, hw, 0, 0, hw, 0);
 
       if (i < count - 1 && segLen[i] > 1e-3) {
         const l0 = baseVertex + i * 2;
@@ -557,7 +472,7 @@ function buildSecondaryRoadsGeometry(roads: CityRoad[], baseY: number, ground?: 
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setAttribute('aRoadMeta', new THREE.Float32BufferAttribute(meta, 4));
+  geo.setAttribute('aRoadMeta', new THREE.Float32BufferAttribute(meta, 3));
   geo.setAttribute('aLine', new THREE.Float32BufferAttribute(order, 3));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
@@ -607,25 +522,9 @@ export function buildRoadSystem(
     group.add(routeMesh);
     hiddenRefs.push(routeMesh);
 
-    const skirtGeo = buildBridgeSkirtGeometry(smoothCircuit(data.route, data.routeLength), 0.03, -0.45);
-    if (skirtGeo) {
-      geos.push(skirtGeo);
-      const skirtMat = new THREE.MeshStandardMaterial({
-        color: 0x9b958a,
-        roughness: 0.9,
-      });
-      patchDaylight(skirtMat);
-      mats.push(skirtMat);
-      const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
-      skirtMesh.name = 'BridgeDeckSkirts';
-      skirtMesh.matrixAutoUpdate = false;
-      skirtMesh.updateMatrix();
-      group.add(skirtMesh);
-    }
   }
 
-  const secondaryRoads = data.roads.filter((r) => r.drivable && !r.isRoute && !r.elevated);
-  const secondaryGeo = buildSecondaryRoadsGeometry(secondaryRoads, 0.01, ground);
+  const secondaryGeo = buildSecondaryRoadsGeometry(data.roads, 0.01, ground);
   if (secondaryGeo) {
     geos.push(secondaryGeo);
     const secMesh = new THREE.Mesh(secondaryGeo, material);

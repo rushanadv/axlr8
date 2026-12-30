@@ -1,7 +1,7 @@
 import { GATE_PART } from '../game/lot';
-import type { CityBarrier, CityBuilding, CityPolygon, CityRoad, FlatRing, RoutePoint } from '../types';
+import type { CityBarrier, CityPolygon, FlatRing, Wall } from '../types';
 
-export interface CollisionResult {
+interface CollisionResult {
   hit: boolean;
   pushX: number;
   pushZ: number;
@@ -11,7 +11,7 @@ export interface CollisionResult {
   isBarrier: boolean;
 }
 
-export interface RaycastHit {
+interface RaycastHit {
   t: number;
   x: number;
   z: number;
@@ -19,8 +19,8 @@ export interface RaycastHit {
   nz: number;
 }
 
-export interface RaycastOptions {
-  /** Whether low roadside/waterfront barriers block the ray (default: false). */
+interface RaycastOptions {
+  /** Whether low roadside barriers block the ray (default: false). */
   includeBarriers?: boolean;
   /** Minimum building height required to block camera rays (default: 3.5 m). */
   minBuildingHeight?: number;
@@ -40,14 +40,7 @@ interface WaterCacheEntry {
   holesBbox: Array<[number, number, number, number]>;
 }
 
-interface BridgeRoadEntry {
-  points: FlatRing;
-  halfWidthPad: number;
-  bbox: [number, number, number, number];
-}
-
 const waterCache = new WeakMap<CityPolygon[], WaterCacheEntry[]>();
-const bridgeRoadCache = new WeakMap<CityRoad[], BridgeRoadEntry[]>();
 
 function computeRingBbox(ring: FlatRing): [number, number, number, number] {
   let minX = Infinity;
@@ -79,75 +72,8 @@ function pointInRing(x: number, z: number, ring: FlatRing): boolean {
   return inside;
 }
 
-function pointNearPolyline(x: number, z: number, pts: FlatRing, maxDist: number): boolean {
-  const maxDistSq = maxDist * maxDist;
-  for (let i = 0; i < pts.length - 2; i += 2) {
-    const x0 = pts[i];
-    const z0 = pts[i + 1];
-    const dx = pts[i + 2] - x0;
-    const dz = pts[i + 3] - z0;
-    const lenSq = dx * dx + dz * dz;
-    let t = 0;
-    if (lenSq > 1e-6) {
-      t = ((x - x0) * dx + (z - z0) * dz) / lenSq;
-      if (t < 0) t = 0;
-      else if (t > 1) t = 1;
-    }
-    const px = x0 + dx * t - x;
-    const pz = z0 + dz * t - z;
-    if (px * px + pz * pz <= maxDistSq) return true;
-  }
-  return false;
-}
-
-/**
- * Returns true if (x, z) lies inside any water polygon and NOT on a bridge deck.
- */
-export function isInWater(
-  x: number,
-  z: number,
-  waterPolys: CityPolygon[],
-  roadPolys: CityRoad[],
-  routePoints?: RoutePoint[]
-): boolean {
-  if (!waterPolys || waterPolys.length === 0) return false;
-
-  // Quick check: if on a bridge route segment, car is safely above water
-  if (routePoints) {
-    for (let i = 0; i < routePoints.length; i++) {
-      const rp = routePoints[i];
-      if (!rp.bridge) continue;
-      const dx = x - rp.x;
-      const dz = z - rp.z;
-      const r = rp.halfWidth + 2.2;
-      if (dx * dx + dz * dz <= r * r) return false;
-    }
-  }
-
-  // Check OSM bridge road polylines (cached bboxes)
-  let bridges = bridgeRoadCache.get(roadPolys);
-  if (!bridges) {
-    bridges = [];
-    for (let i = 0; i < roadPolys.length; i++) {
-      const road = roadPolys[i];
-      if (!road.bridge || road.elevated || road.drivable === false) continue;
-      const halfWidthPad = Math.max(4, road.width * 0.5) + 1.8;
-      const bb = computeRingBbox(road.points);
-      bridges.push({
-        points: road.points,
-        halfWidthPad,
-        bbox: [bb[0] - halfWidthPad, bb[1] - halfWidthPad, bb[2] + halfWidthPad, bb[3] + halfWidthPad],
-      });
-    }
-    bridgeRoadCache.set(roadPolys, bridges);
-  }
-  for (let i = 0; i < bridges.length; i++) {
-    const b = bridges[i];
-    if (x < b.bbox[0] || x > b.bbox[2] || z < b.bbox[1] || z > b.bbox[3]) continue;
-    if (pointNearPolyline(x, z, b.points, b.halfWidthPad)) return false;
-  }
-
-  // Check water polygons (cached bboxes + hole awareness)
+/** Whether (x, z) lies inside any of the water polygons. */
+export function isInWater(x: number, z: number, waterPolys: CityPolygon[]): boolean {
   let waterEntries = waterCache.get(waterPolys);
   if (!waterEntries) {
     waterEntries = waterPolys.map((poly) => ({
@@ -179,7 +105,7 @@ export function isInWater(
 }
 
 /**
- * 2D spatial hash grid indexing collidable building walls and soft roadside/waterfront barriers.
+ * 2D spatial hash grid indexing collidable building walls and soft roadside barriers.
  * Supports smooth iterative circle push-out (no sticking/snagging) and DDA raycasts for chase camera pullback.
  */
 export class SpatialGrid {
@@ -202,14 +128,13 @@ export class SpatialGrid {
   private currentStamp = 0;
   private segCount = 0;
 
-  constructor(buildings: CityBuilding[], barriers: CityBarrier[], cellSize = CELL_SIZE) {
+  constructor(buildings: Wall[], barriers: CityBarrier[], cellSize = CELL_SIZE) {
     this.cellSize = cellSize;
 
     // Pre-estimate segment capacity for flat typed arrays
     let est = 0;
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
-      if (!b.collidable || b.minHeight >= 2.5) continue;
       est += Math.floor(b.outer.length / 2);
     }
     for (let i = 0; i < barriers.length; i++) {
@@ -228,11 +153,10 @@ export class SpatialGrid {
     // Insert collidable building outer footprints
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
-      if (!b.collidable || b.minHeight >= 2.5) continue;
       const ring = b.outer;
       const n = ring.length;
       if (n < 6) continue;
-      const h = b.height - b.minHeight;
+      const h = b.height;
       for (let j = 0; j < n; j += 2) {
         const k = (j + 2) % n;
         this.addSegment(ring[j], ring[j + 1], ring[k], ring[k + 1], false, h, b.groundY);
@@ -258,10 +182,6 @@ export class SpatialGrid {
   /** Puts a part of the map in place, or takes it away. */
   public setPart(part: number, there: boolean): void {
     this.gone[part] = there ? 0 : 1;
-  }
-
-  public getSegmentCount(): number {
-    return this.segCount;
   }
 
   private packCell(cx: number, cz: number): number {
@@ -511,9 +431,5 @@ export class SpatialGrid {
       nx: bestNx,
       nz: bestNz,
     };
-  }
-
-  public isInWater(x: number, z: number, waterPolys: CityPolygon[], roadPolys: CityRoad[], routePoints?: RoutePoint[]): boolean {
-    return isInWater(x, z, waterPolys, roadPolys, routePoints);
   }
 }

@@ -23,7 +23,6 @@ export function smoothCircuit(route: RoutePoint[], routeLength: number): RoutePo
         s: b.s + (end - b.s) * t,
         halfWidth: b.halfWidth + (c.halfWidth - b.halfWidth) * t,
         curvature: b.curvature + (c.curvature - b.curvature) * t,
-        bridge: k === 0 ? b.bridge : b.bridge || c.bridge,
       });
     }
   }
@@ -63,5 +62,5 @@ export function railEdges(circuit: RoutePoint[]): RailPoint[][] {
 /** The same rails for the collision grid: nothing leaves the circuit. */
 export function railBarriers(data: CityData): CityBarrier[] {
   const lot = new Lot(data.route);
-  return railEdges(smoothCircuit(data.route, data.routeLength)).map((edge) => ({ kind: 'rail', closed: true, points: edge.flatMap((e) => [e.x, e.z]), y: edge.map((e) => e.y), gate: edge.map((e) => lot.isGate(e.x, e.z)) }));
+  return railEdges(smoothCircuit(data.route, data.routeLength)).map((edge) => ({ closed: true, points: edge.flatMap((e) => [e.x, e.z]), y: edge.map((e) => e.y), gate: edge.map((e) => lot.isGate(e.x, e.z)) }));
 }

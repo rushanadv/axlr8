@@ -12,7 +12,7 @@ import { heightReader } from './heights.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ID = process.argv[2] ?? 'fuji';
 const TRACK = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'tracks.json'), 'utf8'))[ID];
-if (!TRACK?.mountain) throw new Error(`${ID} is not a mountain track in data/tracks.json`);
+if (!TRACK) throw new Error(`${ID} is not in data/tracks.json`);
 const raw = JSON.parse(fs.readFileSync(path.join(ROOT, '.cache', TRACK.raw), 'utf8'));
 const HEIGHTS = path.join(ROOT, '.cache', 'heights');
 
@@ -34,7 +34,7 @@ const r4 = (v) => Math.round(v * 1e4) / 1e4;
 
 const [minX, maxZ] = project(south, west);
 const [maxX, minZ] = project(north, east);
-const bounds = { south, west, north, east, centerLat, centerLon, minX: r1(minX), maxX: r1(maxX), minZ: r1(minZ), maxZ: r1(maxZ), width: r1(maxX - minX), depth: r1(maxZ - minZ) };
+const bounds = { minX: r1(minX), maxX: r1(maxX), minZ: r1(minZ), maxZ: r1(maxZ) };
 
 const nodes = new Map();
 const ways = new Map();
@@ -178,9 +178,9 @@ pts = resample(pts, SPACING);
 
 // ---------------- Its heights ----------------
 
-// Which stretches are tunnel or bridge on the map; short culverts do not count
-const on = (tag) => {
-  const lines = [...lapWays].map((id) => ways.get(id)).filter((w) => w.tags[tag] && w.tags[tag] !== 'no').map(line);
+// Which stretches are tunnel on the map; short culverts do not count
+const findTunnels = () => {
+  const lines = [...lapWays].map((id) => ways.get(id)).filter((w) => w.tags.tunnel && w.tags.tunnel !== 'no').map(line);
   // The lap may also cross over its own tunnel, so the two must run the same way
   const along = (i, a, b) => {
     const [p, q] = [ring(pts, i - 1), ring(pts, i + 1)];
@@ -197,21 +197,11 @@ const on = (tag) => {
   });
   return runs;
 };
-const bridges = on('bridge');
-const deck = pts.map((_, i) => bridges.some(([a, b]) => i >= a && i <= b));
 let y = pts.map(([x, z]) => natural(x, z));
-for (const [a, b] of on('tunnel')) {
+for (const [a, b] of findTunnels()) {
   // Straight through the hill from one mouth to the other
   const [from, to] = [ring(y, a - 3), ring(y, b + 3)];
   for (let i = a - 2; i <= b + 2; i++) y[(i + y.length) % y.length] = from + ((to - from) * (i - a + 3)) / (b - a + 6);
-}
-for (const [a, b] of bridges) {
-  // Clear of the water, highest in the middle
-  const [from, to] = [ring(y, a - 3), ring(y, b + 3)];
-  for (let i = a; i <= b; i++) {
-    const t = (i - a) / (b - a);
-    y[i] = Math.max(from + (to - from) * t, 2.5) + 5.5 * Math.sin(Math.PI * t);
-  }
 }
 // The road keeps its feet dry
 y = y.map((v, i) => (v > -6 ? Math.max(v, 0.6) : v)); // the town behind the mountain lies lower than the lake
@@ -257,7 +247,6 @@ const svgMap = (extra = '') => {
   const first = pts.reduce((best, p, i) => (Math.hypot(p[0] - sx, p[1] - sz) < Math.hypot(pts[best][0] - sx, pts[best][1] - sz) ? i : best), 0);
   pts = [...pts.slice(first), ...pts.slice(0, first)];
   y = [...y.slice(first), ...y.slice(0, first)];
-  deck.push(...deck.splice(0, first));
 }
 const n = pts.length;
 const step = pts.map((p, i) => Math.hypot(ring(pts, i + 1)[0] - p[0], ring(pts, i + 1)[1] - p[1]));
@@ -287,13 +276,13 @@ const names = pts.map(([x, z]) => {
 });
 names.forEach((name, i) => { if (!name) names[i] = names[n - 1]; });
 
-const tunnelled = on('tunnel');
+const tunnelled = findTunnels(); // again, now that the lap starts elsewhere
 const wide = mean(mean(pts.map((p, i) => (onPass(p) && !tunnelled.some(([a, b]) => i >= a - 4 && i <= b + 4) ? PASS.halfWidth : TRACK.halfWidth)), 6), 6);
 
 let s = 0;
 const route = pts.map((p, i) => {
   if (i) s += step[i - 1];
-  return { x: r1(p[0]), z: r1(p[1]), y: r2(y[i]), s: r1(s), tx: r4(tangent[i][0]), tz: r4(tangent[i][1]), halfWidth: r2(wide[i]), curvature: r4(curvature[i]), street: names[i], bridge: deck[i] };
+  return { x: r1(p[0]), z: r1(p[1]), y: r2(y[i]), s: r1(s), tx: r4(tangent[i][0]), tz: r4(tangent[i][1]), halfWidth: r2(wide[i]), curvature: r4(curvature[i]), street: names[i] };
 });
 const routeLength = r1(s + step[n - 1]);
 const toLap = (x, z) => {
@@ -340,7 +329,7 @@ for (const rel of rels) {
       last = p;
       return true;
     });
-    water.push({ id: `lake-${rel.id}`, outer: flat(shore), kind: 'lake', name: rel.tags['name:en'] ?? 'Lake', holes });
+    water.push({ outer: flat(shore), holes });
   }
 }
 const inRing = (x, z, r) => {
@@ -357,7 +346,7 @@ for (const w of ways.values()) {
   if (!CLASSES.test(w.tags.highway ?? '')) continue;
   let part = [];
   const flush = () => {
-    if (part.length > 1) roads.push({ id: `r${w.id}-${roads.length}`, highway: w.tags.highway, points: flat(part), width: /unclassified|residential/.test(w.tags.highway) ? 5 : 7, drivable: true });
+    if (part.length > 1) roads.push({ points: flat(part), width: /unclassified|residential/.test(w.tags.highway) ? 5 : 7 });
     part = [];
   };
   const pathway = line(w);
@@ -372,6 +361,7 @@ for (const w of ways.values()) {
 }
 
 const buildings = [];
+const detailed = new Set();
 for (const w of ways.values()) {
   if (!w.tags.building) continue;
   const outer = line(w).slice(0, -1);
@@ -386,7 +376,8 @@ for (const w of ways.values()) {
   const feet = outer.map(([x, z]) => natural(x, z));
   if (Math.max(...feet) - Math.min(...feet) > 7) continue;
   const levels = Number(w.tags['building:levels']) || (area > 700 ? 4 : area > 320 ? 3 : 2);
-  buildings.push({ id: `b${w.id}`, outer: flat(outer), minHeight: 0, height: r1(levels * 3 + 0.6), kind: area > 320 ? 'commercial' : 'residential', seed: w.id % 9973, bbox: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)].map(r1), collidable: true });
+  detailed.add(w.id);
+  buildings.push({ outer: flat(outer), height: r1(levels * 3 + 0.6), seed: w.id % 9973, bbox: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)].map(r1) });
 }
 
 // How built-up each part of the map is, and the houses too far from the lap to be more than a roof
@@ -394,7 +385,6 @@ const TOWN = 80;
 const town = { x0: r1(minX), z0: r1(minZ), cell: TOWN, cols: Math.ceil((maxX - minX) / TOWN) + 1, rows: Math.ceil((maxZ - minZ) / TOWN) + 1 };
 const counted = new Float32Array(town.cols * town.rows);
 const roofs = [];
-const detailed = new Set(buildings.map((b) => b.id));
 for (const w of ways.values()) {
   if (!w.tags.building) continue;
   const outer = line(w).slice(0, -1);
@@ -414,10 +404,10 @@ for (const w of ways.values()) {
   const [long, wide] = [Math.max(...us) - Math.min(...us), Math.max(...vs) - Math.min(...vs)];
   if (long * wide < 45) continue;
   // A house the widened road has pushed out must not come back as a box
-  if (!detailed.has(`b${w.id}`) && Math.min(...outer.map((p) => toLap(...p))) < 235) continue;
+  if (!detailed.has(w.id) && Math.min(...outer.map((p) => toLap(...p))) < 235) continue;
   const levels = Number(w.tags['building:levels']) || (long * wide > 700 ? 4 : long * wide > 320 ? 3 : 2);
   // Places are halved so that they fit; the sign of the height says whether a detailed version exists
-  roofs.push(cx / 2, cz / 2, long / 2, wide / 2, (levels * 3 + 0.6) * (detailed.has(`b${w.id}`) ? -1 : 1), Math.atan2(uz, ux) * 100);
+  roofs.push(cx / 2, cz / 2, long / 2, wide / 2, (levels * 3 + 0.6) * (detailed.has(w.id) ? -1 : 1), Math.atan2(uz, ux) * 100);
 }
 town.density = [...counted].map((v) => Math.min(9, Math.round(v * 1.3))).join('');
 
@@ -450,17 +440,14 @@ const [fujiX, fujiZ] = project(35.3606, 138.7274);
 const atFuji = reader(10);
 const fuji = grid(fujiX - 13000, fujiZ - 13000, 250, 105, 105, (x, z) => atFuji(x, z));
 
-const structures = on('tunnel').map(([a, b]) => ({ kind: 'tunnel', from: route[a].s, to: route[b].s }));
-for (const [a, b] of bridges.length ? on('bridge') : []) structures.push({ kind: 'lakeBridge', from: route[a].s, to: route[b].s });
+const tunnels = tunnelled.map(([a, b]) => ({ from: route[a].s, to: route[b].s }));
 const city = {
-  version: 1, bounds, waterY: -2.2, routeLength, buildings, roads, water, parks: [], route, checkpoints, landmarks: [], barriers: [], streets: [],
-  details: { trees: [], benches: [], crossings: [], signals: [], stops: [] },
-  mountain: { near, far, fuji: { ...fuji, x: r1(fujiX), z: r1(fujiZ) }, seaLevel, structures, town, roofs: pack(roofs) },
-  stats: { buildingCount: buildings.length, partCount: 0, trimmedBuildings: 0, suppressedBuildings: 0, roadCount: roads.length, waterCount: water.length, parkCount: 0, routeLengthM: routeLength, minRouteWidthM: TRACK.halfWidth * 2, checkpointCount: checkpoints.length, landmarkHeights: {} },
+  bounds, waterY: -2.2, routeLength, buildings, roads, water, route, checkpoints,
+  mountain: { near, far, fuji: { ...fuji, x: r1(fujiX), z: r1(fujiZ) }, seaLevel, tunnels, town, roofs: pack(roofs) },
 };
 const out = path.join(ROOT, 'public', TRACK.out);
 fs.writeFileSync(out, JSON.stringify(city));
-fs.writeFileSync(path.join(ROOT, '.cache', `map-${ID}.svg`), svgMap(structures.map((o) => { const p = route[Math.round((o.at ?? o.from) / 8)]; return `<circle cx="${p.x}" cy="${p.z}" r="22" fill="#06f"/>`; }).join('')));
+fs.writeFileSync(path.join(ROOT, '.cache', `map-${ID}.svg`), svgMap(tunnels.map((o) => { const p = route[Math.round(o.from / 8)]; return `<circle cx="${p.x}" cy="${p.z}" r="22" fill="#06f"/>`; }).join('')));
 const climb = route.reduce((sum, p, i) => sum + Math.max(0, ring(route, i + 1).y - p.y), 0);
 console.log(`[build-mountain] ${out}: ${(fs.statSync(out).size / 1024).toFixed(0)} KB, lap ${routeLength} m, heights ${Math.min(...y).toFixed(0)} to ${Math.max(...y).toFixed(0)} m, climbs ${climb.toFixed(0)} m, tightest bend ${(1 / Math.max(...curvature.map(Math.abs))).toFixed(0)} m`);
 const dig = route.map((p) => p.y - natural(p.x, p.z));
@@ -476,8 +463,8 @@ console.log(`[build-mountain] ${buildings.length} buildings, ${roads.length} sid
   }
   console.log(`[build-mountain] ${close.length} close pairs: ${close.filter((_, k) => k % Math.ceil(close.length / 16 || 1) === 0).join('; ')}`);
 }
-for (const o of structures) {
-  const p = route[Math.round((o.at ?? (o.from + o.to) / 2) / 8)];
+for (const o of tunnels) {
+  const p = route[Math.round((o.from + o.to) / 2 / 8)];
   const side = (d) => (natural(p.x - p.tz * d, p.z + p.tx * d) - p.y).toFixed(0);
-  console.log(`[build-mountain] ${o.kind} at ${o.at ?? o.from}: road ${p.y} m, ground left ${side(-25)} ${side(-12)}, right ${side(12)} ${side(25)}`);
+  console.log(`[build-mountain] tunnel at ${o.from}: road ${p.y} m, ground left ${side(-25)} ${side(-12)}, right ${side(12)} ${side(25)}`);
 }

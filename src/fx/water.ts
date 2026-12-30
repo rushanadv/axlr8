@@ -4,14 +4,14 @@ import { DAYLIGHT_GLSL, sunUniforms } from '../world/atmosphere';
 import type { CityData, CityPolygon, QualityTier } from '../types';
 import type { PlanarReflection } from './planarReflection';
 
-export interface BayWaterSystem {
+export interface LakeSystem {
   group: THREE.Group;
   setQuality: (tier: QualityTier) => void;
   update: (time: number) => void;
   dispose: () => void;
 }
 
-const BAY_WATER_VERT = /* glsl */ `
+const LAKE_VERT = /* glsl */ `
   varying vec3 vWorldPos;
 
   void main() {
@@ -21,7 +21,7 @@ const BAY_WATER_VERT = /* glsl */ `
   }
 `;
 
-const BAY_WATER_FRAG = /* glsl */ `
+const LAKE_FRAG = /* glsl */ `
   ${DAYLIGHT_GLSL}
   uniform sampler2D uReflMap;
   uniform mat4 uReflMatrix;
@@ -156,15 +156,15 @@ function triangulateWaterPolygons(polygons: CityPolygon[], waterY: number): THRE
   return geo;
 }
 
-export function buildBayWater(
+export function buildLake(
   data: CityData,
   reflection: PlanarReflection,
-): BayWaterSystem {
+): LakeSystem {
   const group = new THREE.Group();
-  group.name = 'BayWaterSystem';
+  group.name = 'LakeSystem';
 
   const material = new THREE.ShaderMaterial({
-    name: 'BayWaterShaderMaterial',
+    name: 'LakeShaderMaterial',
     uniforms: {
       ...sunUniforms,
       uReflMap: { value: null },
@@ -173,8 +173,8 @@ export function buildBayWater(
       uUsePlanar: { value: reflection.enabled ? 1.0 : 0.0 },
       uTime: { value: 0 },
     },
-    vertexShader: BAY_WATER_VERT,
-    fragmentShader: BAY_WATER_FRAG,
+    vertexShader: LAKE_VERT,
+    fragmentShader: LAKE_FRAG,
   });
   // Assign render target texture after construction to avoid cloneUniforms warning.
   material.uniforms.uReflMap.value = reflection.texture;

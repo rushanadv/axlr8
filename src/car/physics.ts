@@ -165,7 +165,7 @@ export class CarPhysics {
   private pitchVel = 0;
   private rollVel = 0;
   private spool = 0;
-  /** Null where the ground is flat. */
+  /** Null on flat ground, where scripts/lap-data.ts measures the cars. */
   private readonly road: RoadHeight | null;
   /** Vertical push from crests and dips (m/s^2). */
   private roadPush = 0;
@@ -173,9 +173,9 @@ export class CarPhysics {
   private lastCheckpoint: CheckpointDef | null = null;
   private framePeakCollision = 0;
 
-  constructor(cityData: CityData, spatialGrid?: SpatialGrid) {
+  constructor(cityData: CityData, spatialGrid: SpatialGrid) {
     this.cityData = cityData;
-    this.grid = spatialGrid ?? new SpatialGrid(cityData.buildings, cityData.barriers);
+    this.grid = spatialGrid;
     this.road = cityData.mountain ? new RoadHeight(cityData) : null;
     this.prevState = createInitialState();
     this.currState = createInitialState();
@@ -186,20 +186,12 @@ export class CarPhysics {
     }
   }
 
-  public getSpatialGrid(): SpatialGrid {
-    return this.grid;
-  }
-
   public setSpec(spec: CarSpec): void {
     this.spec = spec;
   }
 
   public setManual(manual: boolean): void {
     this.manual = manual;
-  }
-
-  public isManual(): boolean {
-    return this.manual;
   }
 
   /** Manual upshift (O): R -> 1 -> 2 -> ... -> top gear. */
@@ -356,7 +348,7 @@ export class CarPhysics {
     s.collided = 0;
     s.stuckTimer = 0;
     s.checkpointIndex = cp.index;
-    s.streetName = cp.street || this.queryStreetName(cp.x, cp.z);
+    s.streetName = cp.street || this.queryStreetName();
 
     this.gear = 1;
     this.shiftTimer = 0;
@@ -794,14 +786,14 @@ export class CarPhysics {
     this.streetQueryCooldown -= dt;
     if (this.streetQueryCooldown <= 0) {
       this.streetQueryCooldown = 0.08;
-      s.streetName = this.queryStreetName(s.x, s.z);
+      s.streetName = this.queryStreetName();
     }
 
     // Water & stuck auto-reset check
     let autoReset = false;
     let autoResetReason: 'water' | 'stuck' | null = null;
 
-    if (!(this.road && this.road.outside(s.x, s.z) < 2) && isInWater(s.x, s.z, this.cityData.water, this.cityData.roads, this.cityData.route)) {
+    if (!(this.road && this.road.outside(s.x, s.z) < 2) && isInWater(s.x, s.z, this.cityData.water)) {
       autoReset = true;
       autoResetReason = 'water';
     } else if (s.stuckTimer > 2.5) {
@@ -821,51 +813,8 @@ export class CarPhysics {
     };
   }
 
-  private queryStreetName(x: number, z: number): string {
+  private queryStreetName(): string {
     const route = this.cityData.route;
-    if (this.road) return route[Math.round((this.currState.along / this.cityData.routeLength) * route.length) % route.length].street;
-    let bestDistSq = Infinity;
-    let bestStreet = '';
-
-    for (let i = 0; i < route.length; i++) {
-      const rp = route[i];
-      if (!rp.street) continue;
-      const dx = x - rp.x;
-      const dz = z - rp.z;
-      const dSq = dx * dx + dz * dz;
-      const threshold = rp.halfWidth + 16;
-      if (dSq < bestDistSq && dSq <= threshold * threshold) {
-        bestDistSq = dSq;
-        bestStreet = rp.street;
-      }
-    }
-    if (bestStreet) return bestStreet;
-
-    // Fallback to nearest StreetLabel segment
-    const streets = this.cityData.streets;
-    let labelBestSq = 65 * 65;
-    for (let i = 0; i < streets.length; i++) {
-      const st = streets[i];
-      if (!st.name) continue;
-      const pts = st.points;
-      for (let j = 0; j < pts.length - 2; j += 2) {
-        const x0 = pts[j];
-        const z0 = pts[j + 1];
-        const dx = pts[j + 2] - x0;
-        const dz = pts[j + 3] - z0;
-        const lenSq = dx * dx + dz * dz;
-        let t = lenSq > 1e-6 ? ((x - x0) * dx + (z - z0) * dz) / lenSq : 0;
-        t = clamp(t, 0, 1);
-        const px = x0 + dx * t - x;
-        const pz = z0 + dz * t - z;
-        const dSq = px * px + pz * pz;
-        if (dSq < labelBestSq) {
-          labelBestSq = dSq;
-          bestStreet = st.name;
-        }
-      }
-    }
-
-    return bestStreet || this.currState.streetName;
+    return route[Math.round((this.currState.along / this.cityData.routeLength) * route.length) % route.length].street;
   }
 }

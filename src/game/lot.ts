@@ -1,4 +1,4 @@
-import type { CityBarrier, CityBuilding, RoutePoint } from '../types';
+import type { CityBarrier, RoutePoint, Wall } from '../types';
 
 /**
  * The car park beside the road just before the start line. Its own coordinates run `u` metres along the road and `v`
@@ -101,7 +101,7 @@ export class Lot {
 
   /** What keeps the car and the driver on the floor. */
   barriers(): CityBarrier[] {
-    const line = (pts: ReadonlyArray<readonly [number, number]>): CityBarrier => ({ kind: 'edge', points: pts.flatMap(([u, v]) => this.at(u, v)), y: pts.map(() => this.y + LOT.high) });
+    const line = (pts: ReadonlyArray<readonly [number, number]>): CityBarrier => ({ points: pts.flatMap(([u, v]) => this.at(u, v)), y: pts.map(() => this.y + LOT.high) });
     const { from, to, near, far, divide } = LOT;
     return [
       line([[to, divide], [to - 0.2, far - 0.2], [from + 0.2, far - 0.2], [from + 0.2, near + 0.2], [to, near + 0.2], [to + 1.4, 11.3]]),
@@ -110,18 +110,18 @@ export class Lot {
     ];
   }
 
-  columnWalls(): CityBuilding[] {
-    return LOT.columns.flatMap((u) => [LOT.far - 0.45, LOT.near + 0.45].map((v, i) => {
+  columnWalls(): Wall[] {
+    return LOT.columns.flatMap((u) => [LOT.far - 0.45, LOT.near + 0.45].map((v) => {
       const outer = [[u - 0.3, v - 0.3], [u + 0.3, v - 0.3], [u + 0.3, v + 0.3], [u - 0.3, v + 0.3]].flatMap(([a, b]) => this.at(a, b));
-      return { id: `lot-${u}-${i}`, outer, minHeight: 0, groundY: this.y + LOT.high, height: 3.4, kind: 'other', seed: 0, bbox: [0, 0, 0, 0], collidable: true } as unknown as CityBuilding;
+      return { outer, groundY: this.y + LOT.high, height: 3.4 };
     }));
   }
 
   /** The cars themselves, as something to walk into. `part` tells the grid which bay it belongs to. */
-  parkedCars(): CityBuilding[] {
+  parkedCars(): Wall[] {
     return LOT.bays.map((u, i) => {
       const outer = [[u - 1, LOT.bayAt - 2.25], [u + 1, LOT.bayAt - 2.25], [u + 1, LOT.bayAt + 2.25], [u - 1, LOT.bayAt + 2.25]].flatMap(([a, b]) => this.at(a, b));
-      return { id: `bay-${i}`, outer, minHeight: 0, groundY: this.y + LOT.high, height: 1.2, kind: 'other', collidable: true, part: BAY_PART + i, seed: 0, bbox: [0, 0, 0, 0] };
+      return { outer, groundY: this.y + LOT.high, height: 1.2, part: BAY_PART + i };
     });
   }
 

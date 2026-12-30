@@ -231,7 +231,6 @@ export function buildSights(data: CityData, ground: Ground): { group: THREE.Grou
   };
   const coat = material({ vertexColors: true, roughness: 0.72 });
   const glow = material({ color: 0x201a12, emissive: 0xffb45e, emissiveIntensity: 2.2 });
-  const m = new THREE.Matrix4();
   const up = new THREE.Vector3(0, 1, 0);
   const stand = (geo: THREE.BufferGeometry, x: number, y: number, z: number, yaw: number, scale = 1) => {
     const mesh = new THREE.Mesh(keep(geo), coat);
@@ -303,7 +302,7 @@ export function buildSights(data: CityData, ground: Ground): { group: THREE.Grou
   let nextMachine = 300;
   let nextPole = 0;
   for (const p of lap) {
-    if (p.bridge || ground.toTunnel(p.s) < 30) continue;
+    if (ground.toTunnel(p.s) < 30) continue;
     const far = p.halfWidth + SHELF;
     if (p.s > nextMachine) {
       const side = Math.round(p.s) % 2 ? 1 : -1;
@@ -350,7 +349,7 @@ export function buildSights(data: CityData, ground: Ground): { group: THREE.Grou
     }
   };
   const km = (from: number, to: number) => `${(Math.max(0, to - from) / 1000).toFixed(1)} km`;
-  const long = data.mountain!.structures.filter((o) => o.kind === 'tunnel').reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
+  const long = data.mountain!.tunnels.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
   const top = lap.reduce((a, b) => (b.y! > a.y! ? b : a));
   const climb = lap.find((p) => p.s > top.s - 1500 && p.y! > 30) ?? top;
   const height = Math.round(top.y! + data.mountain!.seaLevel);

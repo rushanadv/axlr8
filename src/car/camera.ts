@@ -2,13 +2,11 @@ import * as THREE from 'three';
 import type { CarState } from '../types';
 import type { SpatialGrid } from './spatialGrid';
 
-export interface FlyoverPose {
+interface FlyoverPose {
   position: THREE.Vector3 | [number, number, number];
   lookAt: THREE.Vector3 | [number, number, number];
   fov?: number;
 }
-
-export type CameraTargetInput = THREE.Vector3 | { x: number; y?: number; z: number; yaw?: number };
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -36,14 +34,14 @@ function smoothstep01(t: number): number {
 /**
  * Chase camera locked to the car at a fixed distance: it swings behind the direction of travel, and only
  * leans a few centimetres with acceleration. Speed is felt through the road, not a stretching lens. Wall raycast pullback,
- * reduced-motion damping, and smooth blend transitions from title orbit / flyover modes.
+ * reduced-motion damping, and smooth blend transitions out of flyover shots.
  */
 export class ChaseCamera {
   private readonly camera: THREE.PerspectiveCamera;
   private grid: SpatialGrid | null;
   private reducedMotion = false;
 
-  private mode: 'chase' | 'title' | 'flyover' = 'chase';
+  private mode: 'chase' | 'flyover' = 'chase';
   private blendTimer = 1.0;
   private blendDuration = 0.9;
   private blendFromPos = new THREE.Vector3();
@@ -80,10 +78,6 @@ export class ChaseCamera {
     this.lastAppliedFov = camera.fov;
   }
 
-  public setSpatialGrid(grid: SpatialGrid): void {
-    this.grid = grid;
-  }
-
   public setGround(ground: (x: number, z: number) => number): void {
     this.ground = ground;
   }
@@ -114,44 +108,7 @@ export class ChaseCamera {
   }
 
   /**
-   * Smooth hero orbit around a target (e.g. parked coupe on Esplanade Drive during title screen).
-   */
-  public setTitleOrbit(t: number, target: CameraTargetInput): void {
-    this.mode = 'title';
-    const tx = target.x;
-    const ty = target.y ?? 0;
-    const tz = target.z;
-    const baseYaw = 'yaw' in target && target.yaw !== undefined ? target.yaw : 0;
-
-    // Slow sweep favoring dramatic rear 3/4 -> side profile -> front 3/4 angles
-    const orbitAngle = baseYaw + Math.PI * 0.22 + Math.sin(t * 0.14) * 1.15;
-    const dist = 6.9 + Math.sin(t * 0.21) * 0.65;
-    const height = 2.05 + Math.sin(t * 0.17) * 0.35;
-
-    this.tmpPos.set(tx + Math.sin(orbitAngle) * dist, ty + height, tz + Math.cos(orbitAngle) * dist);
-    this.tmpLook.set(tx - Math.sin(baseYaw) * 1.1, ty + 0.92, tz - Math.cos(baseYaw) * 1.1);
-
-    // Keep orbit camera outside buildings
-    if (this.grid) {
-      const hit = this.grid.raycastWalls(tx, tz, this.tmpPos.x, this.tmpPos.z, {
-        includeBarriers: false,
-        minBuildingHeight: 3.5,
-        y: ty,
-      });
-      if (hit && hit.t < 1) {
-        const safeT = Math.max(0.45, hit.t - 0.14);
-        this.tmpPos.x = lerp(tx, this.tmpPos.x, safeT);
-        this.tmpPos.z = lerp(tz, this.tmpPos.z, safeT);
-        this.tmpPos.y = Math.max(this.tmpPos.y, 2.3);
-      }
-    }
-
-    const fov = 56;
-    this.applyPose(this.tmpPos, this.tmpLook, fov, 0);
-  }
-
-  /**
-   * Sets an explicit flyover pose (for city intro or cinematic sweeps).
+   * Sets an explicit flyover pose (for the car park, the results and drone shots).
    */
   public setFlyover(pose: FlyoverPose): void {
     this.mode = 'flyover';
@@ -299,7 +256,7 @@ export class ChaseCamera {
       this.impactShake = 0;
     }
 
-    // Smooth blend when emerging from title orbit / flyover
+    // Smooth blend when coming out of a flyover
     let outPos = this.tmpVec;
     let outLook = this.camLook;
     let outFov = this.curFov;

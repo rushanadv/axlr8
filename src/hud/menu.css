@@ -572,18 +572,6 @@
   .menu-all { --wait: 300ms; }
 }
 
-.menu-touch { display: none; }
-.menu-touch div {
-  display: grid;
-  grid-template-columns: 84px 1fr;
-  padding: 7px 0;
-  border-top: 1px solid var(--line);
-}
-.menu-touch dt { font-weight: 750; }
-.hud-root-touch :is(.keyboard, .menu kbd) { display: none; }
-.hud-root-touch .menu-touch { display: block; }
-.hud-root-touch .menu :is(.seg button, .switch, .music-picks button) { min-height: 44px; }
-
 /* The map credit would lie on the model */
 .menu-open #osm-credit { opacity: 0.85; }
 

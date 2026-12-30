@@ -37,7 +37,7 @@ export class Climb {
     this.area.lineTo(RIGHT, FOOT);
     this.area.lineTo(LEFT, FOOT);
     this.area.closePath();
-    for (const o of data.mountain?.structures ?? []) if (o.kind === 'tunnel') this.covered.push([this.x(o.from), this.x(o.to)]);
+    for (const o of data.mountain!.tunnels) this.covered.push([this.x(o.from), this.x(o.to)]);
   }
 
   update(car: CarState): void {

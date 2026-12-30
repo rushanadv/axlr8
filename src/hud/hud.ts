@@ -1,5 +1,5 @@
 import { CAR_SPECS } from '../car/specs';
-import type { CarInput, CarState, CheckpointDef, CityData, GameMode, LapResult, QualityTier } from '../types';
+import type { CarState, CheckpointDef, CityData, GameMode, LapResult, QualityTier } from '../types';
 import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
 import type { DriftView } from '../game/drift';
 import type { Medal } from '../game/medals';
@@ -10,7 +10,6 @@ import { Climb } from './climb';
 import { Minimap } from './minimap';
 import { Dial } from './dial';
 import type { TrackInfo } from '../tracks';
-import { TouchControls } from './touch';
 import circuits from '../landing/circuits.json';
 import './hud.css';
 
@@ -59,7 +58,6 @@ export class HudController {
   private readonly callbacks: HudCallbacks;
   private readonly minimap: Minimap;
   private readonly climb: Climb | null;
-  private readonly touch: TouchControls;
 
   private readonly countdownEl: HTMLDivElement;
   private readonly countdownNumEl: HTMLDivElement;
@@ -111,21 +109,13 @@ export class HudController {
   private drivenMs = 0;
   private lastNowSec: number | null = null;
 
-  constructor(root: HTMLElement, cityData: CityData, private readonly track: TrackInfo, music: HTMLElement, callbacks: HudCallbacks) {
+  constructor(root: HTMLElement, cityData: CityData, track: TrackInfo, music: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
     this.cityData = cityData;
     this.callbacks = callbacks;
 
     this.minimap = new Minimap(cityData);
     this.climb = cityData.mountain ? new Climb(cityData) : null;
-    this.touch = new TouchControls({
-      onShiftUp: () => this.callbacks.onShiftUp(),
-      onShiftDown: () => this.callbacks.onShiftDown(),
-    });
-    if (this.touch.isTouchCapable()) {
-      this.root.classList.add('hud-root-touch');
-    }
-
     // 1. Countdown
     this.countdownEl = document.createElement('div');
     this.countdownEl.className = 'hud-countdown';
@@ -311,7 +301,6 @@ export class HudController {
     // Mount all overlays into #ui-root (note #osm-credit sits outside #ui-root)
     this.root.append(
       this.racingEl,
-      this.touch.element,
       this.countdownEl,
       this.menu.element,
       this.resultsEl,
@@ -359,12 +348,6 @@ export class HudController {
     const showRacingHud = mode === 'countdown' || mode === 'racing' || (mode === 'lot' && this.driving);
     this.promptEl.hidden = mode !== 'lot';
     this.racingEl.hidden = !showRacingHud || !this.hudVisible;
-
-    if (showRacingHud && this.hudVisible) {
-      this.touch.show();
-    } else {
-      this.touch.hide();
-    }
 
     if (mode !== 'countdown' && mode !== 'racing') {
       this.countdownEl.hidden = true;
@@ -482,7 +465,6 @@ export class HudController {
     const manual = o.transmission === 'manual';
     this.dial.setUnits(o.units);
     this.dial.setManual(manual);
-    this.touch.setManual(manual);
     this.hintsEl.innerHTML =
       '<span><kbd>WASD</kbd>Drive</span>' +
       '<span><kbd>SPACE</kbd>Drift</span>' +
@@ -547,9 +529,6 @@ export class HudController {
     nextIndex: number,
     nowSec: number,
   ): void {
-    if (this.touch.isTouchCapable()) {
-      this.root.classList.add('hud-root-touch');
-    }
     this.lastFlow = flow;
     this.lastCar = car;
     this.shownCheckpoint = nextIndex === 0 ? checkpoints.length : nextIndex;
@@ -737,24 +716,11 @@ export class HudController {
     this.hudVisible = visible;
     const showRacingHud = this.mode === 'countdown' || this.mode === 'racing' || (this.mode === 'lot' && this.driving);
     this.racingEl.hidden = !showRacingHud || !this.hudVisible;
-    if (showRacingHud && this.hudVisible) {
-      this.touch.show();
-    } else {
-      this.touch.hide();
-    }
   }
 
   toggleHudVisible(): boolean {
     this.setHudVisible(!this.hudVisible);
     return this.hudVisible;
-  }
-
-  isHudVisible(): boolean {
-    return this.hudVisible;
-  }
-
-  getTouchInput(): CarInput | null {
-    return this.touch.isActive() ? this.touch.getInput() : null;
   }
 
   dispose(): void {
@@ -764,7 +730,6 @@ export class HudController {
     }
     this.minimap.dispose();
     this.dial.dispose();
-    this.touch.dispose();
     this.cardEl.remove();
     this.countdownEl.remove();
     this.racingEl.remove();

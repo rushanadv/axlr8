@@ -118,7 +118,7 @@ export function createPostFx(
     levels: quality === 'high' ? 7 : 5,
   });
 
-  // Post-process SMAA gives crisp edges on buildings, Flyer spokes & road lines with zero MSAA NaN risk.
+  // Post-process SMAA gives crisp edges on poles, wires and road lines with zero MSAA NaN risk.
   const smaa = new SMAAEffect({ preset: SMAAPreset.HIGH });
 
   // A trace of grain hides banding in the sky gradient.

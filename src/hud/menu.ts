@@ -55,16 +55,6 @@ const DRIVING: ReadonlyArray<{ code: string; cap: string; does: string; at: stri
   { code: 'KeyK', cap: 'K', does: 'Gear −', at: 'shdn', manualOnly: true },
 ];
 
-const TOUCH: ReadonlyArray<readonly [string, string]> = [
-  ['< and >', 'Steer. Slide your thumb between them.'],
-  ['GAS', 'Accelerate'],
-  ['BRK', 'Brake, then reverse'],
-  ['DRIFT', 'Handbrake, to slide the back'],
-  ['+ and −', 'Shift up or down (manual transmission)'],
-  ['R', 'Reset car to the last checkpoint'],
-  ['M', 'Car sound on or off'],
-  ['ESC', 'Pause'],
-];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -210,7 +200,7 @@ export class PauseMenu {
 
     this.keyboardEl = this.buildKeyboard();
     const keys = el('div', 'menu-keys');
-    keys.append(this.keyboardEl, this.buildTouch());
+    keys.append(this.keyboardEl);
 
     const side = el('div', 'menu-side');
     const tabs = el('div', 'menu-tabs');
@@ -397,17 +387,6 @@ export class PauseMenu {
       board.append(key);
     }
     return board;
-  }
-
-  private buildTouch(): HTMLElement {
-    const list = el('dl', 'menu-touch');
-    list.setAttribute('aria-label', 'Touch controls');
-    for (const [pad, does] of TOUCH) {
-      const row = el('div');
-      row.append(el('dt', '', pad), el('dd', '', does));
-      list.append(row);
-    }
-    return list;
   }
 
   private light(code: string, down: boolean): void {

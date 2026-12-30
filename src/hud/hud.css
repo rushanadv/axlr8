@@ -139,8 +139,7 @@
   pointer-events: none;
 }
 
-.hud-racing[hidden],
-.hud-racing.is-hud-hidden {
+.hud-racing[hidden] {
   display: none;
 }
 
@@ -339,10 +338,6 @@
   pointer-events: none;
 }
 
-.hud-root-touch .hud-climb {
-  display: none;
-}
-
 /* Auto-fading keycap hint strip (first 6s of lap) */
 .hud-hints {
   position: fixed;
@@ -511,110 +506,6 @@
   padding: 1px 6px;
   margin-right: 4px;
   background: rgba(255, 255, 255, 0.08);
-}
-
-/* =====================================================================
-   TOUCH CONTROLS
-   ===================================================================== */
-.hud-touch {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 16;
-}
-
-.hud-touch[hidden] {
-  display: none;
-}
-
-.touch-cluster {
-  position: fixed;
-  bottom: max(32px, calc(env(safe-area-inset-bottom) + 26px));
-  display: flex;
-  gap: 10px;
-  pointer-events: auto;
-  touch-action: none;
-}
-
-.touch-left {
-  left: max(14px, env(safe-area-inset-left));
-  align-items: flex-end;
-}
-
-.touch-right {
-  right: max(14px, env(safe-area-inset-right));
-  flex-direction: column;
-  align-items: flex-end;
-}
-
-.touch-row {
-  display: flex;
-  gap: 10px;
-}
-
-.touch-pad {
-  appearance: none;
-  border: 1.5px solid rgba(255, 255, 255, 0.42);
-  background: rgba(16, 18, 20, 0.56);
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  touch-action: none;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  border-radius: 6px;
-}
-
-.touch-steer {
-  width: 68px;
-  height: 76px;
-}
-
-.touch-steer svg {
-  width: 28px;
-  height: 28px;
-}
-
-.touch-pedal {
-  width: 66px;
-  height: 76px;
-  font-size: 12px;
-}
-
-.touch-aux {
-  width: 66px;
-  height: 44px;
-  font-size: 10px;
-}
-
-.touch-gas {
-  border-color: rgba(255, 255, 255, 0.7);
-}
-
-.touch-brake {
-  border-color: rgba(255, 92, 76, 0.52);
-}
-
-.touch-drift {
-  border-color: rgba(255, 176, 32, 0.58);
-  color: var(--amber);
-}
-
-.touch-pad.is-active {
-  background: rgba(255, 255, 255, 0.28);
-  border-color: var(--ink);
-  color: #ffffff;
-}
-
-.touch-brake.is-active,
-.touch-drift.is-active {
-  background: rgba(255, 176, 32, 0.28);
-  border-color: var(--amber);
 }
 
 /* =====================================================================
@@ -831,37 +722,8 @@
 }
 
 /* =====================================================================
-   TOUCH & MOBILE RESPONSIVE LAYOUTS
-   (Prevents any overlap between minimap, speedometer, touch pads & #osm-credit)
+   SMALL WINDOWS
    ===================================================================== */
-.hud-root-touch .hud-minimap {
-  top: max(84px, calc(env(safe-area-inset-top) + 70px));
-  left: max(14px, env(safe-area-inset-left));
-  bottom: auto;
-  width: 102px;
-  height: 102px;
-}
-
-.hud-root-touch .hud-br {
-  top: max(62px, calc(env(safe-area-inset-top) + 48px));
-  right: max(14px, env(safe-area-inset-right));
-  bottom: auto;
-}
-
-.hud-root-touch .hud-dial {
-  width: 128px;
-  height: 128px;
-}
-
-.hud-root-touch .hud-btn-compact {
-  min-height: 38px;
-  padding: 6px 10px;
-}
-
-.hud-root-touch .hud-hints {
-  display: none;
-}
-
 @media (max-width: 960px) {
   .hud-climb {
     display: none;
@@ -908,26 +770,22 @@
     gap: 4px;
   }
 
-  .hud-tr .hud-btn-compact,
-  .hud-root-touch .hud-tr .hud-btn-compact {
+  .hud-tr .hud-btn-compact {
     padding: 5px 8px;
     min-width: 30px;
     min-height: 32px;
     font-size: 10px;
   }
 
-  .hud-tr .hud-btn-compact kbd,
-  .hud-root-touch .hud-tr .hud-btn-compact kbd {
+  .hud-tr .hud-btn-compact kbd {
     display: inline;
   }
 
-  .hud-tr .hud-btn-compact .hud-btn-label,
-  .hud-root-touch .hud-tr .hud-btn-compact .hud-btn-label {
+  .hud-tr .hud-btn-compact .hud-btn-label {
     display: none;
   }
 
-  .hud-tr .hud-btn-compact:nth-child(2),
-  .hud-root-touch .hud-tr .hud-btn-compact:nth-child(2) {
+  .hud-tr .hud-btn-compact:nth-child(2) {
     display: none;
   }
 
@@ -970,52 +828,5 @@
   .hud-tr .hud-btn-compact {
     min-height: 32px;
     padding: 4px 8px;
-  }
-
-  .hud-root-touch .hud-minimap {
-    top: max(66px, calc(env(safe-area-inset-top) + 52px));
-    width: 88px;
-    height: 88px;
-  }
-
-  .hud-root-touch .hud-br {
-    top: max(54px, calc(env(safe-area-inset-top) + 42px));
-  }
-
-  .touch-steer {
-    width: 62px;
-    height: 66px;
-  }
-
-  .touch-pedal {
-    width: 62px;
-    height: 62px;
-  }
-
-  .touch-aux {
-    width: 62px;
-    height: 36px;
-  }
-}
-
-@media (max-width: 620px) {
-}
-
-/* Reduced motion: disable pulsing/zooming animations while keeping crisp state switches */
-@media (prefers-reduced-motion: reduce) {
-  .hud-card {
-    transition: none;
-  }
-
-  .countdown-num.is-pulse,
-  .results-medal.is-new .medal {
-    animation: none;
-  }
-
-  .hud-btn,
-  .hud-delta-toast,
-  .hud-hints,
-  .hud-drift-badge {
-    transition: none;
   }
 }

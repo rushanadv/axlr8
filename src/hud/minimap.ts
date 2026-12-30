@@ -1,5 +1,5 @@
 import { HeightField } from '../game/heightField';
-import type { CarState, CheckpointDef, CityData, FlatRing, RoutePoint } from '../types';
+import type { CarState, CheckpointDef, CityData, FlatRing } from '../types';
 
 function traceRing(
   ctx: CanvasRenderingContext2D,
@@ -13,22 +13,6 @@ function traceRing(
     ctx.lineTo(mapX(ring[i]), mapY(ring[i + 1]));
   }
   ctx.closePath();
-}
-
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
-function easeInCubic(t: number): number {
-  return t * t * t;
-}
-
-function isReducedMotion(): boolean {
-  try {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  } catch {
-    return false;
-  }
 }
 
 /** How far below the middle the car sits, as a share of the map's height: most of what matters is in front. */
@@ -93,18 +77,7 @@ export class Minimap {
 
     this.paintHills(bctx);
 
-    // Subtle park silhouettes
-    bctx.fillStyle = 'rgba(104, 140, 78, 0.55)';
-    for (const park of this.data.parks) {
-      bctx.beginPath();
-      traceRing(bctx, park.outer, mx, my);
-      if (park.holes) {
-        for (const h of park.holes) traceRing(bctx, h, mx, my);
-      }
-      bctx.fill('evenodd');
-    }
-
-    // Real OSM bay water polygons
+    // The lake
     bctx.fillStyle = 'rgba(78, 128, 148, 0.8)';
     bctx.strokeStyle = 'rgba(170, 205, 215, 0.4)';
     bctx.lineWidth = Math.max(1, this.baseScale * 3);
@@ -118,10 +91,10 @@ export class Minimap {
       bctx.stroke();
     }
 
-    // Subtle building footprints for unmistakable real-city shape
+    // Buildings
     bctx.fillStyle = 'rgba(196, 198, 194, 0.42)';
     for (const b of this.data.buildings) {
-      if (b.minHeight > 4 || b.height < 6) continue;
+      if (b.height < 6) continue;
       bctx.beginPath();
       traceRing(bctx, b.outer, mx, my);
       bctx.fill();
@@ -131,7 +104,7 @@ export class Minimap {
     bctx.lineCap = 'round';
     bctx.lineJoin = 'round';
     for (const r of this.data.roads) {
-      if (r.isRoute || r.elevated || r.points.length < 4) continue;
+      if (r.points.length < 4) continue;
       bctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
       bctx.lineWidth = Math.max(1, Math.min(3.5, r.width * this.baseScale * 0.72));
       bctx.beginPath();

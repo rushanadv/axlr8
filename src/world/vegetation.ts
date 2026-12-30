@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DAYLIGHT_GLSL, LAYER_LEAF_CASTER, LAYER_NEAR_CASTER, castsShadow, patchDaylight, sunUniforms } from './atmosphere';
+import { patchDaylight } from './atmosphere';
 import { makeRand } from './rand';
 
 /** Low planting is drawn by the main camera only: too small to matter in reflections. */
@@ -88,59 +88,6 @@ export function createLeafAtlas(): THREE.CanvasTexture {
   return tex;
 }
 
-const LEAF_VERT = /* glsl */ `
-  attribute float aShade;
-  uniform float uTime;
-  uniform sampler2D uNoise;
-  varying vec2 vUv;
-  varying vec3 vPos;
-  varying vec3 vNorm;
-  varying float vShade;
-  varying float vTone;
-  void main() {
-    vUv = uv;
-    vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-    vec3 root = instanceMatrix[3].xyz;
-    vTone = fract(sin(dot(root.xz, vec2(12.98, 78.23))) * 43758.5);
-    float sway = smoothstep(1.0, 9.0, position.y) * 0.10;
-    wp.x += sin(uTime * 1.3 + root.x * 0.2 + position.y * 0.7) * sway;
-    wp.z += cos(uTime * 1.1 + root.z * 0.2 + position.x * 0.9) * sway;
-    // Every tree has its own green, and boughs within it differ a little: new growth is yellower
-    vTone = clamp(vTone * 0.75 + (textureLod(uNoise, wp.xz * 0.021 + wp.y * 0.017, 1.0).b - 0.5) * 0.9 + 0.1, 0.0, 1.0);
-    vPos = wp.xyz;
-    vNorm = normalize(mat3(instanceMatrix) * normal);
-    vShade = aShade;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-const LEAF_FRAG = /* glsl */ `
-  ${DAYLIGHT_GLSL}
-  uniform sampler2D uMap;
-  varying vec2 vUv;
-  varying vec3 vPos;
-  varying vec3 vNorm;
-  varying float vShade;
-  varying float vTone;
-  void main() {
-    vec4 t = texture2D(uMap, vUv);
-    // Keep distant canopies from thinning out as mipmaps average the cut-out away
-    if (t.a < mix(0.42, 0.16, smoothstep(25.0, 140.0, distance(cameraPosition, vPos)))) discard;
-    vec3 albedo = t.rgb / max(t.a, 0.3) * mix(vec3(0.98, 1.10, 0.98), vec3(1.42, 1.34, 0.98), vTone);
-    vec3 n = normalize(vNorm + (t.rgb - 0.12) * 0.8);
-    vec3 v = normalize(cameraPosition - vPos);
-    float vis = sunVisibility(vPos, uSunDir);
-    float wrap = clamp(dot(n, uSunDir) * 0.62 + 0.38, 0.0, 1.0);
-    float through = pow(max(dot(-v, uSunDir), 0.0), 3.0);
-    vec3 col = albedo * uSunColor * vis * (wrap * 0.34 + vec3(0.85, 1.0, 0.38) * (0.06 + through * 0.30)) * vShade;
-    col += albedo * skyIrradiance(n) * vShade * (0.55 + 0.45 * vShade) * 1.25;
-    col += uSunColor * vis * pow(max(dot(reflect(-v, n), uSunDir), 0.0), 14.0) * 0.012;
-    gl_FragColor = vec4(aerial(col, vPos), 1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
 export class CardBuilder {
   pos: number[] = [];
   norm: number[] = [];
@@ -158,18 +105,6 @@ export class CardBuilder {
       this.pos.push(p.x, p.y, p.z);
       this.norm.push(n.x, n.y, n.z);
       this.uv.push(u0 + (i * 0.5 + 0.5) * 0.488, v0 + (j * 0.5 + 0.5) * 0.488);
-      this.shade.push(shade);
-    }
-  }
-
-  /** One side of a palm frond between two points on its rib; leaflet tips at c and d. */
-  strip(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, t0: number, t1: number, shade: number, n: THREE.Vector3): void {
-    const u = (t: number) => 0.506 + t * 0.488;
-    const corners: Array<[THREE.Vector3, number, number]> = [[a, t0, 0], [b, t1, 0], [d, t1, 1], [a, t0, 0], [d, t1, 1], [c, t0, 1]];
-    for (const [p, t, v] of corners) {
-      this.pos.push(p.x, p.y, p.z);
-      this.norm.push(n.x, n.y, n.z);
-      this.uv.push(u(t), 0.51 + v * 0.47);
       this.shade.push(shade);
     }
   }
@@ -230,7 +165,7 @@ interface TreeForm {
   clusters: number;
 }
 
-export interface TreeGeo {
+interface TreeGeo {
   wood: THREE.BufferGeometry;
   leaves: THREE.BufferGeometry;
   /** Same crown from fewer, larger cards, for trees in the distance and for shadows. */

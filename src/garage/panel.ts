@@ -47,7 +47,7 @@ export class GaragePanel {
   private units: Options['units'] = 'kmh';
   private kmh = 160;
 
-  constructor(private readonly callbacks: PanelCallbacks) {
+  constructor(callbacks: PanelCallbacks) {
     const root = this.element;
     root.hidden = true;
     root.setAttribute('aria-label', 'Garage');

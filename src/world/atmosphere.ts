@@ -209,7 +209,7 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     vec3 side = vec3(0.40, 0.44, 0.50);
     vec3 ground = vec3(0.30, 0.25, 0.20);
     vec3 a = n.y > 0.0 ? mix(side, up, n.y) : mix(side, ground, -n.y);
-    // Warm bounce from the sunlit side of the city
+    // Warm bounce from the sunlit slopes
     return a + vec3(0.13, 0.085, 0.045) * max(dot(n, normalize(vec3(uSunDir.x, -0.15, uSunDir.z))), 0.0);
   }
 
@@ -226,32 +226,6 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     float F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
     vec3 direct = uSunColor * ndl * vis * (albedo * 0.3183 + min(D * vf * F, 24.0));
     return direct + albedo * skyIrradiance(n) * ao;
-  }
-
-  // One row of reflected buildings: x = how much of it covers this direction, y = its brightness
-  vec2 blockRow(float az, float up, float count, float low, float tall, float seed) {
-    float u = az * count + seed * 17.0;
-    float id = floor(u);
-    float h1 = fract(sin(id * 91.7 + seed * 13.1) * 4375.5);
-    float h2 = fract(sin(id * 47.3 + seed * 29.7) * 2731.3);
-    float edge = min(fract(u), 1.0 - fract(u));
-    float top = low + tall * h1 * h1;
-    float body = smoothstep(top + 0.008, top - 0.008, up) * smoothstep(0.02 + 0.10 * h2, 0.05 + 0.10 * h2, edge);
-    float floors = 0.88 + 0.12 * smoothstep(0.3, 0.6, abs(fract(up * 90.0) - 0.5) * 2.0);
-    return vec2(body, (0.65 + 0.7 * h2) * floors);
-  }
-
-  // What a mirror facade sees: sky and clouds above rows of square-topped buildings.
-  vec3 cityReflection(vec3 r, float seed) {
-    float az = atan(r.x, r.z);
-    vec3 sky = skyWithClouds(normalize(vec3(r.x, abs(r.y) + 0.02, r.z)));
-    float toSun = max(dot(normalize(vec3(r.x, 0.0, r.z) + 1e-4), -normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0);
-    vec3 blocks = mix(vec3(0.17, 0.20, 0.24), vec3(0.55, 0.46, 0.36), toSun);
-    vec2 back = blockRow(az, r.y, 7.0, 0.05, 0.26, seed);
-    vec2 front = blockRow(az, r.y, 4.0, 0.02, 0.13, seed + 0.37);
-    vec3 c = mix(sky, mix(blocks, sky, 0.35) * back.y, back.x);
-    c = mix(c, blocks * front.y * 0.85, front.x);
-    return mix(vec3(0.13, 0.14, 0.12), c, smoothstep(-0.02, 0.03, r.y));
   }
 `;
 
@@ -355,7 +329,7 @@ export class SunShadows {
   private left = 0;
   private readonly nextMat = new THREE.Matrix4();
   private readonly nearRT = makeDepthTarget(2048, 2048);
-  private readonly cityCam = new THREE.OrthographicCamera(-WIDE.across, WIDE.across, WIDE.up, -WIDE.up, 100, 4200);
+  private readonly wideCam = new THREE.OrthographicCamera(-WIDE.across, WIDE.across, WIDE.up, -WIDE.up, 100, 4200);
   private readonly nearCam = new THREE.OrthographicCamera(-46, 46, 46, -46, 10, 420);
   private readonly solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false });
   private readonly leaf: THREE.MeshBasicMaterial;
@@ -392,7 +366,7 @@ export class SunShadows {
       this.wait = 0.5;
       this.drawn = changes;
       this.middle.copy(eye);
-      const cam = this.cityCam;
+      const cam = this.wideCam;
       cam.position.copy(eye).addScaledVector(SUN_DIR, 2000);
       cam.lookAt(eye);
       cam.updateMatrixWorld(true);
@@ -417,8 +391,8 @@ export class SunShadows {
     target.viewport.set(x, 0, wide, WIDE_H);
     target.scissor.copy(target.viewport);
     target.scissorTest = true;
-    this.cityCam.setViewOffset(WIDE_W, WIDE_H, x, 0, wide, WIDE_H);
-    this.draw(scene, this.cityCam, target, trees ? [[LAYER_CITY_CASTER, this.solid], [LAYER_BAKE_LEAF, this.leaf]] : [[LAYER_CITY_CASTER, this.solid]]);
+    this.wideCam.setViewOffset(WIDE_W, WIDE_H, x, 0, wide, WIDE_H);
+    this.draw(scene, this.wideCam, target, trees ? [[LAYER_CITY_CASTER, this.solid], [LAYER_BAKE_LEAF, this.leaf]] : [[LAYER_CITY_CASTER, this.solid]]);
   }
 
   /** Re-render the sharp map around the car, biased toward where the camera is looking. */

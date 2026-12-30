@@ -3,12 +3,11 @@ import { smoothCircuit } from './circuit';
 
 /**
  * The lap is a closed circuit, so side roads end before they reach it: none runs under the rails or across the kerbs.
- * In town they stop behind the pavement. In the hills, where a stub of road would lead the eye off the track, they
- * stop far enough back for the forest to hide them.
+ * A stub of road would lead the eye off the track, so they stop far enough back for the forest to hide them.
  */
 export function closeSideRoads(data: CityData): CityRoad[] {
   const circuit = smoothCircuit(data.route, data.routeLength);
-  const verge = data.mountain ? 30 : 2.6;
+  const verge = 30;
   /** Metres from the edge of the track. */
   const gap = (x: number, z: number): number => {
     // A rough look first: most streets are nowhere near
@@ -22,10 +21,6 @@ export function closeSideRoads(data: CityData): CityRoad[] {
   };
   const out: CityRoad[] = [];
   for (const road of data.roads) {
-    if (road.isRoute || road.elevated || !road.drivable) {
-      out.push(road);
-      continue;
-    }
     const keep = verge + road.width / 2;
     const pieces: number[][] = [];
     let piece: number[] = [];
@@ -62,11 +57,11 @@ export function closeSideRoads(data: CityData): CityRoad[] {
       out.push(road);
       continue;
     }
-    pieces.forEach((points, n) => {
+    for (const points of pieces) {
       let length = 0;
       for (let i = 2; i < points.length; i += 2) length += Math.hypot(points[i] - points[i - 2], points[i + 1] - points[i - 1]);
-      if (length > 24) out.push({ ...road, id: `${road.id}/${n}`, points });
-    });
+      if (length > 24) out.push({ ...road, points });
+    }
   }
   return out;
 }

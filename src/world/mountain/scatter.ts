@@ -5,7 +5,6 @@ import { Ground, SHELF } from './ground';
 
 /** Numbers for each tree and plant in the lists below. */
 export const TREE = 11; // x, y, z, kind, turn, width, height, red, green, blue, close enough to the road for a model
-export const LOW = 6; // x, y, z, kind, size, turn
 
 export interface Area {
   x0: number;
@@ -112,7 +111,7 @@ export function scatter(ground: Ground, buildings: CityBuilding[], { x0, z0, siz
   // Undergrowth along the verge
   const low: number[] = [];
   for (const p of ground.circuit) {
-    if (p.x < x0 - 60 || p.z < z0 - 60 || p.x > x0 + size + 60 || p.z > z0 + size + 60 || p.bridge) continue;
+    if (p.x < x0 - 60 || p.z < z0 - 60 || p.x > x0 + size + 60 || p.z > z0 + size + 60) continue;
     for (const side of [-1, 1]) {
       const shore = ground.lakeside(p.s, side);
       for (let k = 0; k < 24; k++) {
@@ -122,7 +121,7 @@ export function scatter(ground: Ground, buildings: CityBuilding[], { x0, z0, siz
         const z = p.z + p.tx * d + p.tz * rand() * 2.7;
         if (!free(x, z)) continue;
         const r = ground.road(x, z);
-        if (!r || r.d < r.half + SHELF + 0.25 || r.deck > 0.1) continue;
+        if (!r || r.d < r.half + SHELF + 0.25) continue;
         const tunnel = ground.toTunnel(r.s);
         if (tunnel > 0 && tunnel < 5) continue;
         const y = ground.surface(x, z);

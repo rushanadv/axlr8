@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { CityBuilding } from '../types';
+import type { Wall } from '../types';
 import type { CarPark } from './mountain/carPark';
 
 /** What surrounds the road. */
@@ -10,7 +10,7 @@ export interface Place {
   /** Left out of the mirrored view in the water. */
   notReflected: THREE.Object3D[];
   /** Things that could stand between the car and the pause screen's camera. */
-  posts: Array<{ x: number; z: number; low?: boolean }>;
+  posts: Array<{ x: number; z: number }>;
   /** How many squares of the map are there in full. */
   ready: () => number;
   /** Counts up whenever something that casts a shadow has come or gone. */
@@ -23,7 +23,7 @@ export interface Place {
   /** Whether any water can be in the picture; the mirrored view is only drawn when it is. */
   showsWater: (camera: THREE.PerspectiveCamera) => boolean;
   /** Walls the camera must stay inside of. */
-  walls: CityBuilding[];
+  walls: Wall[];
   /** Share of the sky's light that reaches the car this far along the lap. */
   shelter: (along: number) => number;
   viewDistance: number;

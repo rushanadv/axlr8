@@ -284,7 +284,6 @@ function shoulder(ground: Ground): THREE.BufferGeometry {
     const w = steps.length;
     for (let i = 0; i < n; i++) {
       for (let c = 0; c < w - 1; c++) {
-        if (c > 1 && lap[i].bridge) continue;
         const a = base + i * w + c;
         if (side > 0) idx.push(a, a + 1, a + w + 1, a, a + w + 1, a + w);
         else idx.push(a, a + w + 1, a + 1, a, a + w, a + w + 1);

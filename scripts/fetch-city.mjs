@@ -19,7 +19,6 @@ if (!TRACK) {
   process.exit(1);
 }
 const OUT_FILE = path.join(CACHE_DIR, TRACK.raw);
-const DETAILS_FILE = OUT_FILE.replace(/\.json$/, '-details.json');
 
 // Slight padding so ways/relations crossing the edge keep full geometry.
 const PAD = 0.0016;
@@ -71,20 +70,6 @@ function buildQuery(b) {
 out body;
 >;
 out skel qt;
-`.trim();
-}
-
-/** Single points along the streets: trees, signals, bus stops, crossings and seats. */
-function buildDetailsQuery(b) {
-  return `
-[out:json][timeout:50][bbox:${b.south},${b.west},${b.north},${b.east}];
-(
-  node["natural"="tree"];
-  way["natural"="tree_row"];
-  node["highway"~"^(traffic_signals|bus_stop|crossing)$"];
-  node["amenity"~"^(bench|waste_basket)$"];
-);
-out geom;
 `.trim();
 }
 
@@ -196,5 +181,3 @@ async function download(outFile, query, atLeast = 100) {
 }
 
 await download(OUT_FILE, buildQuery(FETCH_BBOX));
-// Mountain roads have few signals or benches to map
-if (!TRACK.mountain) await download(DETAILS_FILE, buildDetailsQuery(FETCH_BBOX));

@@ -24,7 +24,7 @@ import { CarPhysics } from './car/physics';
 import { ChaseCamera } from './car/camera';
 import { PlanarReflection } from './fx/planarReflection';
 import { buildRoadSystem } from './fx/road';
-import { buildBayWater } from './fx/water';
+import { buildLake } from './fx/water';
 import { closeSideRoads } from './game/closedRoads';
 import { warmUp } from './fx/warmUp';
 import { Pacing } from './fx/pacing';
@@ -50,7 +50,6 @@ declare global {
       teleportToRouteIndex: (idx: number, speedKmh?: number) => void;
       setInputOverride: (input: Partial<CarInput> | null) => void;
       stepSimulation: (seconds: number, input?: Partial<CarInput>) => void;
-      getCitySummary: () => Record<string, unknown>;
       setAutoPilot: (enabled: boolean) => void;
       enterLot: (carId?: string) => void;
       /** Stops the live loop and draws one frame, dt seconds on. Used to record footage at an exact rate. */
@@ -198,8 +197,8 @@ async function boot(): Promise<void> {
   reflection.addHidden(...place.notReflected);
 
   const road = buildRoadSystem(renderer, data, reflection, place.ground);
-  const bayWater = buildBayWater(data, reflection);
-  scene.add(road.group, bayWater.group);
+  const lake = buildLake(data, reflection);
+  scene.add(road.group, lake.group);
 
   let probeTick = false;
   const sunShadows = new SunShadows(renderer, leafAtlas);
@@ -212,7 +211,7 @@ async function boot(): Promise<void> {
   const postFx = createPostFx(renderer, scene, camera, quality, reducedMotion, lot);
 
   // Phase 2+ Car, spatial grid, physics, chase camera
-  const spatialGrid = new SpatialGrid([...data.buildings, ...place.walls, ...lot.columnWalls(), ...lot.parkedCars()], [...data.barriers, ...railBarriers(data), ...lot.barriers()]);
+  const spatialGrid = new SpatialGrid([...data.buildings, ...place.walls, ...lot.columnWalls(), ...lot.parkedCars()], [...railBarriers(data), ...lot.barriers()]);
   const carPhysics = new CarPhysics(data, spatialGrid);
   const racingLine = buildRacingLine(data.route);
   let car = CAR_SPECS.find((c) => c.id === (params.get('car') ?? readStored('axlr8.car'))) ?? CAR_SPECS[0];
@@ -296,7 +295,7 @@ async function boot(): Promise<void> {
     quality = next;
     applyPixelRatio();
     reflection?.setEnabled(quality === 'high');
-    bayWater?.setQuality(quality);
+    lake?.setQuality(quality);
     postFx?.setQuality(quality);
     smoke.setAmount(quality === 'high' ? 1 : 0.5);
     hud?.setQuality(quality);
@@ -923,17 +922,10 @@ async function boot(): Promise<void> {
     const s = carPhysics?.getState();
     if (autoPilot && s) return computeAutoPilotInput(s);
 
-    const kbThrottle = keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0;
-    const kbBrake = keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0;
-    const kbLeft = keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0;
-    const kbRight = keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0;
-    const kbHandbrake = keys.has('Space');
-
-    const touchInput = hud?.getTouchInput();
-    let throttle = touchInput ? Math.max(kbThrottle, touchInput.throttle) : kbThrottle;
-    let brake = touchInput ? Math.max(kbBrake, touchInput.brake) : kbBrake;
-    let steer = touchInput && Math.abs(touchInput.steer) > 0.05 ? touchInput.steer : kbLeft - kbRight;
-    let handbrake = kbHandbrake || Boolean(touchInput?.handbrake);
+    let throttle = keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0;
+    let brake = keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0;
+    let steer = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
+    let handbrake = keys.has('Space');
 
     if (inputOverride) {
       if (inputOverride.throttle !== undefined) throttle = inputOverride.throttle;
@@ -946,7 +938,6 @@ async function boot(): Promise<void> {
   }
 
   function stepFrame(dt: number, input: CarInput): void {
-    const mode = flow ? flow.getMode() : 'racing';
     if (flow) {
       flow.update(dt * 1000, carPhysics ? carPhysics.getState().speedKmh : 0);
     }
@@ -1076,7 +1067,6 @@ async function boot(): Promise<void> {
       }
       inputOverride = prev;
     },
-    getCitySummary: () => data.stats,
     setAutoPilot: (enabled) => {
       autoPilot = enabled;
       carPhysics.setManual(!enabled && options.transmission === 'manual');
@@ -1183,7 +1173,7 @@ async function boot(): Promise<void> {
     if (interpState) place.carPark.update([{ ...interpState, tint: PAINTS[car.id] }, ...(inLot ? waiting : [])], dt);
     road.update(interpState ? carPosVec : undefined, interpState?.yaw);
     rails.update(carPosVec, camera.position);
-    bayWater.update(elapsed);
+    lake.update(elapsed);
 
     if (sound && interpState && flow) {
       if (mode === 'lot') sound.update({ ...interpState, rpm: arrival.revs(interpState.rpm) }, input.throttle, arrival.engineOn ? 'racing' : 'results', dt);
@@ -1245,7 +1235,7 @@ async function boot(): Promise<void> {
     place.dispose();
     skyEnv.dispose();
     road.dispose();
-    bayWater?.dispose();
+    lake?.dispose();
     rails.dispose();
     leafAtlas.dispose();
     sunShadows.dispose();

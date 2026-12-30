@@ -2,7 +2,7 @@ import { smoothCircuit } from '../../game/circuit';
 import { LOT, Lot } from '../../game/lot';
 import { HeightField } from '../../game/heightField';
 import { between } from '../../game/roadHeight';
-import type { CityData, MountainData, RoutePoint, Structure } from '../../types';
+import type { CityData, MountainData, RoutePoint, Tunnel } from '../../types';
 
 const smooth = (t: number) => {
   const c = Math.max(0, Math.min(1, t));
@@ -16,8 +16,6 @@ export interface RoadNear {
   y: number;
   s: number;
   half: number;
-  /** 1 where the road is a bridge and leaves the ground alone. */
-  deck: number;
 }
 
 const REACH = 96;
@@ -50,21 +48,20 @@ export class Ground {
   private readonly natural: HeightField;
   private readonly cells = new Map<number, number[]>();
   private readonly sideCells = new Map<number, Array<[number, number]>>();
-  private readonly structures: Structure[];
+  private readonly tunnels: Tunnel[];
   private readonly plan: MountainData['town'];
-  private readonly deck: Float32Array;
   /** 1 where the lap runs so far under a hill that the land above is left as it is. */
   readonly deep: Uint8Array;
   private readonly lake: Uint8Array;
   private readonly data: CityData;
   private inside: RoutePoint[] | null = null;
   private view: { cols: number; top: Float32Array } | null = null;
-  private readonly near: RoadNear = { d: 0, side: 1, y: 0, s: 0, half: 8, deck: 0 };
+  private readonly near: RoadNear = { d: 0, side: 1, y: 0, s: 0, half: 8 };
 
   constructor(data: CityData) {
     this.data = data;
     this.natural = new HeightField(data.mountain!.near);
-    this.structures = data.mountain!.structures;
+    this.tunnels = data.mountain!.tunnels;
     this.plan = data.mountain!.town;
     this.length = data.routeLength;
     this.circuit = smoothCircuit(data.route, data.routeLength);
@@ -73,11 +70,6 @@ export class Ground {
     this.circuit.forEach((p, i) => this.deep[i] || this.stamp(p.x, p.z, REACH, (key) => (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(i)));
 
     const n = this.circuit.length;
-    this.deck = Float32Array.from(this.circuit, (_, i) => {
-      let sum = 0;
-      for (let k = -3; k <= 3; k++) sum += this.circuit[(i + k + n) % n].bridge ? 1 : 0;
-      return smooth(sum / 7);
-    });
     this.lake = new Uint8Array(n * 2);
     this.circuit.forEach((p, i) => {
       for (const side of [-1, 1]) {
@@ -115,8 +107,7 @@ export class Ground {
   private deepParts(): Uint8Array {
     const c = this.circuit;
     const deep = new Uint8Array(c.length);
-    for (const o of this.structures) {
-      if (o.kind !== 'tunnel') continue;
+    for (const o of this.tunnels) {
       const thin = (i: number) => {
         const p = c[i];
         for (let d = -24; d <= 24; d += 8) if (this.natural.at(p.x - p.tz * d, p.z + p.tx * d) - p.y! < 17) return true;
@@ -138,7 +129,7 @@ export class Ground {
 
   /** Points of the lap inside tunnels, clear of their mouths. */
   private get bores(): RoutePoint[] {
-    return (this.inside ??= this.circuit.filter((p) => this.structures.some((o) => o.kind === 'tunnel' && p.s > o.from + 5 && p.s < o.to - 5)));
+    return (this.inside ??= this.circuit.filter((p) => this.tunnels.some((o) => p.s > o.from + 5 && p.s < o.to - 5)));
   }
 
   private key(i: number, j: number): number {
@@ -187,7 +178,6 @@ export class Ground {
     const o = this.near;
     o.d = one.d;
     o.half = a.halfWidth;
-    o.deck = this.deck[one.i];
     o.s = (a.s + ((one.i + 1 === n ? this.length : b.s) - a.s) * one.t) % this.length;
     o.y = a.y! + (b.y! - a.y!) * one.t;
     o.side = (x - a.x) * -a.tz + (z - a.z) * a.tx >= 0 ? 1 : -1;
@@ -214,7 +204,7 @@ export class Ground {
       const out = r.d - r.half - SHELF;
       const width = Math.max(7, Math.min(48, Math.abs(land - r.y) * 1.6));
       const k = smooth(out / width);
-      h = r.y - 0.3 + (land - r.y + 0.3) * Math.max(k, r.deck);
+      h = r.y - 0.3 + (land - r.y + 0.3) * k;
       clear = smooth((out - 0.5) / 5);
       if (out > RAMP_FROM) h = Math.max(h, this.ramp(r));
     }
@@ -241,8 +231,8 @@ export class Ground {
 
   /** Height of the hill over the tunnel above its road, or null outside it. */
   cover(s: number): number | null {
-    for (const o of this.structures) {
-      if (o.kind !== 'tunnel' || s < o.from || s > o.to) continue;
+    for (const o of this.tunnels) {
+      if (s < o.from || s > o.to) continue;
       const n = this.circuit.length;
       const i = Math.round((s / this.length) * n) % n;
       const low = TUNNEL_TOP + 2 * smooth(Math.min(s - o.from, o.to - s) / 20);
@@ -266,7 +256,7 @@ export class Ground {
   /** Metres along the lap to the nearest tunnel; 0 inside one. */
   toTunnel(s: number): number {
     let best = Infinity;
-    for (const o of this.structures) if (o.kind === 'tunnel') best = Math.min(best, Math.max(0, o.from - s, s - o.to));
+    for (const o of this.tunnels) best = Math.min(best, Math.max(0, o.from - s, s - o.to));
     return best;
   }
 
@@ -305,7 +295,7 @@ export class Ground {
       const d = p.halfWidth + SHELF + 1.4;
       const [x, z] = [p.x - p.tz * d, p.z + p.tx * d];
       const near = this.road(x, z);
-      if (this.toTunnel(p.s) < 26 || p.bridge || this.lakeside(p.s, 1) || this.lakeside(p.s, -1) || !near || near.d < p.halfWidth + SHELF + 1) {
+      if (this.toTunnel(p.s) < 26 || this.lakeside(p.s, 1) || this.lakeside(p.s, -1) || !near || near.d < p.halfWidth + SHELF + 1) {
         if (poles[poles.length - 1].length) poles.push([]);
         next = p.s + 6;
         continue;
@@ -357,8 +347,7 @@ export class Ground {
   /** Earth banked up beside the tunnel. */
   private ramp(r: RoadNear): number {
     let top = -Infinity;
-    for (const o of this.structures) {
-      if (o.kind !== 'tunnel') continue;
+    for (const o of this.tunnels) {
       const along = Math.max(0, o.from - r.s, r.s - o.to);
       if (along > 40) continue;
       const fall = Math.max(0, r.d - r.half - SHELF - 6) * 0.42;

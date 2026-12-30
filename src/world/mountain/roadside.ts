@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import type { CityData, RoutePoint } from '../../types';
+import type { RoutePoint } from '../../types';
 import { LAYER_NEAR_CASTER, castsShadow, patchDaylight } from '../atmosphere';
 import { LAYER_MAIN_ONLY } from '../vegetation';
-import { Ground, SHELF } from './ground';
+import type { Ground } from './ground';
 
 export interface Roadside {
   group: THREE.Group;
@@ -192,7 +192,7 @@ export function buildRoadside(ground: Ground): Roadside {
       if (Math.abs(p.curvature) < 0.01) bending = false;
       continue;
     }
-    if (p.s < nextBoard || ground.toTunnel(p.s) < 6 || p.bridge) continue;
+    if (p.s < nextBoard || ground.toTunnel(p.s) < 6) continue;
     nextBoard = p.s + 9;
     const side = p.curvature > 0 ? -1 : 1; // on the outside of the bend
     const c = beside(p, side * (p.halfWidth + 1.75));
