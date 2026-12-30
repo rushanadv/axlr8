@@ -54,26 +54,28 @@
 .hud-btn-compact {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 32px;
-  padding: 5px 10px;
-  font-size: 11px;
-  letter-spacing: 0.1em;
+  padding: 4px 12px 4px 5px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  white-space: nowrap;
 }
 
-.hud-btn-compact .hud-key {
-  color: var(--ink);
-  font-weight: 700;
-  opacity: 0.9;
+.hud-btn-compact kbd {
+  min-width: 22px;
+  padding: 3px 5px;
+  font: 700 11px/1.2 var(--font-display);
+  text-align: center;
+  color: #14171a;
+  background: rgba(255, 255, 255, 0.86);
+  border-radius: 4px;
 }
 
-.hud-btn-compact.is-off {
-  border-color: rgba(255, 92, 76, 0.45);
-  color: rgba(255, 255, 255, 0.65);
-}
-
-.hud-btn-compact.is-off .hud-key {
-  color: var(--warn);
+.hud-btn-compact.is-off .hud-btn-label {
+  color: rgba(255, 255, 255, 0.62);
 }
 
 /* =====================================================================
@@ -724,26 +726,29 @@
 /* =====================================================================
    SMALL WINDOWS
    ===================================================================== */
-@media (max-width: 960px) {
-  .hud-climb {
-    display: none;
-  }
-
-  .hud-tr .hud-btn-label {
-    display: none;
+/* No room for one row beside the street name */
+@media (max-width: 1360px) {
+  /* Nor for the hints beside the height of the road */
+  .hud-hints {
+    bottom: 108px;
   }
 
   .hud-tr {
-    gap: 5px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
   }
 
   .hud-tr .hud-btn-compact {
-    padding: 6px 8px;
-    min-width: 34px;
+    flex-direction: row-reverse;
+    min-height: 28px;
+    padding: 2px 4px 2px 11px;
+    font-size: 12px;
   }
+}
 
-  /* Hide desktop HUD-toggle button on small screens so top bar never collides */
-  .hud-tr .hud-btn-compact:nth-child(2) {
+@media (max-width: 960px) {
+  .hud-climb {
     display: none;
   }
 }
@@ -764,29 +769,6 @@
 
   .hud-cp {
     font-size: 0.72rem;
-  }
-
-  .hud-tr {
-    gap: 4px;
-  }
-
-  .hud-tr .hud-btn-compact {
-    padding: 5px 8px;
-    min-width: 30px;
-    min-height: 32px;
-    font-size: 10px;
-  }
-
-  .hud-tr .hud-btn-compact kbd {
-    display: inline;
-  }
-
-  .hud-tr .hud-btn-compact .hud-btn-label {
-    display: none;
-  }
-
-  .hud-tr .hud-btn-compact:nth-child(2) {
-    display: none;
   }
 
   .hud-minimap {
@@ -825,8 +807,4 @@
     text-overflow: ellipsis;
   }
 
-  .hud-tr .hud-btn-compact {
-    min-height: 32px;
-    padding: 4px 8px;
-  }
 }

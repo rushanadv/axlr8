@@ -292,7 +292,7 @@ async function boot(): Promise<void> {
     postFx?.resize(w, h);
   }
 
-  function applyQuality(next: QualityTier): void {
+  function applyQuality(next: QualityTier, unasked = false): void {
     if (quality === next) return;
     quality = next;
     applyPixelRatio();
@@ -300,7 +300,7 @@ async function boot(): Promise<void> {
     lake?.setQuality(quality);
     postFx?.setQuality(quality);
     smoke.setAmount(quality === 'high' ? 1 : 0.5);
-    hud?.setQuality(quality);
+    hud?.setQuality(quality, unasked);
     showOptions();
     lowFpsTimer = 0;
     pacing.restart();
@@ -1100,7 +1100,8 @@ async function boot(): Promise<void> {
       if (pacing.note(dt * 1000, window.devicePixelRatio || 1)) applyPixelRatio();
       if (fpsAvg < 28) {
         lowFpsTimer += dt;
-        if (lowFpsTimer > 2.8) applyQuality('low');
+        // Long enough for a less sharp picture to have been tried first, and for another program's busy spell to pass
+        if (lowFpsTimer > 6) applyQuality('low', true);
       } else {
         lowFpsTimer = 0;
       }

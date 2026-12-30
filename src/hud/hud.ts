@@ -94,8 +94,9 @@ export class HudController {
   private readonly shareBtn: HTMLButtonElement;
   private shownDrift = '';
 
-  private readonly muteButtons: HTMLButtonElement[] = [];
-  private readonly qualityButtons: HTMLButtonElement[] = [];
+  private readonly muteBtn: HTMLButtonElement;
+  private readonly qualityBtn: HTMLButtonElement;
+  private noteTimeout: number | null = null;
 
   private mode: GameMode = 'lot';
   private pausedInLot = false;
@@ -175,14 +176,12 @@ export class HudController {
     // Top-right compact controls
     const tr = document.createElement('div');
     tr.className = 'hud-tr';
-    const muteBtn = this.makeCompactButton('M', 'SND', () => this.callbacks.onToggleMute(), 'Mute audio');
-    const hudBtn = this.makeCompactButton('H', 'HUD', () => this.toggleHudVisible(), 'Hide HUD');
-    const resetBtn = this.makeCompactButton('R', 'RST', () => this.callbacks.onResetCar(), 'Reset car');
-    const pauseBtn = this.makeCompactButton('ESC', 'PAUSE', () => this.callbacks.onPause(), 'Pause game');
-    const qualBtn = this.makeCompactButton('Q', 'HIGH', () => this.callbacks.onToggleQuality(), 'Toggle graphics quality');
-    this.muteButtons.push(muteBtn);
-    this.qualityButtons.push(qualBtn);
-    tr.append(muteBtn, hudBtn, resetBtn, pauseBtn, qualBtn);
+    this.muteBtn = this.makeCompactButton('M', 'Sound on', () => this.callbacks.onToggleMute());
+    const hudBtn = this.makeCompactButton('H', 'Hide display', () => this.toggleHudVisible());
+    const resetBtn = this.makeCompactButton('R', 'Reset car', () => this.callbacks.onResetCar());
+    const pauseBtn = this.makeCompactButton('Esc', 'Pause', () => this.callbacks.onPause());
+    this.qualityBtn = this.makeCompactButton('Q', 'Graphics: high', () => this.callbacks.onToggleQuality());
+    tr.append(this.muteBtn, hudBtn, resetBtn, pauseBtn, this.qualityBtn);
 
     // Bottom-right speed cluster
     const br = document.createElement('div');
@@ -311,14 +310,11 @@ export class HudController {
     keyText: string,
     labelText: string,
     onClick: () => void,
-    ariaLabel: string,
   ): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'hud-btn hud-btn-compact';
-    btn.setAttribute('aria-label', ariaLabel);
-    const keySpan = document.createElement('span');
-    keySpan.className = 'hud-key';
+    const keySpan = document.createElement('kbd');
     keySpan.textContent = keyText;
     const labelSpan = document.createElement('span');
     labelSpan.className = 'hud-btn-label';
@@ -692,23 +688,22 @@ export class HudController {
 
   setMuted(muted: boolean): void {
     this.menu.setMuted(muted);
-    for (const btn of this.muteButtons) {
-      btn.classList.toggle('is-off', muted);
-      const label = btn.querySelector('.hud-btn-label');
-      if (label) {
-        label.textContent = btn.closest('.hud-tr') ? (muted ? 'OFF' : 'SND') : (muted ? 'OFF' : 'ON');
-      }
-      btn.setAttribute('aria-pressed', String(muted));
-    }
+    this.muteBtn.classList.toggle('is-off', muted);
+    this.relabel(this.muteBtn, muted ? 'Sound off' : 'Sound on');
   }
 
-  setQuality(quality: QualityTier): void {
-    const text = quality.toUpperCase();
-    for (const btn of this.qualityButtons) {
-      const label = btn.querySelector('.hud-btn-label');
-      if (label) label.textContent = text;
-      btn.classList.toggle('is-off', quality === 'low');
-    }
+  /** `unasked` when the game turned it down by itself, which is said for a moment. */
+  setQuality(quality: QualityTier, unasked = false): void {
+    if (this.noteTimeout !== null) window.clearTimeout(this.noteTimeout);
+    this.noteTimeout = null;
+    const settled = () => this.relabel(this.qualityBtn, `Graphics: ${quality}`);
+    if (!unasked) return settled();
+    this.relabel(this.qualityBtn, 'Graphics lowered to stay smooth');
+    this.noteTimeout = window.setTimeout(settled, 7000);
+  }
+
+  private relabel(btn: HTMLButtonElement, text: string): void {
+    btn.querySelector('.hud-btn-label')!.textContent = text;
   }
 
   setHudVisible(visible: boolean): void {
@@ -728,6 +723,7 @@ export class HudController {
       window.clearTimeout(this.toastTimeout);
       this.toastTimeout = null;
     }
+    if (this.noteTimeout !== null) window.clearTimeout(this.noteTimeout);
     this.minimap.dispose();
     this.dial.dispose();
     this.cardEl.remove();
