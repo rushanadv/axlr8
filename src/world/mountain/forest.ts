@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { DAYLIGHT_GLSL, LAYER_BAKE_LEAF, LAYER_LEAF_CASTER, LAYER_NEAR_CASTER, sunUniforms } from '../atmosphere';
-import { CardBuilder, LAYER_MAIN_ONLY, barkMaterial, limb, mergeWood, shadeTree } from '../vegetation';
+import { DAYLIGHT_GLSL, LAYER_BAKE_LEAF, LAYER_LEAF_CASTER, LAYER_NEAR_CASTER, SUN_DIR, sunUniforms } from '../atmosphere';
+import { CardBuilder, LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, barkMaterial, limb, mergeWood, shadeTree } from '../vegetation';
+import { Crowd, type CrowdPart, type Stand, View, makeStand } from '../crowd';
 import { DISSOLVE_GLSL, FOLIAGE_GLSL, Undergrowth } from '../undergrowth';
 import { makeRand } from '../rand';
 import { TREE } from './scatter';
@@ -11,12 +12,14 @@ import { TREE } from './scatter';
  */
 const NEAR = 48;
 const FAR = 150;
-const CELL = 72;
+const CELL = 48;
+/** How many trees of one kind can be shown as models at once. */
+const CROWD = 1024;
 const CARD_CELL = 240;
 
 export interface Forest {
   group: THREE.Group;
-  /** The cards, which are all a reflection needs. */
+  /** The models, which the lake can do without: it mirrors the cards. */
   models: THREE.Object3D;
   /** Plants one square of the map in steps short enough to fit between two frames; the last one shows it. */
   plant: (id: number, trees: Float32Array, low: Float32Array) => Array<() => void>;
@@ -313,13 +316,6 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
   const bark = barkMaterial();
   own.push(nearCrown, farCrown, bark);
 
-  interface Cell {
-    centre: THREE.Vector3;
-    radius: number;
-    near: THREE.Object3D[];
-    far: THREE.Object3D[];
-    farLeaves: THREE.Object3D;
-  }
   const matrix = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
   const [place, turn] = [new THREE.Vector3(), new THREE.Vector3()];
@@ -348,16 +344,77 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
   // Thousands of meshes that never move: keep three.js from working out their places every frame
   models.updateMatrixWorld = () => undefined;
 
+  const wood = (geo: THREE.BufferGeometry, layer: number): CrowdPart => ({ geo, mat: bark, layer });
+  const leaves = (geo: THREE.BufferGeometry, mat: THREE.Material, layer: number): CrowdPart => ({ geo, mat, layer, tinted: true });
+  const crowds = shapes.map((s) => ({
+    near: new Crowd(CROWD, [wood(s.wood, LAYER_MAIN_ONLY), leaves(s.leaves, nearCrown, LAYER_MAIN_ONLY)]),
+    far: new Crowd(CROWD, [wood(s.farWood, LAYER_MAIN_ONLY), leaves(s.farLeaves, farCrown, LAYER_MAIN_ONLY)]),
+    // Around the car whether in view or not: what throws shadows beside it, and what its paint mirrors
+    shade: new Crowd(CROWD, [wood(s.farWood, LAYER_NEAR_CASTER), leaves(s.farLeaves, farCrown, LAYER_LEAF_CASTER)]),
+    mirrored: new Crowd(CROWD, [leaves(s.farLeaves, farCrown, LAYER_SECONDARY_VIEWS)]),
+  }));
+  for (const c of crowds) {
+    for (const crowd of Object.values(c)) {
+      models.add(...crowd.meshes);
+      own.push(crowd);
+    }
+  }
+  const reach = shapes.map((s) => Math.hypot(s.high / 2, s.wide) + 2);
+  const view = new View();
+  const middle = new THREE.Vector3();
+  const ahead = new THREE.Vector3();
+  const across = new THREE.Vector3().crossVectors(up, SUN_DIR).normalize();
+  const along = new THREE.Vector3().crossVectors(SUN_DIR, across);
+  const shown: Array<{ stand: Stand; k: number; d: number }> = [];
+
+  /** Decides for every tree around how it is shown. */
+  const gather = (camera: THREE.PerspectiveCamera, n: number, f: number) => {
+    view.aim(camera);
+    // The middle of the sharp shadow map
+    ahead.set(0, 0, -1).transformDirection(camera.matrixWorld).setY(0).normalize().multiplyScalar(33).add(camera.position);
+    for (const c of crowds) for (const crowd of Object.values(c)) crowd.empty();
+    shown.length = 0;
+    const eye = camera.position;
+    for (const plot of plots.values()) {
+      for (const s of plot.stands) {
+        if (s.centre.distanceTo(eye) - s.radius > f + 12) continue;
+        for (let k = 0; k < s.kind.length; k++) {
+          place.fromArray(s.at, k * 16 + 12);
+          const d = place.distanceTo(eye);
+          if (d > f + 12) continue;
+          const kind = s.kind[k];
+          const c = crowds[kind];
+          const tall = Math.hypot(s.at[k * 16 + 4], s.at[k * 16 + 5], s.at[k * 16 + 6]);
+          const round = reach[kind] * Math.max(1, tall);
+          middle.copy(place);
+          middle.y += (shapes[kind].high * tall) / 2;
+          if (d > n - 6) c.mirrored.add(s, k);
+          if (view.holds(middle, round)) shown.push({ stand: s, k, d });
+          place.subVectors(middle, ahead);
+          if (Math.max(Math.abs(place.dot(across)), Math.abs(place.dot(along))) < 58 + round) c.shade.add(s, k);
+        }
+      }
+    }
+    // Closest first, so that what stands behind them need not be painted
+    shown.sort((a, b) => a.d - b.d);
+    for (const { stand, k, d } of shown) {
+      const c = crowds[stand.kind[k]];
+      if (d < n + 6) c.near.add(stand, k);
+      if (d > n - 6) c.far.add(stand, k);
+    }
+    for (const c of crowds) for (const crowd of Object.values(c)) crowd.show();
+  };
+
   interface Plot {
     models: THREE.Group;
     cards: THREE.Group;
-    cells: Cell[];
+    stands: Stand[];
     own: Array<{ dispose: () => void }>;
   }
   const plots = new Map<number, Plot>();
 
   const plant = (id: number, trees: Float32Array, low: Float32Array): Array<() => void> => {
-    const plot: Plot = { models: new THREE.Group(), cards: new THREE.Group(), cells: [], own: [] };
+    const plot: Plot = { models: new THREE.Group(), cards: new THREE.Group(), stands: [], own: [] };
     plots.set(id, plot);
     const alive = () => plots.get(id) === plot;
     const group = (cell: number, perKind: boolean, closeOnly: boolean) => {
@@ -376,19 +433,6 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
       });
       return at;
     };
-    const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, at: THREE.InstancedBufferAttribute, tint: THREE.InstancedBufferAttribute | null, ...layers: number[]) => {
-      const m = new THREE.InstancedMesh(geo, mat, 0);
-      m.instanceMatrix = at;
-      m.count = at.count;
-      if (tint) m.instanceColor = tint;
-      m.computeBoundingSphere();
-      m.layers.set(layers[0]);
-      for (const l of layers) m.layers.enable(l);
-      plot.models.add(m);
-      plot.own.push(m);
-      return m;
-    };
-
     models.add(plot.models);
     cards.add(plot.cards);
     const steps: Array<() => void> = [];
@@ -422,24 +466,22 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
       });
     }
     // Light crowns that only the wide shadow map sees
-    for (const list of group(1e6, true, false)) steps.push(() => mesh(shapes[trees[list[0] + 3]].farLeaves, farCrown, matrices(list), null, LAYER_BAKE_LEAF));
-    const cells = group(CELL, true, true);
-    for (let n = 0; n < cells.length; n += 6) {
+    for (const list of group(1e6, true, false)) {
       steps.push(() => {
-        for (const list of cells.slice(n, n + 6)) {
-          const shape = shapes[trees[list[0] + 3]];
-          const at = matrices(list);
-          const tint = new THREE.InstancedBufferAttribute(Float32Array.from(list.flatMap((i) => [trees[i + 7], trees[i + 8], trees[i + 9]])), 3);
-          const farLeaves = mesh(shape.farLeaves, farCrown, at, tint, 0, LAYER_LEAF_CASTER);
-          const parts = {
-            near: [mesh(shape.wood, bark, at, null, LAYER_MAIN_ONLY, LAYER_NEAR_CASTER), mesh(shape.leaves, nearCrown, at, tint, LAYER_MAIN_ONLY)],
-            far: [mesh(shape.farWood, bark, at, null, LAYER_MAIN_ONLY), farLeaves],
-          };
-          for (const o of [...parts.near, ...parts.far]) o.visible = false;
-          plot.cells.push({ ...parts, centre: farLeaves.boundingSphere!.center, radius: farLeaves.boundingSphere!.radius, farLeaves });
-        }
+        const m = new THREE.InstancedMesh(shapes[trees[list[0] + 3]].farLeaves, farCrown, 0);
+        m.instanceMatrix = matrices(list);
+        m.count = list.length;
+        m.computeBoundingSphere();
+        m.layers.set(LAYER_BAKE_LEAF);
+        plot.models.add(m);
+        plot.own.push(m);
       });
     }
+    steps.push(() => {
+      for (const list of group(CELL, false, true)) {
+        plot.stands.push(makeStand(Uint8Array.from(list, (i) => trees[i + 3]), matrices(list).array as Float32Array, Float32Array.from(list.flatMap((i) => [trees[i + 7], trees[i + 8], trees[i + 9]]))));
+      }
+    });
     steps.push(() => undergrowth.plant(id, low));
     return steps.map((s) => () => void (alive() && s()));
   };
@@ -454,7 +496,6 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
     for (const o of plot.own) o.dispose();
   };
 
-  const show = (o: THREE.Object3D, layer: number, on: boolean) => (on ? o.layers.enable(layer) : o.layers.disable(layer));
   return {
     group,
     models,
@@ -467,19 +508,8 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
       nearTo.value.set(n - 6, n + 6);
       farTo.value.set(f - 12, f + 12);
       cardFrom.value.copy(farTo.value);
-      for (const plot of plots.values()) {
-        for (const c of plot.cells) {
-          const d = c.centre.distanceTo(camera.position);
-          const [away, past] = [d - c.radius, d + c.radius];
-          const seen = away < f + 12;
-          for (const o of c.near) o.visible = seen && away < n + 6;
-          c.far[0].visible = seen && past > n - 6;
-          c.farLeaves.visible = seen;
-          // The light crowns also cast the shadows beside the car, so they are only hidden from the camera
-          show(c.farLeaves, 0, past > n - 6);
-        }
-      }
-      undergrowth.update(time, camera.position, fine);
+      gather(camera, n, f);
+      undergrowth.update(time, camera, fine);
     },
     dispose: () => {
       for (const id of [...plots.keys()]) clear(id);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pieces } from '../world/pieces';
 import { COVER_GLSL, DAYLIGHT_GLSL, sunUniforms } from '../world/atmosphere';
 import type { CityData, CityRoad, RoutePoint } from '../types';
 import type { PlanarReflection } from './planarReflection';
@@ -508,36 +509,30 @@ export function buildRoadSystem(
   });
 
   const geos: THREE.BufferGeometry[] = [];
-  const mats: THREE.Material[] = [material];
-  const hiddenRefs: THREE.Object3D[] = [];
+  const lay = (geo: THREE.BufferGeometry, order: number) => {
+    for (const piece of pieces(geo, 800)) {
+      geos.push(piece);
+      const mesh = new THREE.Mesh(piece, material);
+      mesh.matrixAutoUpdate = false;
+      mesh.renderOrder = order;
+      group.add(mesh);
+    }
+  };
 
   if (data.route.length >= 3) {
     const routeGeo = buildRouteGeometry(data.route, data.routeLength, 0.035);
     geos.push(routeGeo);
-    const routeMesh = new THREE.Mesh(routeGeo, material);
-    routeMesh.name = 'MainRouteAsphalt';
-    routeMesh.matrixAutoUpdate = false;
-    routeMesh.updateMatrix();
-    routeMesh.renderOrder = 2;
-    group.add(routeMesh);
-    hiddenRefs.push(routeMesh);
-
+    lay(routeGeo, 2);
   }
 
   const secondaryGeo = buildSecondaryRoadsGeometry(data.roads, 0.01, ground);
   if (secondaryGeo) {
     geos.push(secondaryGeo);
-    const secMesh = new THREE.Mesh(secondaryGeo, material);
-    secMesh.name = 'SecondaryRoads';
-    secMesh.matrixAutoUpdate = false;
-    secMesh.updateMatrix();
-    secMesh.renderOrder = 1;
-    group.add(secMesh);
-    hiddenRefs.push(secMesh);
+    lay(secondaryGeo, 1);
   }
 
   // Hide flat road surfaces during the planar reflection pass so nothing below y = 0 blocks mirror camera.
-  reflection.addHidden(...hiddenRefs);
+  reflection.addHidden(group);
 
   const update = (carPos?: THREE.Vector3, carYaw?: number) => {
     if (carPos) (sharedUniforms.uCarPos.value as THREE.Vector3).copy(carPos);
@@ -545,10 +540,10 @@ export function buildRoadSystem(
   };
 
   const dispose = () => {
-    reflection.removeHidden(...hiddenRefs);
+    reflection.removeHidden(group);
     asphalt.dispose();
     for (const g of geos) g.dispose();
-    for (const m of mats) m.dispose();
+    material.dispose();
   };
 
   return { group, update, dispose };

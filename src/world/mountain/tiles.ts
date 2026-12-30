@@ -148,8 +148,7 @@ export class Tiles {
       tile.own.push(geo);
     };
     const todo: Array<() => void> = p.land.map((piece) => () => add(landGeometry(piece), this.land, LAYER_CITY_CASTER));
-    if (p.houses) {
-      const h = p.houses;
+    for (const h of p.houses) {
       todo.push(() => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(h.pos, 3));
@@ -226,17 +225,18 @@ export class Tiles {
       this.own.push(mesh);
       return mesh;
     };
-    const far: number[] = [];
+    const far = new Map<string, number[]>();
     const byTile = new Map<string, number[]>();
     for (let i = 0; i < v.length; i += 6) {
       if (v[i + 4] > 0) {
-        far.push(i);
+        const key = `${Math.floor(v[i] / 5 / 1500)},${Math.floor(v[i + 1] / 5 / 1500)}`;
+        (far.get(key) ?? far.set(key, []).get(key)!).push(i);
         continue;
       }
       const key = `${Math.floor((v[i] / 5 - this.mapped.west) / TILE)},${Math.floor((v[i + 1] / 5 - this.mapped.north) / TILE)}`;
       (byTile.get(key) ?? byTile.set(key, []).get(key)!).push(i);
     }
-    if (far.length) this.group.add(make(far));
+    for (const town of far.values()) this.group.add(make(town));
     return (x0, z0) => {
       const list = byTile.get(`${Math.round((x0 - this.mapped.west) / TILE)},${Math.round((z0 - this.mapped.north) / TILE)}`);
       return list ? make(list) : null;

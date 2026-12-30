@@ -201,6 +201,8 @@ async function boot(): Promise<void> {
   scene.add(road.group, lake.group);
 
   let probeTick = false;
+  /** Whether the mirror holds a picture for the lake from the last frame or two. */
+  let lakeMirrored = false;
   const sunShadows = new SunShadows(renderer, leafAtlas);
 
   const smoke = new TyreSmoke();
@@ -1194,10 +1196,15 @@ async function boot(): Promise<void> {
     const focusCar = interpState && camera.position.distanceTo(carPosVec) < 60;
     sunShadows.updateWide(scene, focusCar ? carPosVec : camera.position, place.changes(), dt);
     sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.y : place.ground(camera.position.x, camera.position.z), focusCar ? carPosVec.z : camera.position.z, camera);
-    // One cube face every other frame: car paint is curved enough to hide the lag
+    // The car's paint and the lake take turns: the one is curved enough and the other far enough to hide the lag
     probeTick = !probeTick;
     if (quality === 'high' && focusCar && probeTick && !onFoot) carModel.renderReflections(scene);
-    if (!place.carPark.reflect(reflection, scene, camera) && place.showsWater(camera)) reflection.render(scene, camera);
+    if (place.carPark.reflect(reflection, scene, camera)) lakeMirrored = false;
+    else if (!place.showsWater(camera)) lakeMirrored = false;
+    else if (!probeTick || !lakeMirrored) {
+      reflection.render(scene, camera);
+      lakeMirrored = true;
+    }
     postFx.render(dt);
     totalCalls = renderer.info.render.calls;
     totalTris = renderer.info.render.triangles;

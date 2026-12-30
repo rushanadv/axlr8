@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CityData } from '../../types';
 import { LAYER_CITY_CASTER, castsShadow, patchDaylight, sunUniforms } from '../atmosphere';
 import { HeightField } from '../../game/heightField';
+import { pieces } from '../pieces';
 import { Ground, SHELF } from './ground';
 import type { Piece } from './landShape';
 
@@ -187,7 +188,8 @@ export function buildLand(data: CityData, ground: Ground, mat: THREE.Material, m
   outer.setAttribute('aRoad', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(90), 1));
   outer.setIndex(idx);
   outer.computeVertexNormals();
-  castsShadow(add(outer, mat), LAYER_CITY_CASTER);
+  own.push(outer);
+  for (const piece of pieces(outer, 3000)) castsShadow(add(piece, mat), LAYER_CITY_CASTER);
 
   const cone = new HeightField(fuji);
   const fp: number[] = [];
@@ -228,7 +230,10 @@ export function buildLand(data: CityData, ground: Ground, mat: THREE.Material, m
     volcano.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, volcano.matrixWorld);
   };
 
-  add(shoulder(ground), shoulderMaterial(own)).name = 'shoulder';
+  const edge = shoulder(ground);
+  const concrete = shoulderMaterial(own);
+  own.push(edge);
+  for (const piece of pieces(edge, 700)) add(piece, concrete);
 
   return { group, update: place, dispose: () => own.forEach((d) => d.dispose()) };
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CityData, RoutePoint, Wall } from '../../types';
 import { COVER_GLSL, DAYLIGHT_GLSL, LAYER_CITY_CASTER, LAYER_NEAR_CASTER, castsShadow, patchDaylight, sunUniforms } from '../atmosphere';
+import { pieces } from '../pieces';
 import { Ground, SHELF } from './ground';
 import { Solids } from './solids';
 
@@ -253,23 +254,27 @@ export function buildStructures(data: CityData, ground: Ground): Structures {
     }
   }
 
+  const build = (geo: THREE.BufferGeometry, material: THREE.Material, into: THREE.Group) => {
+    own.push(geo, material);
+    for (const piece of pieces(geo, 700)) {
+      const mesh = new THREE.Mesh(piece, material);
+      mesh.matrixAutoUpdate = false;
+      castsShadow(mesh, LAYER_CITY_CASTER, LAYER_NEAR_CASTER);
+      into.add(mesh);
+      own.push(piece);
+    }
+  };
   if (!inside.empty) {
     const g = inside.build();
     g.setAttribute('aAside', new THREE.Float32BufferAttribute(aside, 1));
     const mat = new THREE.ShaderMaterial({ uniforms: { ...sunUniforms }, vertexShader: INSIDE_VERT, fragmentShader: INSIDE_FRAG, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(g, mat);
-    group.add(mesh);
-    own.push(g, mat);
+    build(g, mat, group);
   }
   const g = outside.build();
   const mat = outsideMaterial();
   mat.side = THREE.DoubleSide;
-  const shell = new THREE.Mesh(g, mat);
+  const shell = new THREE.Group();
   group.add(shell);
-  own.push(g, mat);
-  for (const m of group.children) {
-    m.matrixAutoUpdate = false;
-    castsShadow(m, LAYER_CITY_CASTER, LAYER_NEAR_CASTER);
-  }
+  build(g, mat, shell);
   return { group, walls, shell, dispose: () => own.forEach((d) => d.dispose()) };
 }
