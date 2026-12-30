@@ -44,7 +44,7 @@ export function landPieces(ground: Ground, x0: number, z0: number, size: number)
             }
           }
           if (wet) continue; // open water: the bed is never seen
-          const p = patch(bx, bz, BLOCK, fine ? FINE : COARSE, height, 4, near, (x, z) => ground.inBore(x, z));
+          const p = patch(bx, bz, BLOCK, fine ? FINE : COARSE, height, 4, near, (x, z, low, high) => ground.inBore(x, z, low, high));
           const base = joined.pos.length / 3;
           for (let i = 0; i < p.pos.length; i++) joined.pos.push(p.pos[i]), joined.nor.push(p.nor[i]);
           for (let i = 0; i < p.road.length; i++) joined.road.push(p.road[i]);
@@ -58,7 +58,7 @@ export function landPieces(ground: Ground, x0: number, z0: number, size: number)
 }
 
 /** One square of ground with its edges folded down, so that squares of different detail never show a gap. */
-export function patch(x0: number, z0: number, size: number, cell: number, height: (x: number, z: number) => number, skirt: number, near: (x: number, z: number) => number, bore?: (x: number, z: number) => boolean): Piece {
+export function patch(x0: number, z0: number, size: number, cell: number, height: (x: number, z: number) => number, skirt: number, near: (x: number, z: number) => number, bore?: (x: number, z: number, low: number, high: number) => boolean): Piece {
   const n = Math.round(size / cell);
   const w = n + 3;
   const h = new Float32Array(w * w);
@@ -84,7 +84,7 @@ export function patch(x0: number, z0: number, size: number, cell: number, height
       if (i < row - 1 && j < row - 1) {
         const a = j * row + i;
         const corners = [h[cj * w + ci], h[(cj + 1) * w + ci], h[cj * w + ci + 1], h[(cj + 1) * w + ci + 1]];
-        if (Math.max(...corners) - Math.min(...corners) > 5 && bore?.(x + cell / 2, z + cell / 2)) continue;
+        if (bore?.(x + cell / 2, z + cell / 2, Math.min(...corners), Math.max(...corners))) continue;
         idx.push(a, a + row, a + row + 1, a, a + row + 1, a + 1);
       }
     }

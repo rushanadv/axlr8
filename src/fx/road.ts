@@ -259,7 +259,7 @@ const ROAD_FRAG = /* glsl */ `
         vec2 q = wp / (0.19 + 0.05 * float(k)) + float(k) * 17.3;
         vec2 id = floor(q);
         float p1 = hash12(id + 0.5);
-        if (p1 > drifts) continue;
+        if (p1 >= drifts) continue;
         float p2 = hash12(id + 9.1);
         float turn = p2 * 6.283;
         vec2 o = fract(q) - 0.5 - (vec2(hash12(id + 3.3), hash12(id + 5.7)) - 0.5) * 0.4;
@@ -296,7 +296,7 @@ const ROAD_FRAG = /* glsl */ `
     }
     float open = isRoute > 0.5 ? coverLight(s) : 1.0;
     vec3 col = daylight(albedo, n, v, rough, 0.04, vis, ao * open);
-    if (open < 0.9) col += albedo * ao * 1.7 * tunnelLamps(s, ax - 6.7, 6.0);
+    if (open < 0.999) col += albedo * ao * 1.7 * tunnelLamps(s, ax - 6.7, 6.0);
 
     // Dry tarmac still picks up the sky at a low angle, more so where it is polished
     float graze = pow(1.0 - max(v.y, 0.0), 6.0);

@@ -6,10 +6,12 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Car level while a song plays: about 6 dB down, clearly behind the music but still there to drive by. */
 const UNDER_MUSIC = 0.5;
+/** Seconds from the turn of the key until the engine catches, in every recording in public/sounds. */
+export const CATCH = 0.72;
 
 /**
  * Game audio. The car itself (engine, exhaust, tyres, road, wind) is synthesised in an AudioWorklet from
- * live physics; this class feeds it and plays the few one-shot cues on top. Music comes from src/music.
+ * live physics; this class feeds it and plays the engine start and the few one-shot cues on top. Music comes from src/music.
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -19,6 +21,9 @@ export class SoundEngine {
   private carLevel: GainNode | null = null;
   private cues: GainNode | null = null;
   private car: AudioWorkletNode | null = null;
+  /** The live engine, held back while a recording of its start plays. */
+  private live: GainNode | null = null;
+  private readonly starts = new Map<CarSpec['start'], AudioBuffer>();
   private noise: AudioBuffer | null = null;
   private spec: CarSpec;
   private muted = false;
@@ -73,6 +78,7 @@ export class SoundEngine {
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     this.applyMute();
+    void this.loadStart();
 
     try {
       await ctx.audioWorklet.addModule('./engine-worklet.js');
@@ -93,8 +99,9 @@ export class SoundEngine {
       const again = ctx.createGain();
       again.gain.value = 0.42;
       slapTone.connect(again).connect(slap);
-      this.car.connect(this.carLevel);
-      this.car.connect(slap).connect(slapTone).connect(slapGain).connect(this.carLevel);
+      this.live = ctx.createGain();
+      this.car.connect(this.live).connect(this.carLevel);
+      this.live.connect(slap).connect(slapTone).connect(slapGain).connect(this.carLevel);
     } catch (err) {
       console.warn('[axlr8] car sound unavailable:', err);
     }
@@ -103,6 +110,7 @@ export class SoundEngine {
   setCar(spec: CarSpec): void {
     this.spec = spec;
     this.car?.port.postMessage({ engine: spec.sound });
+    void this.loadStart();
   }
 
   private applyMute(): void {
@@ -247,43 +255,33 @@ export class SoundEngine {
     }, 430);
   }
 
-  /** The starter motor turning the engine over, for `length` seconds. */
-  playStarter(length: number): void {
-    if (!this.ctx || !this.cues) return;
+  /** The starter turns, the engine catches after CATCH seconds, flares, and hands over to the live engine. */
+  playStart(): void {
+    if (!this.ctx || !this.carLevel || !this.live) return;
     const t = this.ctx.currentTime;
-    const out = this.ctx.createGain();
-    out.gain.setValueAtTime(0, t);
-    out.gain.linearRampToValueAtTime(0.2, t + 0.03);
-    out.gain.setValueAtTime(0.2, t + length - 0.06);
-    out.gain.linearRampToValueAtTime(0, t + length);
-    const tone = this.ctx.createBiquadFilter();
-    tone.type = 'bandpass';
-    tone.frequency.value = 1150;
-    tone.Q.value = 0.7;
-    // Every cylinder that comes up slows it for a moment
-    const beat = this.ctx.createOscillator();
-    beat.type = 'sine';
-    beat.frequency.setValueAtTime(9, t);
-    beat.frequency.linearRampToValueAtTime(13, t + length);
-    const pull = this.ctx.createGain();
-    pull.gain.value = 26;
-    beat.connect(pull);
-    for (const [hz, type, level] of [[205, 'sawtooth', 0.7], [412, 'square', 0.22], [1240, 'sawtooth', 0.12]] as const) {
-      const osc = this.ctx.createOscillator();
-      osc.type = type;
-      osc.frequency.value = hz;
-      pull.connect(osc.detune);
-      pull.connect(osc.frequency);
-      const g = this.ctx.createGain();
-      g.gain.value = level;
-      osc.connect(g).connect(tone);
-      osc.start(t);
-      osc.stop(t + length);
+    const clip = this.starts.get(this.spec.start);
+    const level = this.live.gain;
+    level.cancelScheduledValues(t);
+    level.setValueAtTime(0, t);
+    level.setValueAtTime(0, t + CATCH);
+    level.linearRampToValueAtTime(clip ? 0.35 : 1, t + CATCH + 0.12);
+    level.linearRampToValueAtTime(1, t + CATCH + 1.5);
+    if (!clip) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = clip;
+    src.connect(this.carLevel);
+    src.start(t);
+  }
+
+  private async loadStart(): Promise<void> {
+    const name = this.spec.start;
+    if (!this.ctx || this.starts.has(name)) return;
+    try {
+      const file = await fetch(`./sounds/start-${name}.mp3`);
+      if (file.ok) this.starts.set(name, await this.ctx.decodeAudioData(await file.arrayBuffer()));
+    } catch {
+      // The live engine fades in by itself instead
     }
-    tone.connect(out).connect(this.cues);
-    beat.start(t);
-    beat.stop(t + length);
-    this.burst(3000, 3, 0.03, 0.2, 'bandpass');
   }
 
   playReset(): void {

@@ -27,6 +27,7 @@ import { buildRoadSystem } from './fx/road';
 import { buildBayWater } from './fx/water';
 import { closeSideRoads } from './game/closedRoads';
 import { warmUp } from './fx/warmUp';
+import { Pacing } from './fx/pacing';
 import { createPostFx } from './fx/postFx';
 import { TyreSmoke } from './fx/smoke';
 import { buildCheckpoints } from './game/checkpoints';
@@ -276,17 +277,12 @@ async function boot(): Promise<void> {
   let lastTimeMs: number | undefined;
   let fpsSamples: number[] = [];
 
-  // Retina at 2x costs 1.8x the pixels of 1.5x for little visible gain; step down further before losing effects.
-  const RENDER_SCALES = [1.5, 1.25, 1];
-  let renderScaleIdx = 0;
-  let fpsBeforeDrop = 0;
-  let dropCheckAt = Infinity;
-  let fpsCapped = false; // display/browser caps the frame rate, so fewer pixels cannot help
+  const pacing = new Pacing();
 
   function applyPixelRatio(): void {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const dpr = quality === 'high' ? Math.min(window.devicePixelRatio || 1, RENDER_SCALES[renderScaleIdx]) : 1;
+    const dpr = quality === 'high' ? pacing.sharpness(window.devicePixelRatio || 1) : 1;
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
@@ -306,6 +302,7 @@ async function boot(): Promise<void> {
     hud?.setQuality(quality);
     showOptions();
     lowFpsTimer = 0;
+    pacing.restart();
   }
 
   /** What the pause screen shows is what is in force, whoever changed it. */
@@ -323,7 +320,7 @@ async function boot(): Promise<void> {
   function changeOptions(change: Partial<typeof options>): void {
     const next = { ...change };
     const mode = flow?.getMode();
-    if (next.transmission !== undefined && (mode === 'countdown' || mode === 'racing' || mode === 'paused')) {
+    if (next.transmission !== undefined && !inLot && (mode === 'countdown' || mode === 'racing' || mode === 'paused')) {
       delete next.transmission;
     }
     Object.assign(options, next);
@@ -448,7 +445,7 @@ async function boot(): Promise<void> {
       if (document.pointerLockElement) document.exitPointerLock();
       sound.playDoor();
     },
-    onStarter: (seconds) => sound.playStarter(seconds),
+    onStarter: () => sound.playStart(),
     onEngine: () => {
       chaseCamera.beginBlendToChase(reducedMotion ? 0.2 : 1.5);
       hud?.setDriving(true);
@@ -576,7 +573,6 @@ async function boot(): Promise<void> {
       garage.panel.setUnits(options.units);
       garage.enter(car.id, carModel);
       postFx.setScene(garage.scene, false);
-      postFx.setSpeedFactor(0);
     } catch (err) {
       console.warn('[axlr8] the garage did not open:', err);
     } finally {
@@ -1109,30 +1105,10 @@ async function boot(): Promise<void> {
     fpsAvg = sum / fpsSamples.length;
 
     if (elapsed > 3.5 && quality === 'high' && (!flow || flow.getMode() === 'racing' || flow.getMode() === 'lot')) {
-      const canScaleDown =
-        renderScaleIdx < RENDER_SCALES.length - 1 && (window.devicePixelRatio || 1) > RENDER_SCALES[renderScaleIdx + 1];
-      if (elapsed > dropCheckAt) {
-        dropCheckAt = Infinity;
-        if (fpsAvg < fpsBeforeDrop * 1.08) {
-          fpsCapped = true;
-          renderScaleIdx--;
-          applyPixelRatio();
-        }
-      }
-      if (fpsAvg < 50 && canScaleDown && !fpsCapped && dropCheckAt === Infinity) {
+      if (pacing.note(dt * 1000, window.devicePixelRatio || 1)) applyPixelRatio();
+      if (fpsAvg < 28) {
         lowFpsTimer += dt;
-        if (lowFpsTimer > 1.5) {
-          fpsBeforeDrop = fpsAvg;
-          dropCheckAt = elapsed + 2;
-          renderScaleIdx++;
-          applyPixelRatio();
-          lowFpsTimer = 0;
-        }
-      } else if (fpsAvg < 28) {
-        lowFpsTimer += dt;
-        if (lowFpsTimer > 2.8) {
-          applyQuality('low');
-        }
+        if (lowFpsTimer > 2.8) applyQuality('low');
       } else {
         lowFpsTimer = 0;
       }
@@ -1208,7 +1184,6 @@ async function boot(): Promise<void> {
     road.update(interpState ? carPosVec : undefined, interpState?.yaw);
     rails.update(carPosVec, camera.position);
     bayWater.update(elapsed);
-    postFx?.setSpeedFactor(interpState ? Math.min(1, interpState.speedKmh / 230) : 0);
 
     if (sound && interpState && flow) {
       if (mode === 'lot') sound.update({ ...interpState, rpm: arrival.revs(interpState.rpm) }, input.throttle, arrival.engineOn ? 'racing' : 'results', dt);
@@ -1250,7 +1225,9 @@ async function boot(): Promise<void> {
   sunShadows.updateNear(scene, carPosVec.x, carPosVec.y, carPosVec.z, camera);
   if (quality === 'high') for (const model of carModels.values()) for (let face = 0; face < 6; face++) model.renderReflections(scene);
   lastTimeMs = undefined;
-  renderer.setAnimationLoop(drawFrame);
+  renderer.setAnimationLoop((timeMs) => {
+    if (!pacing.skips()) drawFrame(timeMs);
+  });
   document.getElementById('loading')?.remove();
   const song = rememberedSong();
   if (song) music.cue(song);

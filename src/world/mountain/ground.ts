@@ -57,7 +57,7 @@ export class Ground {
   readonly deep: Uint8Array;
   private readonly lake: Uint8Array;
   private readonly data: CityData;
-  private ends: RoutePoint[] | null = null;
+  private inside: RoutePoint[] | null = null;
   private view: { cols: number; top: Float32Array } | null = null;
   private readonly near: RoadNear = { d: 0, side: 1, y: 0, s: 0, half: 8, deck: 0 };
 
@@ -131,14 +131,14 @@ export class Ground {
     return deep;
   }
 
-  /** Where a sheet of ground would hang across the inside of a tunnel, between its open cut and the hill. */
-  inBore(x: number, z: number): boolean {
-    for (const p of this.bores) if (Math.abs((x - p.x) * p.tx + (z - p.z) * p.tz) < 6 && Math.abs((z - p.z) * p.tx - (x - p.x) * p.tz) < p.halfWidth + 4) return true;
-    return false;
+  /** Whether ground between these two heights would show inside a tunnel, as a wall or a heap on the road. */
+  inBore(x: number, z: number, low: number, high: number): boolean {
+    return this.bores.some((p) => high > p.y! + 0.1 && low < p.y! + TUNNEL_TOP && Math.abs((x - p.x) * p.tx + (z - p.z) * p.tz) < 5 && Math.abs((z - p.z) * p.tx - (x - p.x) * p.tz) < p.halfWidth + 4);
   }
 
+  /** Points of the lap inside tunnels, clear of their mouths. */
   private get bores(): RoutePoint[] {
-    return (this.ends ??= this.circuit.filter((_, i) => this.deep[i] !== this.deep[(i + 1) % this.circuit.length]));
+    return (this.inside ??= this.circuit.filter((p) => this.structures.some((o) => o.kind === 'tunnel' && p.s > o.from + 5 && p.s < o.to - 5)));
   }
 
   private key(i: number, j: number): number {

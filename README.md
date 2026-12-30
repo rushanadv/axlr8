@@ -6,7 +6,7 @@ Drive the real roads round Lake Kawaguchi and over the pass behind it, at the fo
 
 ![Six cars in the car park, in front of the name in lit letters](public/landing/garage.jpg)
 
-The roads, street names, houses and shoreline come from OpenStreetMap, and the hills and Mt Fuji from Japan's national height survey. The scenery, engine sound and two of the six cars are generated in code: there are no downloaded textures or audio files. It is built with TypeScript and Three.js.
+The roads, street names, houses and shoreline come from OpenStreetMap, and the hills and Mt Fuji from Japan's national height survey. The scenery, the running engines and two of the six cars are generated in code, without downloaded textures. The three short recordings of an engine starting were made with ElevenLabs. It is built with TypeScript and Three.js.
 
 ## The lap
 

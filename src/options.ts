@@ -14,13 +14,14 @@ const DEFAULTS: Options = { volume: 0.8, units: 'kmh', motion: null, quality: 'h
 
 export function loadOptions(): Options {
   try {
-    const o = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Options>;
+    // The gearbox goes under a new name: what was stored as `transmission` was often a manual box nobody could switch back
+    const o = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Options & { gearbox: string }>;
     return {
       volume: typeof o.volume === 'number' && o.volume >= 0 && o.volume <= 1 ? o.volume : DEFAULTS.volume,
       units: o.units === 'mph' ? 'mph' : 'kmh',
       motion: typeof o.motion === 'boolean' ? o.motion : null,
       quality: o.quality === 'low' ? 'low' : 'high',
-      transmission: o.transmission === 'manual' ? 'manual' : 'auto',
+      transmission: o.gearbox === 'manual' ? 'manual' : 'auto',
     };
   } catch {
     return { ...DEFAULTS };
@@ -29,7 +30,7 @@ export function loadOptions(): Options {
 
 export function saveOptions(o: Options): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(o));
+    localStorage.setItem(KEY, JSON.stringify({ ...o, transmission: undefined, gearbox: o.transmission }));
   } catch {
     // Not remembered next time; the choice still applies now
   }

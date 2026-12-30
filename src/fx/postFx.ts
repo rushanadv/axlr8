@@ -3,7 +3,6 @@ import {
   BlendFunction,
   BloomEffect,
   BrightnessContrastEffect,
-  ChromaticAberrationEffect,
   Effect,
   EffectAttribute,
   EffectComposer,
@@ -25,17 +24,9 @@ import type { Lot } from '../game/lot';
 
 export interface PostFxSystem {
   composer: EffectComposer;
-  bloom: BloomEffect;
-  chromaticAberration: ChromaticAberrationEffect;
-  vignette: VignetteEffect;
-  toneMapping: ToneMappingEffect;
   render: (dt?: number) => void;
   resize: (width: number, height: number) => void;
   setQuality: (tier: QualityTier) => void;
-  /**
-   * @param speedT Normalized speed where ~0.565 = 130 km/h and 1.0 = 230 km/h.
-   */
-  setSpeedFactor: (speedT: number) => void;
   setReducedMotion: (reduced: boolean) => void;
   /** How open the sky is around the camera: 0 in a tunnel, 1 outside. */
   setDaylight: (open: number) => void;
@@ -134,14 +125,6 @@ export function createPostFx(
   const grain = new NoiseEffect({ blendFunction: BlendFunction.SOFT_LIGHT });
   grain.blendMode.opacity.value = 0.04;
 
-  // Chromatic aberration is a CONVOLUTION effect in postprocessing, so it lives in its own EffectPass
-  // and is disabled completely whenever offset is (0, 0) for zero GPU cost.
-  const chromaticAberration = new ChromaticAberrationEffect({
-    offset: new THREE.Vector2(0, 0),
-    radialModulation: true,
-    modulationOffset: 0.28,
-  });
-
   const toneMapping = new ToneMappingEffect({
     mode: ToneMappingMode.ACES_FILMIC,
   });
@@ -166,8 +149,6 @@ export function createPostFx(
   motionPass.enabled = quality === 'high' && !reducedMotion;
   const smaaPass = new EffectPass(camera, smaa);
   smaaPass.enabled = quality === 'high';
-  const chromaticPass = new EffectPass(camera, chromaticAberration);
-  chromaticPass.enabled = false;
   // Everything that works on one pixel at a time shares a single full-screen pass
   const grade = [
     bloom,
@@ -184,7 +165,6 @@ export function createPostFx(
 
   composer.addPass(renderPass);
   composer.addPass(motionPass);
-  composer.addPass(chromaticPass);
   composer.addPass(gradePass);
   composer.addPass(gradePassLow);
   composer.addPass(smaaPass);
@@ -200,8 +180,6 @@ export function createPostFx(
   };
   syncOutputPass();
 
-  let currentOffsetX = 0;
-
   const setQuality = (tier: QualityTier) => {
     currentQuality = tier;
     bloom.intensity = tier === 'high' ? 0.34 : 0.26;
@@ -210,46 +188,11 @@ export function createPostFx(
     motionPass.enabled = tier === 'high' && !isReducedMotion && isDriving;
     syncOutputPass();
     composer.multisampling = 0;
-    if (tier === 'low') {
-      currentOffsetX = 0;
-      chromaticAberration.offset.set(0, 0);
-      chromaticPass.enabled = false;
-    }
   };
 
   const setReducedMotion = (reduced: boolean) => {
     isReducedMotion = reduced;
     motionPass.enabled = currentQuality === 'high' && !reduced && isDriving;
-    if (reduced) {
-      currentOffsetX = 0;
-      chromaticAberration.offset.set(0, 0);
-      chromaticPass.enabled = false;
-    }
-  };
-
-  const setSpeedFactor = (speedT: number) => {
-    if (isReducedMotion || currentQuality === 'low') {
-      if (chromaticPass.enabled) {
-        currentOffsetX = 0;
-        chromaticAberration.offset.set(0, 0);
-        chromaticPass.enabled = false;
-      }
-      return;
-    }
-
-    // Ramp radial chromatic split ONLY above ~130 km/h (speedT ~ 0.565).
-    const t = Math.min(Math.max((speedT - 0.56) / 0.44, 0), 1.25);
-    const target = t * t * 0.0006;
-    currentOffsetX += (target - currentOffsetX) * 0.16;
-
-    if (currentOffsetX < 0.00005) {
-      currentOffsetX = 0;
-      chromaticAberration.offset.set(0, 0);
-      chromaticPass.enabled = false;
-    } else {
-      chromaticAberration.offset.set(currentOffsetX, currentOffsetX * 0.62);
-      chromaticPass.enabled = true;
-    }
   };
 
   const resize = (width: number, height: number) => {
@@ -274,14 +217,9 @@ export function createPostFx(
 
   return {
     composer,
-    bloom,
-    chromaticAberration,
-    vignette,
-    toneMapping,
     render,
     resize,
     setQuality,
-    setSpeedFactor,
     setReducedMotion,
     setDaylight: (open) => {
       daylight = open;

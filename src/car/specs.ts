@@ -50,6 +50,8 @@ export interface CarSpec {
   redline: number;
   idle: number;
   sound: EngineSound;
+  /** Which recording plays when it is started. */
+  start: 'v8' | 'v10' | 'flat6';
 }
 
 export const CAR_SPECS: readonly CarSpec[] = [
@@ -77,6 +79,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     barRear: 15,
     gears: [21, 32, 43.5, 55, 66.5, 79],
     redline: 7400,
+    start: 'v8',
     idle: 950,
     sound: {
       // Cross-plane V8: uneven spacing per bank gives the burble
@@ -112,6 +115,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     barRear: 14,
     gears: [20, 30.5, 41.5, 53, 65.5, 80],
     redline: 8400,
+    start: 'flat6',
     idle: 1050,
     sound: {
       firing: [[0, 0], [0.1667, 1], [0.3333, 0], [0.5, 1], [0.6667, 0], [0.8333, 1]],
@@ -146,6 +150,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     barRear: 17,
     gears: [22, 32, 42.5, 53, 64, 76],
     redline: 9200,
+    start: 'v8',
     idle: 1500,
     sound: {
       // Flat-plane V8: the banks take turns, so it screams rather than burbles
@@ -181,6 +186,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     barRear: 15,
     gears: [21, 31.5, 42.5, 54.5, 67.5, 82],
     redline: 8700,
+    start: 'v10',
     idle: 1000,
     sound: {
       firing: [[0, 0], [0.1, 1], [0.2, 0], [0.3, 1], [0.4, 0], [0.5, 1], [0.6, 0], [0.7, 1], [0.8, 0], [0.9, 1]],
@@ -215,6 +221,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     barRear: 16,
     gears: [23, 34.5, 46.5, 59, 73, 89],
     redline: 8500,
+    start: 'v10',
     idle: 950,
     sound: {
       // Long pipes: twelve even beats a cycle, but deep
@@ -250,6 +257,7 @@ export const CAR_SPECS: readonly CarSpec[] = [
     barRear: 17,
     gears: [22, 32.5, 43.5, 55, 67.5, 81],
     redline: 9600,
+    start: 'v10',
     idle: 1300,
     sound: {
       firing: [[0, 0], [0.0833, 1], [0.1667, 0], [0.25, 1], [0.3333, 0], [0.4167, 1], [0.5, 0], [0.5833, 1], [0.6667, 0], [0.75, 1], [0.8333, 0], [0.9167, 1]],

@@ -389,6 +389,8 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
       return m;
     };
 
+    models.add(plot.models);
+    cards.add(plot.cards);
     const steps: Array<() => void> = [];
     // Cards first: they are what is seen when a square comes into range
     for (const list of group(CARD_CELL, false, false)) {
@@ -439,10 +441,6 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
       });
     }
     steps.push(() => undergrowth.plant(id, low));
-    steps.push(() => {
-      models.add(plot.models);
-      cards.add(plot.cards);
-    });
     return steps.map((s) => () => void (alive() && s()));
   };
 

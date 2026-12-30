@@ -269,11 +269,11 @@ export const COVER_GLSL = /* glsl */ `
   }
   // Lamps along both sides of the tunnel roof
   vec3 tunnelLamps(float s, float aside, float below) {
-    if (underCover(s) < 0.0) return vec3(0.0);
-    float from = s > uCover.x && s < uCover.y ? uCover.x : uCover.z;
+    float inside = smoothstep(-3.0, 12.0, underCover(s)); // spills out of the mouth and fades
+    float from = min(s - uCover.x, uCover.y - s) > min(s - uCover.z, uCover.w - s) ? uCover.x : uCover.z;
     float along = (fract((s - from) / 9.0) - 0.5) * 9.0;
     float r2 = along * along + aside * aside + below * below;
-    return vec3(1.0, 0.72, 0.40) * 26.0 / (6.0 + r2);
+    return vec3(1.0, 0.72, 0.40) * inside * 26.0 / (6.0 + r2);
   }
 `;
 
@@ -338,14 +338,22 @@ const BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 
 
 /** Half the ground the wide map covers, across the sunlight and along it (m), and how far the car may stray from its middle. */
 const WIDE = { across: 700, up: 480, stray: 110 };
+const WIDE_W = 4096;
+const WIDE_H = 2048;
+/** The wide map is drawn in this many slices, one a frame: all at once it would hold up a frame long enough to be felt. */
+const SLICES = 4;
 
 /**
  * Sun shadows in two parts: a wide map that is only drawn again when the car has moved on or something new has come
  * into view, and a small sharp one that follows the car for everything close to the camera.
  */
 export class SunShadows {
-  private readonly cityRT = makeDepthTarget(4096, 2048);
-  private readonly cityTreeRT = makeDepthTarget(4096, 2048);
+  /** The wide map without and with trees: the pair in use, and the pair the next one is drawn on. */
+  private shown = [makeDepthTarget(WIDE_W, WIDE_H), makeDepthTarget(WIDE_W, WIDE_H)];
+  private spare = [makeDepthTarget(WIDE_W, WIDE_H), makeDepthTarget(WIDE_W, WIDE_H)];
+  /** Slices of the next wide map still to be drawn. */
+  private left = 0;
+  private readonly nextMat = new THREE.Matrix4();
   private readonly nearRT = makeDepthTarget(2048, 2048);
   private readonly cityCam = new THREE.OrthographicCamera(-WIDE.across, WIDE.across, WIDE.up, -WIDE.up, 100, 4200);
   private readonly nearCam = new THREE.OrthographicCamera(-46, 46, 46, -46, 10, 420);
@@ -363,30 +371,54 @@ export class SunShadows {
       map: leafMap,
       alphaTest: 0.4,
     });
-    sunUniforms.uCityShadow.value = this.cityRT.depthTexture;
-    sunUniforms.uCityTreeShadow.value = this.cityTreeRT.depthTexture;
+    this.showWide();
     sunUniforms.uNearShadow.value = this.nearRT.depthTexture;
   }
 
-  /** Redraws the wide map if the car has left its middle, or if `changes` has gone up, but not twice within a moment. */
+  private showWide(): void {
+    sunUniforms.uCityShadow.value = this.shown[0].depthTexture;
+    sunUniforms.uCityTreeShadow.value = this.shown[1].depthTexture;
+  }
+
+  /**
+   * Starts a new wide map if the car has left the middle of this one, or if `changes` has gone up, but not twice within
+   * a moment. It takes a few calls to draw and is then put in use as a whole; with `now` it is done on return.
+   */
   updateWide(scene: THREE.Scene, eye: THREE.Vector3, changes: number, dt: number, now = false): void {
     this.wait -= dt;
-    const strayed = Math.hypot(eye.x - this.middle.x, eye.z - this.middle.z);
-    if (!now && (this.wait > 0 || (strayed < WIDE.stray && changes === this.drawn))) return;
-    this.wait = 0.5;
-    this.drawn = changes;
-    this.middle.copy(eye);
-    const cam = this.cityCam;
-    cam.position.copy(eye).addScaledVector(SUN_DIR, 2000);
-    cam.lookAt(eye);
-    cam.updateMatrixWorld(true);
-    this.snap(cam, (2 * WIDE.across) / 4096, (2 * WIDE.up) / 2048);
-    this.sync(cam, sunUniforms.uCityShadowMat.value);
-    this.draw(scene, cam, this.cityRT, [[LAYER_CITY_CASTER, this.solid]]);
-    this.draw(scene, cam, this.cityTreeRT, [
-      [LAYER_CITY_CASTER, this.solid],
-      [LAYER_BAKE_LEAF, this.leaf],
-    ]);
+    if (this.left === 0) {
+      const strayed = Math.hypot(eye.x - this.middle.x, eye.z - this.middle.z);
+      if (!now && (this.wait > 0 || (strayed < WIDE.stray && changes === this.drawn))) return;
+      this.wait = 0.5;
+      this.drawn = changes;
+      this.middle.copy(eye);
+      const cam = this.cityCam;
+      cam.position.copy(eye).addScaledVector(SUN_DIR, 2000);
+      cam.lookAt(eye);
+      cam.updateMatrixWorld(true);
+      cam.clearViewOffset();
+      this.snap(cam, (2 * WIDE.across) / WIDE_W, (2 * WIDE.up) / WIDE_H);
+      this.sync(cam, this.nextMat);
+      this.left = SLICES * 2;
+    }
+    do this.drawSlice(scene, --this.left);
+    while (now && this.left > 0);
+    if (this.left > 0) return;
+    [this.shown, this.spare] = [this.spare, this.shown];
+    this.showWide();
+    sunUniforms.uCityShadowMat.value.copy(this.nextMat);
+  }
+
+  private drawSlice(scene: THREE.Scene, k: number): void {
+    const trees = k % 2;
+    const wide = WIDE_W / SLICES;
+    const x = Math.floor(k / 2) * wide;
+    const target = this.spare[trees];
+    target.viewport.set(x, 0, wide, WIDE_H);
+    target.scissor.copy(target.viewport);
+    target.scissorTest = true;
+    this.cityCam.setViewOffset(WIDE_W, WIDE_H, x, 0, wide, WIDE_H);
+    this.draw(scene, this.cityCam, target, trees ? [[LAYER_CITY_CASTER, this.solid], [LAYER_BAKE_LEAF, this.leaf]] : [[LAYER_CITY_CASTER, this.solid]]);
   }
 
   /** Re-render the sharp map around the car, biased toward where the camera is looking. */
@@ -454,8 +486,7 @@ export class SunShadows {
   }
 
   dispose(): void {
-    this.cityRT.dispose();
-    this.cityTreeRT.dispose();
+    for (const t of [...this.shown, ...this.spare]) t.dispose();
     this.nearRT.dispose();
     this.solid.dispose();
     this.leaf.dispose();

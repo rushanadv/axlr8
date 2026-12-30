@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CATCH } from '../audio/engine';
 import type { SpatialGrid } from '../car/spatialGrid';
 import type { CarState } from '../types';
 import { LOT, type Lot } from './lot';
@@ -15,14 +16,13 @@ export interface ArrivalCallbacks {
   onFade: (dark: number) => void;
   onStep: (left: boolean) => void;
   onDoor: () => void;
-  onStarter: (seconds: number) => void;
+  onStarter: () => void;
   onEngine: () => void;
 }
 
 const EYE = 1.62;
 const WALK = 2.5;
 const REACH = 2.8;
-const CRANK = 0.85;
 const ENTER = 1.15;
 
 const ease = (t: number) => {
@@ -109,7 +109,7 @@ export class Arrival {
     if (code === 'KeyE' && this.phase === 'seat') {
       this.phase = 'crank';
       this.time = 0;
-      this.on.onStarter(CRANK);
+      this.on.onStarter();
       return true;
     }
     return false;
@@ -176,7 +176,7 @@ export class Arrival {
       if (this.phase === 'seat') this.prompt(['E', 'Start the engine']);
       else {
         this.prompt();
-        if (this.time > CRANK) {
+        if (this.time > CATCH) {
           this.phase = 'drive';
           this.time = 0;
           this.on.onEngine();

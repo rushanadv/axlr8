@@ -40,7 +40,7 @@ export class Tiles {
   private readonly worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
   private readonly walls = houseMaterial();
   private readonly own: Array<{ dispose: () => void }> = [this.walls];
-  private readonly steps: Array<{ tile: Tile; run: () => void }> = [];
+  private readonly steps: Array<{ tile: Tile; run: () => void; heavy: boolean }> = [];
   private busy = 0;
   private failed: ((e: Error) => void) | null = null;
 
@@ -110,7 +110,10 @@ export class Tiles {
     const until = performance.now() + budget;
     while (this.steps.length && performance.now() < until) {
       const s = this.steps.shift()!;
-      if (s.tile.state === 'building') s.run();
+      if (s.tile.state !== 'building') continue;
+      s.run();
+      // Big pieces go to the graphics card one frame at a time while driving
+      if (s.heavy && budget === BUDGET) break;
     }
   }
 
@@ -138,6 +141,9 @@ export class Tiles {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.matrixAutoUpdate = false;
       castsShadow(mesh, ...layers);
+      // It is sent to the graphics card straight away, but nothing of it is drawn until the whole square is there
+      geo.setDrawRange(0, 0);
+      mesh.frustumCulled = false;
       detail.add(mesh);
       tile.own.push(geo);
     };
@@ -153,13 +159,18 @@ export class Tiles {
         add(g, this.walls, LAYER_CITY_CASTER, LAYER_NEAR_CASTER);
       });
     }
+    const heavy = todo.length;
+    this.group.add(detail);
     todo.push(...this.forest.plant(tile.id, p.trees, p.low), () => {
-      this.group.add(detail);
+      for (const o of detail.children as THREE.Mesh[]) {
+        o.geometry.setDrawRange(0, Infinity);
+        o.frustumCulled = true;
+      }
       for (const o of tile.plain) o.visible = false;
       tile.state = 'ready';
       this.changes++;
     });
-    this.steps.push(...todo.map((run) => ({ tile, run })));
+    this.steps.push(...todo.map((run, i) => ({ tile, run, heavy: i < heavy })));
   }
 
   private drop(t: Tile): void {
