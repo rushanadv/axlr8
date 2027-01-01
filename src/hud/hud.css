@@ -727,7 +727,7 @@
    SMALL WINDOWS
    ===================================================================== */
 /* No room for one row beside the street name */
-@media (max-width: 1360px) {
+@media (max-width: 1620px) {
   /* Nor for the hints beside the height of the road */
   .hud-hints {
     bottom: 108px;

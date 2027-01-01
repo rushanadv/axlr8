@@ -7,10 +7,19 @@ export interface Options {
   motion: boolean | null;
   quality: 'high' | 'low';
   transmission: 'auto' | 'manual';
+  /** Time of day: it passes while driving, or stands still. */
+  light: 'moving' | 'morning' | 'sunset' | 'night';
+}
+
+/** In the order the button on the driving screen goes through them, with what they are called. */
+export const LIGHTS: ReadonlyArray<readonly [Options['light'], string]> = [['moving', 'Passing'], ['morning', 'Morning'], ['sunset', 'Sunset'], ['night', 'Night']];
+
+export function nextLight(now: Options['light']): Options['light'] {
+  return LIGHTS[(LIGHTS.findIndex(([id]) => id === now) + 1) % LIGHTS.length][0];
 }
 
 const KEY = 'axlr8.options';
-const DEFAULTS: Options = { volume: 0.8, units: 'kmh', motion: null, quality: 'high', transmission: 'auto' };
+const DEFAULTS: Options = { volume: 0.8, units: 'kmh', motion: null, quality: 'high', transmission: 'auto', light: 'moving' };
 
 export function loadOptions(): Options {
   try {
@@ -22,6 +31,7 @@ export function loadOptions(): Options {
       motion: typeof o.motion === 'boolean' ? o.motion : null,
       quality: o.quality === 'low' ? 'low' : 'high',
       transmission: o.gearbox === 'manual' ? 'manual' : 'auto',
+      light: o.light === 'morning' || o.light === 'sunset' || o.light === 'night' ? o.light : 'moving',
     };
   } catch {
     return { ...DEFAULTS };

@@ -6,6 +6,8 @@ export interface DriveView {
   /** Metres driven since leaving the car park. */
   metres: number;
   longest: number;
+  /** Time of day, as a clock shows it. */
+  clock: string;
 }
 
 /** A drive with no finish: round and round, either way, for as long as it is fun. */
@@ -45,8 +47,8 @@ export class EndlessDrive {
     }
   }
 
-  view(): DriveView {
-    return { metres: this.metres, longest: Math.max(this.longest, this.metres) };
+  view(clock: string): DriveView {
+    return { metres: this.metres, longest: Math.max(this.longest, this.metres), clock };
   }
 
   /** The middle of the road beside the car, facing the way it was going. */

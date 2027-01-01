@@ -1,13 +1,14 @@
 import { rememberedSong, rememberSong } from './music/drive';
 import { MusicPlayer } from './music/player';
 import './style.css';
-import { loadOptions, saveOptions } from './options';
+import { loadOptions, nextLight, saveOptions } from './options';
 import * as THREE from 'three';
 import type { CarInput, CarState, CityData, QualityTier } from './types';
 import { buildMountain } from './world/mountain';
 import { buildSkyAndEnv } from './world/skyAndEnv';
 import { LAYER_MAIN_ONLY, LAYER_SECONDARY_VIEWS, createLeafAtlas } from './world/vegetation';
-import { SUN_COLOR, SUN_DIR, SUN_INTENSITY, SunShadows, sunUniforms } from './world/atmosphere';
+import { SUN_DIR, SunShadows, sunUniforms } from './world/atmosphere';
+import { Daytime, MOMENTS } from './world/daytime';
 import { Arrival } from './game/arrival';
 import type { ParkedCar } from './world/mountain/carPark';
 import { BAY_PART, GATE_PART, LOT, Lot } from './game/lot';
@@ -177,10 +178,12 @@ async function boot(): Promise<void> {
   const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 6500);
   camera.position.set(0, 650, 900);
 
+  const day = new Daytime();
+  if (options.light !== 'moving') day.set(MOMENTS[options.light]);
+  SUN_DIR.copy(day.way);
   const skyEnv = buildSkyAndEnv(scene, renderer);
   const skyLight = scene.environmentIntensity;
-  const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
-  sun.position.copy(SUN_DIR);
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
   scene.add(sun);
 
   const leafAtlas = createLeafAtlas();
@@ -202,6 +205,9 @@ async function boot(): Promise<void> {
   scene.add(road.group, lake.group);
 
   let probeTick = false;
+  /** Seconds until the sky's reflections may be taken again, and whether the light has changed since. */
+  let skyStale = 2.5;
+  let skyAged = false;
   /** Whether the mirror holds a picture for the lake from the last frame or two. */
   let lakeMirrored = false;
   const sunShadows = new SunShadows(renderer, leafAtlas);
@@ -332,12 +338,43 @@ async function boot(): Promise<void> {
     saveOptions(options);
     if (next.quality) applyQuality(next.quality);
     if (next.motion !== undefined) applyMotion();
+    if (next.light !== undefined) setLight();
     if (next.transmission !== undefined) carPhysics.setManual(!autoPilot && options.transmission === 'manual');
     if (next.volume !== undefined) {
       sound.setVolume(options.volume);
       if (sound.isMuted() && options.volume > 0) hud?.setMuted(sound.toggleMute());
     }
     showOptions();
+  }
+
+  /** Puts the sun where the player wants it. */
+  function setLight(): void {
+    // Time that passes goes on from where it stood
+    if (options.light !== 'moving') day.set(MOMENTS[options.light]);
+    skyAged = true;
+    skyStale = 0;
+  }
+
+  /** Lights the world for this moment. The sky's reflections are taken again only now and then. */
+  function light(dt: number, car: CarState | null, lamps: boolean): void {
+    if (endless && options.light === 'moving' && !inLot && flow?.getMode() === 'racing') {
+      day.advance(dt);
+      skyAged = true;
+    }
+    sun.position.copy(SUN_DIR);
+    const c = sunUniforms.uSunColor.value;
+    sun.color.setRGB(c.x, c.y, c.z);
+    skyStale -= dt;
+    if (skyStale <= 0 && skyAged) {
+      skyEnv.refresh();
+      skyAged = false;
+      skyStale = 2.5;
+    }
+    const night = sunUniforms.uNight.value;
+    postFx.setNight(night);
+    if (!car) return;
+    sunUniforms.uBeam.value.set(car.x, car.y, car.z, lamps ? 9 * THREE.MathUtils.smoothstep(night, 0.3, 1) * sunUniforms.uShelter.value : 0);
+    sunUniforms.uBeamWay.value.set(-Math.sin(car.yaw), -Math.cos(car.yaw));
   }
 
   function resetCar(): void {
@@ -573,6 +610,8 @@ async function boot(): Promise<void> {
   let ghost: Ghost;
   let garage: Garage | null = null;
   let inGarage = false;
+  /** The time of day to go back to after the garage. */
+  let outside = 0;
   let garageLoading = false;
 
   async function openGarage(): Promise<void> {
@@ -593,6 +632,11 @@ async function boot(): Promise<void> {
       }
       if (flow.getMode() !== 'lot' || arrival.phase !== 'walk') return; // somebody drove off meanwhile
       inGarage = true;
+      // The garage is always lit for the morning
+      outside = day.now();
+      day.set(0);
+      SUN_DIR.copy(day.way);
+      skyEnv.refresh();
       if (document.pointerLockElement) document.exitPointerLock();
       showCars();
       hud?.closeMenu();
@@ -610,6 +654,9 @@ async function boot(): Promise<void> {
   function closeGarage(): void {
     if (!inGarage || !garage) return;
     inGarage = false;
+    day.set(outside);
+    skyAged = true;
+    skyStale = 0;
     garage.leave(camera);
     for (const model of carModels.values()) scene.add(model.group);
     postFx.setScene(scene, true);
@@ -726,6 +773,7 @@ async function boot(): Promise<void> {
         resetCar();
         hud?.closeMenu();
       },
+      onNextLight: () => changeOptions({ light: nextLight(options.light) }),
       onToggleQuality: () => changeOptions({ quality: quality === 'high' ? 'low' : 'high' }),
       onToggleMute: () => {
         sound?.unlock();
@@ -812,6 +860,10 @@ async function boot(): Promise<void> {
       }
       if (code === 'KeyQ') {
         changeOptions({ quality: quality === 'high' ? 'low' : 'high' });
+        return;
+      }
+      if (code === 'KeyL') {
+        changeOptions({ light: nextLight(options.light) });
         return;
       }
       if (m === 'lot') {
@@ -1166,9 +1218,11 @@ async function boot(): Promise<void> {
       setOnRoad(carModel.group, interpState);
       sunUniforms.uShelter.value = place.shelter(interpState.along);
       postFx.setDaylight((sunUniforms.uShelter.value - 0.28) / 0.72);
-      scene.environmentIntensity = skyLight * sunUniforms.uShelter.value;
+      // A little more than the night sky gives, or the car would be a black shape
+      scene.environmentIntensity = skyLight * sunUniforms.uShelter.value * (1 + 1.8 * sunUniforms.uNight.value);
       carModel.update(interpState, dt);
     }
+    light(dt, interpState, !onFoot);
 
     sunUniforms.uClouds.value.set(elapsed * 0.0016, elapsed * 0.0007, sunUniforms.uClouds.value.z);
 
@@ -1220,7 +1274,7 @@ async function boot(): Promise<void> {
     }
 
     if (hud && flow && interpState && (mode === 'countdown' || mode === 'racing' || (mode === 'lot' && arrival.engineOn))) {
-      hud.setDrive(endless ? drive.view() : null);
+      hud.setDrive(endless ? drive.view(day.clock()) : null);
       hud.updateRacing(mode === 'lot' ? { ...interpState, rpm: arrival.revs(interpState.rpm) } : interpState, flow.getSnapshot(), data.checkpoints, checkpoints?.getNextIndex() ?? 1, elapsed);
       hud.updateChase(drift.view(), mode === 'racing' && !endless ? ghost.gap(interpState, flow.getSnapshot().lapTimeMs) : null);
     }
@@ -1232,7 +1286,7 @@ async function boot(): Promise<void> {
     camera.updateMatrixWorld();
     if (interpState) smoke.update(interpState, carModel.wheels, mode === 'paused' ? 0 : dt, camera);
     const focusCar = interpState && camera.position.distanceTo(carPosVec) < 60;
-    sunShadows.updateWide(scene, focusCar ? carPosVec : camera.position, place.changes(), dt);
+    sunShadows.updateWide(scene, focusCar ? carPosVec : camera.position, place.changes(), dt, day.way);
     sunShadows.updateNear(scene, focusCar ? carPosVec.x : camera.position.x, focusCar ? carPosVec.y : place.ground(camera.position.x, camera.position.z), focusCar ? carPosVec.z : camera.position.z, camera);
     // The car's paint and the lake take turns: the one is curved enough and the other far enough to hide the lag
     probeTick = !probeTick;
@@ -1253,7 +1307,7 @@ async function boot(): Promise<void> {
     carPosVec.set(s.x, s.y, s.z);
     rails.update(carPosVec, carPosVec, true);
     await place.fill(carPosVec, quality === 'high');
-    sunShadows.updateWide(scene, carPosVec, place.changes(), 0, true);
+    sunShadows.updateWide(scene, carPosVec, place.changes(), 0, day.way, true);
   }
   await warmUp(renderer, scene, camera, postFx.composer);
   // What the parked cars mirror does not change, so one look round for each will do

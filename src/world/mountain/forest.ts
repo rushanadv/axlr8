@@ -363,13 +363,15 @@ export function buildForest(leafAtlas: THREE.Texture, renderer: THREE.WebGLRende
   const view = new View();
   const middle = new THREE.Vector3();
   const ahead = new THREE.Vector3();
-  const across = new THREE.Vector3().crossVectors(up, SUN_DIR).normalize();
-  const along = new THREE.Vector3().crossVectors(SUN_DIR, across);
+  const across = new THREE.Vector3();
+  const along = new THREE.Vector3();
   const shown: Array<{ stand: Stand; k: number; d: number }> = [];
 
   /** Decides for every tree around how it is shown. */
   const gather = (camera: THREE.PerspectiveCamera, n: number, f: number) => {
     view.aim(camera);
+    across.crossVectors(up, SUN_DIR).normalize();
+    along.crossVectors(SUN_DIR, across);
     // The middle of the sharp shadow map
     ahead.set(0, 0, -1).transformDirection(camera.matrixWorld).setY(0).normalize().multiplyScalar(33).add(camera.position);
     for (const c of crowds) for (const crowd of Object.values(c)) crowd.empty();

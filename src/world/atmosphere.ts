@@ -86,6 +86,23 @@ export const sunUniforms = {
   uHaze: { value: new THREE.Vector3(0.00025, 0, 1) },
   /** Mist: how thick it is at the water, the water's height, how many metres up it thins to a third, and how far it has drifted. */
   uMist: { value: new THREE.Vector4(0, 0, 20, 0) },
+  /** Colours of the sky from overhead to the horizon, and around the sun. Set by Daytime. */
+  uSkyHigh: { value: new THREE.Vector3() },
+  uSkyMid: { value: new THREE.Vector3() },
+  uSkyLow: { value: new THREE.Vector3() },
+  uSkyGlow: { value: new THREE.Vector3() },
+  uSkyHalo: { value: new THREE.Vector3() },
+  uCloudLit: { value: new THREE.Vector3() },
+  uCloudDark: { value: new THREE.Vector3() },
+  uMistCool: { value: new THREE.Vector3() },
+  uMistLit: { value: new THREE.Vector3() },
+  /** How much light the sky gives, as a share of a bright morning's. */
+  uSkyShare: { value: new THREE.Vector3(1, 1, 1) },
+  /** 0 by day, 1 at night. */
+  uNight: { value: 0 },
+  /** The headlights: where the car is and how bright they are, and the way it points. */
+  uBeam: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uBeamWay: { value: new THREE.Vector2(0, -1) },
   /** Share of the sky's light where the car is. */
   uShelter: { value: 1 },
 };
@@ -103,18 +120,28 @@ export const DAYLIGHT_GLSL = /* glsl */ `
   uniform vec3 uClouds;
   uniform vec3 uHaze;
   uniform vec4 uMist;
+  uniform vec3 uSkyHigh;
+  uniform vec3 uSkyMid;
+  uniform vec3 uSkyLow;
+  uniform vec3 uSkyGlow;
+  uniform vec3 uSkyHalo;
+  uniform vec3 uCloudLit;
+  uniform vec3 uCloudDark;
+  uniform vec3 uMistCool;
+  uniform vec3 uMistLit;
+  uniform vec3 uSkyShare;
+  uniform float uNight;
+  uniform vec4 uBeam;
+  uniform vec2 uBeamWay;
 
   vec3 skyRadiance(vec3 d) {
     float h = max(d.y, 0.0);
     float mu = max(dot(d, uSunDir), 0.0);
-    vec3 zenith = vec3(0.085, 0.21, 0.50);
-    vec3 mid = vec3(0.25, 0.44, 0.72);
-    vec3 horizon = vec3(0.66, 0.74, 0.80);
-    vec3 sky = mix(horizon, mid, 1.0 - exp(-h * 5.5));
-    sky = mix(sky, zenith, 1.0 - exp(-h * 1.7));
+    vec3 sky = mix(uSkyLow, uSkyMid, 1.0 - exp(-h * 5.5));
+    sky = mix(sky, uSkyHigh, 1.0 - exp(-h * 1.7));
     float low = exp(-h * 4.2);
-    sky += vec3(1.0, 0.56, 0.24) * (0.16 * pow(mu, 2.0) + 0.45 * pow(mu, 9.0)) * low;
-    sky += vec3(1.0, 0.80, 0.52) * (0.22 * pow(mu, 28.0) + 0.9 * pow(mu, 320.0));
+    sky += uSkyGlow * (0.16 * pow(mu, 2.0) + 0.45 * pow(mu, 9.0)) * low;
+    sky += uSkyHalo * (0.22 * pow(mu, 28.0) + 0.9 * pow(mu, 320.0));
     return sky;
   }
 
@@ -132,9 +159,7 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     float wisps = smoothstep(0.42, 0.80, texture2D(uNoise, p * vec2(0.035, 0.11) + 0.7).b) * 0.25;
     float lit = clamp(0.62 + (n - nSun) * 5.0, 0.0, 1.0);
     float mu = max(dot(d, uSunDir), 0.0);
-    vec3 shade = vec3(0.46, 0.50, 0.60);
-    vec3 sunny = vec3(1.18, 1.02, 0.84);
-    vec3 col = mix(shade, sunny, lit) + vec3(1.0, 0.72, 0.42) * pow(mu, 12.0) * (1.0 - cover * 0.5) * 0.8;
+    vec3 col = mix(uCloudDark, uCloudLit, lit) + uSkyHalo * vec3(1.0, 0.9, 0.81) * pow(mu, 12.0) * (1.0 - cover * 0.5) * 0.8;
     float a = max(cover * 0.94, wisps) * smoothstep(0.015, 0.16, d.y);
     return vec4(col, a);
   }
@@ -148,11 +173,30 @@ export const DAYLIGHT_GLSL = /* glsl */ `
   // Lit through by a low sun: pale all round, golden towards it
   vec3 mistColor(vec3 d) {
     float mu = max(dot(d, uSunDir), 0.0);
-    return mix(vec3(0.57, 0.64, 0.71), vec3(1.00, 0.82, 0.62), 0.22 * mu + 0.55 * pow(mu, 7.0));
+    return mix(uMistCool, uMistLit, 0.22 * mu + 0.55 * pow(mu, 7.0));
+  }
+
+  // What the headlights add, as a multiple of the light that is already there: every surface keeps its own colour
+  vec3 headlights(vec3 wp) {
+    if (uBeam.w <= 0.0) return vec3(1.0);
+    vec3 q = wp - uBeam.xyz;
+    float ahead = dot(q.xz, uBeamWay);
+    float aside = dot(q.xz, vec2(-uBeamWay.y, uBeamWay.x));
+    // The tail lamps redden what is close behind
+    if (ahead < 0.0) return 1.0 + vec3(1.0, 0.06, 0.03) * uBeam.w * 0.34 * smoothstep(1.0, 2.6, -ahead) * exp(-(pow(-ahead - 2.2, 2.0) + aside * aside) * 0.13) * (1.0 - smoothstep(0.4, 1.4, q.y));
+    float start = smoothstep(2.1, 8.0, ahead);
+    if (start <= 0.0) return vec3(1.0);
+    float wide = 1.6 + ahead * 0.36;
+    // Two beams that run together, with a soft edge and a cut-off above the bonnet
+    float two = exp(-pow(abs(aside - 0.7) / wide, 2.4) * 1.6) + exp(-pow(abs(aside + 0.7) / wide, 2.4) * 1.6);
+    float top = mix(1.0, 0.16, smoothstep(0.9 + ahead * 0.02, 1.8 + ahead * 0.09, q.y));
+    float fall = 1.0 / (1.0 + ahead * ahead / 2600.0) * (1.0 - smoothstep(150.0, 230.0, ahead));
+    return 1.0 + vec3(1.35, 0.98, 0.66) * uBeam.w * start * two * top * fall;
   }
 
   // Distance haze takes the colour of the sky behind it, so skylines recede instead of greying out.
   vec3 aerial(vec3 col, vec3 worldPos) {
+    col *= headlights(worldPos);
     vec3 ray = worldPos - cameraPosition;
     float dist = length(ray);
     vec3 d = ray / max(dist, 0.001);
@@ -210,7 +254,7 @@ export const DAYLIGHT_GLSL = /* glsl */ `
     vec3 ground = vec3(0.30, 0.25, 0.20);
     vec3 a = n.y > 0.0 ? mix(side, up, n.y) : mix(side, ground, -n.y);
     // Warm bounce from the sunlit slopes
-    return a + vec3(0.13, 0.085, 0.045) * max(dot(n, normalize(vec3(uSunDir.x, -0.15, uSunDir.z))), 0.0);
+    return (a + vec3(0.13, 0.085, 0.045) * max(dot(n, normalize(vec3(uSunDir.x, -0.15, uSunDir.z))), 0.0)) * uSkyShare;
   }
 
   // GGX sun highlight + Lambert diffuse + hemispherical sky light.
@@ -316,6 +360,8 @@ const WIDE_W = 4096;
 const WIDE_H = 2048;
 /** The wide map is drawn in this many slices, one a frame: all at once it would hold up a frame long enough to be felt. */
 const SLICES = 4;
+/** Cosine of how far the sun may move before its shadows are drawn again: a third of a degree. */
+const SAME_SUN = Math.cos(0.006);
 
 /**
  * Sun shadows in two parts: a wide map that is only drawn again when the car has moved on or something new has come
@@ -334,6 +380,8 @@ export class SunShadows {
   private readonly solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false });
   private readonly leaf: THREE.MeshBasicMaterial;
   private readonly tmp = new THREE.Vector3();
+  /** Where the sun is in the map being drawn. */
+  private readonly nextDir = SUN_DIR.clone();
   private readonly middle = new THREE.Vector3(1e9, 0, 0);
   private drawn = -1;
   private wait = 0;
@@ -356,18 +404,19 @@ export class SunShadows {
 
   /**
    * Starts a new wide map if the car has left the middle of this one, or if `changes` has gone up, but not twice within
-   * a moment. It takes a few calls to draw and is then put in use as a whole; with `now` it is done on return.
+   * a moment; a sun that has moved on counts too. It takes a few calls to draw and is then put in use as a whole; with `now` it is done on return.
    */
-  updateWide(scene: THREE.Scene, eye: THREE.Vector3, changes: number, dt: number, now = false): void {
+  updateWide(scene: THREE.Scene, eye: THREE.Vector3, changes: number, dt: number, sun: THREE.Vector3, now = false): void {
     this.wait -= dt;
     if (this.left === 0) {
       const strayed = Math.hypot(eye.x - this.middle.x, eye.z - this.middle.z);
-      if (!now && (this.wait > 0 || (strayed < WIDE.stray && changes === this.drawn))) return;
+      if (!now && (this.wait > 0 || (strayed < WIDE.stray && changes === this.drawn && sun.dot(SUN_DIR) > SAME_SUN))) return;
       this.wait = 0.5;
       this.drawn = changes;
       this.middle.copy(eye);
       const cam = this.wideCam;
-      cam.position.copy(eye).addScaledVector(SUN_DIR, 2000);
+      this.nextDir.copy(sun);
+      cam.position.copy(eye).addScaledVector(sun, 2000);
       cam.lookAt(eye);
       cam.updateMatrixWorld(true);
       cam.clearViewOffset();
@@ -381,6 +430,7 @@ export class SunShadows {
     [this.shown, this.spare] = [this.spare, this.shown];
     this.showWide();
     sunUniforms.uCityShadowMat.value.copy(this.nextMat);
+    SUN_DIR.copy(this.nextDir);
   }
 
   private drawSlice(scene: THREE.Scene, k: number): void {

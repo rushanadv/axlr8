@@ -122,6 +122,9 @@ function fujiMaterial(summit: THREE.Vector2): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
+      uniform vec3 uSkyMid;
+      uniform vec3 uSkyLow;
+      uniform vec3 uSkyShare;
       uniform sampler2D uNoise;
       uniform vec2 uSummit;
       varying vec3 vPos;
@@ -135,9 +138,9 @@ function fujiMaterial(summit: THREE.Vector2): THREE.ShaderMaterial {
         float streak = texture2D(uNoise, vec2(round * 0.9, vHigh * 0.00006)).b * 0.55 + texture2D(uNoise, vec2(round * 2.7, vHigh * 0.00016)).b * 0.45;
         vec3 col = mix(vec3(0.045, 0.060, 0.045), vec3(0.120, 0.085, 0.080), smoothstep(1500.0, 2300.0, vHigh + streak * 500.0));
         col = mix(col, vec3(0.90, 0.93, 0.98), smoothstep(2350.0, 2750.0, vHigh + (streak - 0.5) * 1900.0));
-        col = col * (uSunColor * 0.30 * max(dot(n, uSunDir), 0.0) + vec3(0.36, 0.44, 0.58));
+        col = col * (uSunColor * 0.30 * max(dot(n, uSunDir), 0.0) + vec3(0.36, 0.44, 0.58) * uSkyShare);
         // Thinner haze than the game's own, which would swallow it: autumn mornings are that clear
-        vec3 haze = mix(vec3(0.62, 0.71, 0.80), vec3(0.42, 0.56, 0.75), smoothstep(400.0, 3600.0, vHigh));
+        vec3 haze = mix(uSkyLow * 0.96, mix(uSkyLow, uSkyMid, 0.6), smoothstep(400.0, 3600.0, vHigh));
         gl_FragColor = vec4(mix(col, haze, mix(0.90, 0.22, smoothstep(900.0, 2700.0, vHigh))), smoothstep(1250.0, 2500.0, vHigh));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

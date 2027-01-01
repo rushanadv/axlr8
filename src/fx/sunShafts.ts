@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BlendFunction, Effect, EffectAttribute } from 'postprocessing';
-import { SUN_COLOR, SUN_DIR } from '../world/atmosphere';
+import { SUN_DIR, SUN_INTENSITY, sunUniforms } from '../world/atmosphere';
 
 const SHAFTS = /* glsl */ `
   uniform vec3 uSun;   // where the sun stands on the screen, and how strongly the light shows
@@ -37,7 +37,7 @@ export class SunShafts extends Effect {
       attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, THREE.Uniform>([
         ['uSun', new THREE.Uniform(new THREE.Vector3())],
-        ['uTint', new THREE.Uniform(new THREE.Color(SUN_COLOR).multiplyScalar(0.62))],
+        ['uTint', new THREE.Uniform(new THREE.Vector3())],
         ['uAspect', new THREE.Uniform(1)],
       ]),
     });
@@ -52,5 +52,6 @@ export class SunShafts extends Effect {
     const sun = this.uniforms.get('uSun')!.value as THREE.Vector3;
     sun.set(at.x * 0.5 + 0.5, at.y * 0.5 + 0.5, strength * THREE.MathUtils.smoothstep(facing, 0.35, 0.8));
     this.uniforms.get('uAspect')!.value = view.aspect;
+    (this.uniforms.get('uTint')!.value as THREE.Vector3).copy(sunUniforms.uSunColor.value).multiplyScalar(0.62 / SUN_INTENSITY);
   }
 }

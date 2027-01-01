@@ -30,6 +30,8 @@ export interface PostFxSystem {
   setReducedMotion: (reduced: boolean) => void;
   /** How open the sky is around the camera: 0 in a tunnel, 1 outside. */
   setDaylight: (open: number) => void;
+  /** 0 by day, 1 at night, when lamps glow. */
+  setNight: (night: number) => void;
   /** Draws another scene through the same camera. Motion blur belongs to driving only. */
   setScene: (scene: THREE.Scene, driving: boolean) => void;
   dispose: () => void;
@@ -223,6 +225,10 @@ export function createPostFx(
     setReducedMotion,
     setDaylight: (open) => {
       daylight = open;
+    },
+    setNight: (night) => {
+      bloom.luminanceMaterial.threshold = 1.6 - 0.8 * night;
+      bloom.intensity = (currentQuality === 'high' ? 0.34 : 0.26) * (1 + night * 0.9);
     },
     setScene,
     dispose,

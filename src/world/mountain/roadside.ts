@@ -58,7 +58,7 @@ export function houseMaterial(): THREE.MeshStandardMaterial {
           vec3 pane = r > 0.8 ? vec3(0.34, 0.33, 0.29) : vec3(0.030, 0.036, 0.042); // paper screens drawn behind some
           wall = mix(wall, pane, glass * has);
           vGlass = glass * has * step(r, 0.8);
-          vLamp = glass * has * step(0.8, r) * step(r, 0.9);
+          vLamp = glass * has * (step(0.8, r) * step(r, 0.9) + uNight * step(mix(0.9, 0.42, step(0.3, own)), r));
           diffuseColor.rgb = wall;
         } else if (kind < 2.5) {
           // Rows of glazed tiles running down the slope
@@ -86,7 +86,7 @@ export function houseMaterial(): THREE.MeshStandardMaterial {
           vec3 back = reflect(look, normalize(vFlat));
           float fres = 0.10 + 0.90 * pow(1.0 - abs(dot(look, normalize(vFlat))), 5.0);
           vec3 seen = mix(vec3(0.07, 0.10, 0.06), skyRadiance(normalize(vec3(back.x, abs(back.y) + 0.03, back.z))), smoothstep(0.02, 0.16, back.y + 0.05 * sin(back.x * 23.0 + back.z * 17.0)));
-          outgoingLight += seen * fres * vGlass + vec3(0.55, 0.32, 0.13) * vLamp;
+          outgoingLight += seen * fres * vGlass + vec3(0.55, 0.32, 0.13) * vLamp * (1.0 + uNight * 0.5);
         }
         outgoingLight = aerial(outgoingLight, vDayPos);`,
       )

@@ -6,7 +6,7 @@ import type { DriftView } from '../game/drift';
 import type { Medal } from '../game/medals';
 import { PauseMenu, type MenuView } from './menu';
 import type { NowPlaying } from '../music/player';
-import type { Options } from '../options';
+import { LIGHTS, type Options } from '../options';
 import { Climb } from './climb';
 import { Minimap } from './minimap';
 import { Dial } from './dial';
@@ -29,6 +29,7 @@ export interface HudCallbacks {
   onPause: () => void;
   onResetCar: () => void;
   onToggleQuality: () => void;
+  onNextLight: () => void;
   onToggleMute: () => void;
   onShiftUp: () => void;
   onShiftDown: () => void;
@@ -101,6 +102,7 @@ export class HudController {
 
   private readonly muteBtn: HTMLButtonElement;
   private readonly qualityBtn: HTMLButtonElement;
+  private readonly lightBtn: HTMLButtonElement;
   private noteTimeout: number | null = null;
 
   private mode: GameMode = 'lot';
@@ -186,7 +188,8 @@ export class HudController {
     const resetBtn = this.makeCompactButton('R', 'Reset car', () => this.callbacks.onResetCar());
     const pauseBtn = this.makeCompactButton('Esc', 'Pause', () => this.callbacks.onPause());
     this.qualityBtn = this.makeCompactButton('Q', 'Graphics: high', () => this.callbacks.onToggleQuality());
-    tr.append(this.muteBtn, hudBtn, resetBtn, pauseBtn, this.qualityBtn);
+    this.lightBtn = this.makeCompactButton('L', 'Time: passing', () => this.callbacks.onNextLight());
+    tr.append(this.muteBtn, hudBtn, resetBtn, pauseBtn, this.qualityBtn, this.lightBtn);
 
     // Bottom-right speed cluster
     const br = document.createElement('div');
@@ -464,6 +467,7 @@ export class HudController {
 
   setOptions(o: Options, motion: boolean): void {
     this.units = o.units;
+    this.relabel(this.lightBtn, `Time: ${LIGHTS.find(([id]) => id === o.light)![1].toLowerCase()}`);
     const manual = o.transmission === 'manual';
     this.dial.setUnits(o.units);
     this.dial.setManual(manual);
@@ -561,7 +565,7 @@ export class HudController {
 
     if (this.drive) {
       this.timerEl.textContent = this.distance(this.drive.metres);
-      this.cpEl.textContent = '';
+      this.cpEl.textContent = this.drive.clock;
       this.cpTotalEl.textContent = '';
       this.bestLineEl.textContent = `LONGEST ${this.distance(this.drive.longest)}`;
       this.bestLineEl.hidden = false;

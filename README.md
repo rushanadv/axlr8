@@ -32,6 +32,7 @@ The game needs a computer with a keyboard. Phones are asked to switch to one.
 | Mute / Unmute the car | `M` |
 | Play / Pause music | `P` |
 | Graphics High / Low | `Q` |
+| Time of day: passing, morning, sunset or night | `L` |
 | Hide or show the display | `H` |
 
 `Esc` opens everything else: car, volume, graphics, km/h or mph, full screen, and Spotify. Ten songs are ready to pick, five fast and five slow, and any other Spotify link can be pasted in. Signed-in listeners hear whole songs, others get previews. The car gets quieter while a song plays.

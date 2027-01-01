@@ -1,7 +1,7 @@
 import { CAR_SPECS } from '../car/specs';
 import { formatLapTime } from '../game/flow';
 import type { DriveView } from '../game/endless';
-import type { Options } from '../options';
+import { LIGHTS, type Options } from '../options';
 import circuits from '../landing/circuits.json';
 import type { TrackInfo } from '../tracks';
 import { LapRelief, type ReliefSign } from './relief';
@@ -197,6 +197,7 @@ export class PauseMenu {
       this.transmissionOption,
       this.option('Car sound', vol, 'M'),
       this.option('Graphics', this.segment('quality', [['high', 'High'], ['low', 'Low']], (v) => callbacks.onOptions({ quality: v as Options['quality'] })), 'Q'),
+      this.option('Time of day', this.segment('light', LIGHTS, (v) => callbacks.onOptions({ light: v as Options['light'] })), 'L'),
       this.option('Speed', this.segment('units', [['kmh', 'km/h'], ['mph', 'mph']], (v) => callbacks.onOptions({ units: v as Options['units'] }))),
       this.option('Shake and blur', this.motionBtn),
       this.option('Driving display', this.hudBtn, 'H'),
@@ -421,7 +422,7 @@ export class PauseMenu {
     this.shown = facts;
     if (view) this.view(view);
     this.state.replaceChildren(lap ? 'Paused at ' : 'Before you drive');
-    if (lap) this.state.append(el('b', '', formatLapTime(lap.timeMs)));
+    if (lap) this.state.append(el('b', '', lap.drive?.clock ?? formatLapTime(lap.timeMs)));
     const timed = lap !== null && lap.drive === null;
     this.carNote.hidden = !timed;
     this.closeBtn.querySelector('span')!.textContent = lap ? 'Resume' : 'Done';
@@ -466,7 +467,7 @@ export class PauseMenu {
 
   setOptions(o: Options, motion: boolean): void {
     this.showVolume(o.volume);
-    for (const [name, value] of [['quality', o.quality], ['units', o.units], ['transmission', o.transmission]] as const) {
+    for (const [name, value] of [['quality', o.quality], ['units', o.units], ['transmission', o.transmission], ['light', o.light]] as const) {
       for (const [id, b] of this.choices) if (id.startsWith(`${name}-`)) b.setAttribute('aria-pressed', String(id === `${name}-${value}`));
     }
     const manual = o.transmission === 'manual';
