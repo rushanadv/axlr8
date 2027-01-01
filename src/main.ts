@@ -12,6 +12,7 @@ import { Arrival } from './game/arrival';
 import type { ParkedCar } from './world/mountain/carPark';
 import { BAY_PART, GATE_PART, LOT, Lot } from './game/lot';
 import { DriftScore } from './game/drift';
+import { EndlessDrive } from './game/endless';
 import { Ghost } from './game/ghost';
 import { carBest, challengeFrom, challengeLink, medalFor, nextMedal, saveCarLap, type Medal } from './game/medals';
 import { createCarModel, type CarModelHandle } from './car/carModel';
@@ -254,6 +255,9 @@ async function boot(): Promise<void> {
 
   const challenge = challengeFrom(params);
   const drift = new DriftScore(track.id);
+  const drive = new EndlessDrive(data.route, data.routeLength);
+  /** Whether this drive has no finish. Someone who was sent a time to beat starts on a lap. */
+  let endless = challenge === null;
   let medalBefore: Medal | null = null;
 
   const sound = new SoundEngine(car);
@@ -321,7 +325,7 @@ async function boot(): Promise<void> {
   function changeOptions(change: Partial<typeof options>): void {
     const next = { ...change };
     const mode = flow?.getMode();
-    if (next.transmission !== undefined && !inLot && (mode === 'countdown' || mode === 'racing' || mode === 'paused')) {
+    if (next.transmission !== undefined && !inLot && !endless && (mode === 'countdown' || mode === 'racing' || mode === 'paused')) {
       delete next.transmission;
     }
     Object.assign(options, next);
@@ -341,7 +345,7 @@ async function boot(): Promise<void> {
       parkCar();
       return;
     }
-    const cp = data.checkpoints[carPhysics.getState().checkpointIndex] ?? data.checkpoints[0];
+    const cp = endless ? drive.spot(carPhysics.getState()) : data.checkpoints[carPhysics.getState().checkpointIndex] ?? data.checkpoints[0];
     carPhysics.resetToCheckpoint(cp);
     lastCarX = cp.x;
     lastCarZ = cp.z;
@@ -384,6 +388,7 @@ async function boot(): Promise<void> {
     } else if (mode === 'paused' && !inLot) return;
     if (mode !== 'paused') return;
     if (inLot) enterLot(id);
+    else if (endless) chaseCamera.snapToState(carPhysics.getState());
     else startNewRace(); // half a lap in one car and half in the other would not count
   }
 
@@ -403,6 +408,7 @@ async function boot(): Promise<void> {
 
   function startNewRace(quick = false): void {
     if (!carPhysics || !checkpoints || !flow) return;
+    endless = false;
     leaveLot();
     readyLap();
     carPhysics.resetToCheckpoint(data.checkpoints[0]);
@@ -414,6 +420,23 @@ async function boot(): Promise<void> {
     music.release();
   }
 
+  /** Out on the road with no finish line: from where the car is, or already rolling from the start when still in the car park. */
+  function startDrive(): void {
+    if (!flow) return;
+    endless = true;
+    if (inLot) {
+      leaveLot();
+      const cp = data.checkpoints[0];
+      carPhysics.resetToCheckpoint(cp);
+      carPhysics.place(cp.x, cp.z, cp.yaw, 17);
+      chaseCamera.snapToState(carPhysics.getState());
+    }
+    readyLap();
+    drive.start();
+    flow.startRolling(false);
+    music.release();
+  }
+
   /** Everything that counts from the start of a lap. */
   function readyLap(): void {
     if (!flow) return;
@@ -422,6 +445,7 @@ async function boot(): Promise<void> {
     shapeGhost();
     medalBefore = medalFor(track.id, car.id, carBest(track.id, car.id));
     checkpoints?.reset();
+    checkpoints?.setFlags(!endless);
     smoke.clear();
     prevBestSplits = flow.getBestSplits();
   }
@@ -509,6 +533,8 @@ async function boot(): Promise<void> {
   function enterLot(id?: string): void {
     if (!flow) return;
     setLot(true);
+    drive.keep();
+    endless = challenge === null;
     readyLap();
     parkCar();
     hud?.setFade(1);
@@ -690,6 +716,10 @@ async function boot(): Promise<void> {
         sound?.unlock();
         startNewRace(true);
       },
+      onEndless: () => {
+        sound?.unlock();
+        startDrive();
+      },
       onQuit: () => enterLot(),
       onPause: () => flow?.togglePause(),
       onResetCar: () => {
@@ -793,7 +823,8 @@ async function boot(): Promise<void> {
         }
         if (code === 'Enter' && !arrival.engineOn) {
           if (arrival.within) selectCar(arrival.within);
-          startNewRace();
+          if (endless) startDrive();
+          else startNewRace();
           return;
         }
         if (code === 'KeyR') {
@@ -965,7 +996,8 @@ async function boot(): Promise<void> {
 
       if (active && flow && !inLot) {
         const lapMs = flow.getSnapshot().lapTimeMs;
-        ghost.record(curr, lapMs);
+        if (endless) drive.update(curr, dt);
+        else ghost.record(curr, lapMs);
         drift.update(curr, stepRes.autoReset ? 1 : stepRes.collided, dt);
       }
 
@@ -974,8 +1006,12 @@ async function boot(): Promise<void> {
         if (curr.along < data.routeLength / 2) {
           leaveLot();
           readyLap();
-          flow.startRolling();
+          if (endless) drive.start();
+          flow.startRolling(!endless);
         }
+      } else if (endless) {
+        // Should the car have to be fetched, it goes back to where it was last driving well
+        if (active && curr.speedAbs > 12) carPhysics.setLastCheckpoint(drive.spot(curr));
       } else if (checkpoints && active && !stepRes.autoReset) {
         const hit = checkpoints.checkCross(lastCarX, lastCarZ, curr.x, curr.z);
         if (hit && flow) {
@@ -1184,11 +1220,12 @@ async function boot(): Promise<void> {
     }
 
     if (hud && flow && interpState && (mode === 'countdown' || mode === 'racing' || (mode === 'lot' && arrival.engineOn))) {
+      hud.setDrive(endless ? drive.view() : null);
       hud.updateRacing(mode === 'lot' ? { ...interpState, rpm: arrival.revs(interpState.rpm) } : interpState, flow.getSnapshot(), data.checkpoints, checkpoints?.getNextIndex() ?? 1, elapsed);
-      hud.updateChase(drift.view(), mode === 'racing' ? ghost.gap(interpState, flow.getSnapshot().lapTimeMs) : null);
+      hud.updateChase(drift.view(), mode === 'racing' && !endless ? ghost.gap(interpState, flow.getSnapshot().lapTimeMs) : null);
     }
 
-    if (interpState && flow) ghost.update(flow.getSnapshot().lapTimeMs, mode === 'racing' || mode === 'paused', interpState, camera.position);
+    if (interpState && flow) ghost.update(flow.getSnapshot().lapTimeMs, !endless && (mode === 'racing' || mode === 'paused'), interpState, camera.position);
 
     // Render frame & count total draw calls across reflection + main pass
     renderer.info.reset();

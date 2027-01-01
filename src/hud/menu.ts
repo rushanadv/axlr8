@@ -1,5 +1,6 @@
 import { CAR_SPECS } from '../car/specs';
 import { formatLapTime } from '../game/flow';
+import type { DriveView } from '../game/endless';
 import type { Options } from '../options';
 import circuits from '../landing/circuits.json';
 import type { TrackInfo } from '../tracks';
@@ -9,6 +10,7 @@ import './menu.css';
 export interface MenuCallbacks {
   onClose: () => void;
   onRestart: () => void;
+  onEndless: () => void;
   onResetCar: () => void;
   onQuit: () => void;
   onSelectCar: (id: string) => void;
@@ -20,7 +22,7 @@ export interface MenuCallbacks {
 
 export interface MenuFacts {
   /** Null when the menu was opened outside a lap. */
-  lap: { street: string; timeMs: number; checkpoint: number; total: number; along: number } | null;
+  lap: { street: string; timeMs: number; checkpoint: number; total: number; along: number; drive: DriveView | null } | null;
   bestMs: number | null;
 }
 
@@ -107,6 +109,9 @@ export class PauseMenu {
   private shown: MenuFacts = { lap: null, bestMs: null };
   private readonly closeBtn = this.way('Resume', 'ahead', 'Esc', () => this.act('close'), 'menu-resume');
   private readonly lapOnly: HTMLButtonElement[];
+  private readonly restartBtn: HTMLButtonElement;
+  private readonly resetBtn: HTMLButtonElement;
+  private readonly endlessBtn: HTMLButtonElement;
   private readonly cars = new Map<string, HTMLButtonElement>();
   private readonly choices = new Map<string, HTMLButtonElement>();
   private readonly transmissionOption: HTMLElement;
@@ -135,10 +140,14 @@ export class PauseMenu {
     const restart = this.way('Restart lap', 'back', 'T', () => callbacks.onRestart());
     const reset = this.way('Last checkpoint', 'left', 'R', () => this.act('reset'));
     const quit = this.way('Back to the garage', 'off', '', () => callbacks.onQuit());
+    const endless = this.way('Endless drive', 'ahead', '', () => callbacks.onEndless());
     this.lapOnly = [restart, reset, quit];
+    this.restartBtn = restart;
+    this.resetBtn = reset;
+    this.endlessBtn = endless;
     const all = el('a', 'menu-all', 'About the lap and the cars');
     all.href = `./index.html#${track.id}`;
-    go.append(this.closeBtn, restart, reset, quit);
+    go.append(this.closeBtn, restart, endless, reset, quit);
 
     const head = el('div', 'menu-head');
     const place = el('div', 'menu-place');
@@ -294,8 +303,9 @@ export class PauseMenu {
     } else if (lap) {
       const here = lap.along / this.lap.metres;
       name = lap.street;
-      facts.push(`${Math.round(this.height(here) + SEA_LEVEL)} m above the sea`, `Checkpoint ${lap.checkpoint} of ${lap.total}`);
-      if (bestMs !== null) facts.push(`Best lap ${formatLapTime(bestMs)}`);
+      facts.push(`${Math.round(this.height(here) + SEA_LEVEL)} m above the sea`, lap.drive ? `${(lap.drive.metres / 1000).toFixed(1)} km driven` : `Checkpoint ${lap.checkpoint} of ${lap.total}`);
+      if (lap.drive) facts.push(`Longest drive ${(lap.drive.longest / 1000).toFixed(1)} km`);
+      else if (bestMs !== null) facts.push(`Best lap ${formatLapTime(bestMs)}`);
     } else if (bestMs !== null) facts.push(`Best lap ${formatLapTime(bestMs)}`);
     this.heading.textContent = name;
     this.signed.textContent = SIGNED[name] ?? '';
@@ -412,10 +422,14 @@ export class PauseMenu {
     if (view) this.view(view);
     this.state.replaceChildren(lap ? 'Paused at ' : 'Before you drive');
     if (lap) this.state.append(el('b', '', formatLapTime(lap.timeMs)));
-    this.carNote.hidden = !lap;
+    const timed = lap !== null && lap.drive === null;
+    this.carNote.hidden = !timed;
     this.closeBtn.querySelector('span')!.textContent = lap ? 'Resume' : 'Done';
     for (const b of this.lapOnly) b.hidden = !lap;
-    const locked = lap !== null;
+    this.endlessBtn.hidden = !timed;
+    this.restartBtn.querySelector('span')!.textContent = timed ? 'Restart lap' : 'Timed lap';
+    this.resetBtn.querySelector('span')!.textContent = timed ? 'Last checkpoint' : 'Back on the road';
+    const locked = timed;
     this.transmissionOption.classList.toggle('is-locked', locked);
     this.transmissionOption.title = locked ? 'Finish or quit the lap to change transmission' : '';
     for (const [id, b] of this.choices) {

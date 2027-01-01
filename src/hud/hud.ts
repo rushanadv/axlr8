@@ -1,6 +1,7 @@
 import { CAR_SPECS } from '../car/specs';
 import type { CarState, CheckpointDef, CityData, GameMode, LapResult, QualityTier } from '../types';
 import { formatDelta, formatLapTime, type FlowSnapshot } from '../game/flow';
+import type { DriveView } from '../game/endless';
 import type { DriftView } from '../game/drift';
 import type { Medal } from '../game/medals';
 import { PauseMenu, type MenuView } from './menu';
@@ -21,6 +22,8 @@ export interface HudCallbacks {
   onSelectCar: (id: string) => void;
   onResume: () => void;
   onRestart: () => void;
+  /** On without a finish line, from wherever the car is. */
+  onEndless: () => void;
   /** Back to the car park. */
   onQuit: () => void;
   onPause: () => void;
@@ -77,6 +80,7 @@ export class HudController {
   private units: Options['units'] = 'kmh';
   private bestMs: number | null = null;
   private shownCheckpoint = 1;
+  private drive: DriveView | null = null;
   private lastFlow: FlowSnapshot | null = null;
   private lastCar: CarState | null = null;
   private readonly resultsEl: HTMLDivElement;
@@ -93,6 +97,7 @@ export class HudController {
   private readonly resultsDriftEl = document.createElement('span');
   private readonly shareBtn: HTMLButtonElement;
   private shownDrift = '';
+  private restartHint = 'Restart lap';
 
   private readonly muteBtn: HTMLButtonElement;
   private readonly qualityBtn: HTMLButtonElement;
@@ -220,6 +225,7 @@ export class HudController {
     this.menu = new PauseMenu(track, music, {
       onClose: () => this.closeMenu(),
       onRestart: () => this.callbacks.onRestart(),
+      onEndless: () => this.callbacks.onEndless(),
       onResetCar: () => this.callbacks.onResetCar(),
       onQuit: () => this.callbacks.onQuit(),
       onSelectCar: (id) => this.callbacks.onSelectCar(id),
@@ -292,7 +298,7 @@ export class HudController {
         this.shareBtn.textContent = how === 'copied' ? 'Link copied' : how === 'failed' ? 'Could not copy the link' : 'Challenge a friend';
       });
     });
-    resActions.append(againBtn, this.shareBtn, garageBtn);
+    resActions.append(againBtn, this.makeActionButton('Keep driving', () => this.callbacks.onEndless()), this.shareBtn, garageBtn);
 
     resPanel.append(resHeadRow, this.resultsTimeEl, this.resultsMedalEl, resStats, this.resultsSplitsEl, resActions);
     this.resultsEl.append(resPanel);
@@ -426,7 +432,7 @@ export class HudController {
     const paused = this.mode === 'paused' && !this.pausedInLot;
     this.resultsEl.hidden = true;
     this.menu.show({
-      lap: paused ? { street: this.lastCar?.streetName ?? this.cityData.route[0].street, timeMs: f?.lapTimeMs ?? 0, checkpoint: this.shownCheckpoint, total: this.cityData.checkpoints.length, along: this.shownCheckpoint <= 1 && (this.lastCar?.along ?? 0) > this.cityData.routeLength * 0.97 ? 0 : (this.lastCar?.along ?? 0) } : null,
+      lap: paused ? { street: this.lastCar?.streetName ?? this.cityData.route[0].street, timeMs: f?.lapTimeMs ?? 0, checkpoint: this.shownCheckpoint, total: this.cityData.checkpoints.length, drive: this.drive, along: this.shownCheckpoint <= 1 && (this.lastCar?.along ?? 0) > this.cityData.routeLength * 0.97 ? 0 : (this.lastCar?.along ?? 0) } : null,
       bestMs: this.bestMs,
     }, view);
     this.callbacks.onMenu(true);
@@ -467,11 +473,24 @@ export class HudController {
       (manual ? '<span><kbd>O</kbd><kbd>K</kbd>Shift</span>' : '') +
       '<span><kbd>R</kbd>Reset</span>' +
       '<span><kbd>T</kbd>Restart lap</span>';
+    this.hintsEl.lastElementChild!.lastChild!.textContent = this.restartHint;
     this.menu.setOptions(o, motion);
   }
 
   private speed(kmh: number): number {
     return Math.round(this.units === 'mph' ? kmh * 0.621371 : kmh);
+  }
+
+  private distance(metres: number): string {
+    return this.units === 'mph' ? `${(metres / 1609.344).toFixed(1)} mi` : `${(metres / 1000).toFixed(1)} km`;
+  }
+
+  /** Null on a timed lap. */
+  setDrive(drive: DriveView | null): void {
+    this.drive = drive;
+    this.restartHint = drive ? 'Timed lap' : 'Restart lap';
+    const hint = this.hintsEl.lastElementChild?.lastChild;
+    if (hint && hint.textContent !== this.restartHint) hint.textContent = this.restartHint;
   }
 
   updateBestLapLabel(bestLapMs: number | null): void {
@@ -540,13 +559,20 @@ export class HudController {
 
     if (!this.hudVisible) return;
 
-    this.timerEl.textContent = formatLapTime(flow.lapTimeMs);
-    this.updateBestLapLabel(flow.bestLapMs);
-
-    const total = Math.max(1, checkpoints.length);
-    const displayNum = nextIndex === 0 ? total : Math.min(total, nextIndex);
-    this.cpEl.textContent = String(displayNum).padStart(2, '0');
-    this.cpTotalEl.textContent = ` / ${String(total).padStart(2, '0')}`;
+    if (this.drive) {
+      this.timerEl.textContent = this.distance(this.drive.metres);
+      this.cpEl.textContent = '';
+      this.cpTotalEl.textContent = '';
+      this.bestLineEl.textContent = `LONGEST ${this.distance(this.drive.longest)}`;
+      this.bestLineEl.hidden = false;
+    } else {
+      this.timerEl.textContent = formatLapTime(flow.lapTimeMs);
+      this.updateBestLapLabel(flow.bestLapMs);
+      const total = Math.max(1, checkpoints.length);
+      const displayNum = nextIndex === 0 ? total : Math.min(total, nextIndex);
+      this.cpEl.textContent = String(displayNum).padStart(2, '0');
+      this.cpTotalEl.textContent = ` / ${String(total).padStart(2, '0')}`;
+    }
 
     if (car.streetName) {
       this.streetEl.textContent = car.streetName;
@@ -570,7 +596,7 @@ export class HudController {
     }
 
     // Update Canvas2D rotating minimap
-    this.minimap.update(car, checkpoints, nextIndex, nowSec);
+    this.minimap.update(car, this.drive ? [] : checkpoints, nextIndex, nowSec);
     this.climb?.update(car);
   }
 

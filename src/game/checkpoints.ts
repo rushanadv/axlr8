@@ -11,6 +11,8 @@ export interface CheckpointCrossEvent {
 
 export interface CheckpointSystem {
   group: THREE.Group;
+  /** Flags belong to a timed lap. */
+  setFlags: (on: boolean) => void;
   checkCross: (prevX: number, prevZ: number, x: number, z: number) => CheckpointCrossEvent | null;
   getNextIndex: () => number;
   getPassedCount: () => number;
@@ -278,6 +280,9 @@ export function buildCheckpoints(checkpoints: CheckpointDef[]): CheckpointSystem
 
   return {
     group,
+    setFlags: (on) => {
+      for (const mesh of [cloth, poles, feet]) mesh.visible = on;
+    },
     checkCross,
     getNextIndex: () => (count > 0 ? checkpoints[nextIdx].index : 0),
     getPassedCount: () => passedCount,

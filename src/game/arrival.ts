@@ -230,8 +230,8 @@ export class Arrival {
     }
     this.setNear(near);
     if (near) this.prompt(['F', 'Get in'], ['G', 'Look closer']);
-    else if (this.looking) this.prompt(['WASD', 'Walk to a car'], ['Enter', 'Skip to the start line']);
-    else this.prompt(['WASD', 'Walk to a car'], ['Click', 'Look around'], ['Enter', 'Skip to the start line']);
+    else if (this.looking) this.prompt(['WASD', 'Walk to a car'], ['Enter', 'Skip to the road']);
+    else this.prompt(['WASD', 'Walk to a car'], ['Click', 'Look around'], ['Enter', 'Skip to the road']);
   }
 
   private stand(fov: number, lift = 0): void {

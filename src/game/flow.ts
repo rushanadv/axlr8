@@ -99,12 +99,12 @@ export class GameFlow {
     this.setMode('lot');
   }
 
-  /** The clock starts as the car rolls over the line. */
-  startRolling(): void {
+  /** The clock starts as the car rolls over the line. A drive without a finish has no GO. */
+  startRolling(go = true): void {
     this.resetRunMetrics();
-    this.goFlashMs = 750;
+    if (go) this.goFlashMs = 750;
     this.setMode('racing');
-    this.callbacks.onCountdownStep?.(0);
+    if (go) this.callbacks.onCountdownStep?.(0);
   }
 
   pause(): void {
